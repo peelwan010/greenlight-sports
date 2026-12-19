@@ -5,26 +5,44 @@ import sharp from "sharp";
 const root = path.resolve(import.meta.dirname, "..");
 
 function logoSvg(size, { maskable = false } = {}) {
-  const pad = maskable ? size * 0.2 : 0;
+  const pad = maskable ? size * 0.12 : 0;
   const inner = size - pad * 2;
-  const badge = inner * 0.62;
-  const bx = pad + (inner - badge) / 2;
-  const by = pad + (inner - badge) / 2;
-  const scale = badge / 24;
+  const tile = inner * (maskable ? 0.78 : 0.88);
+  const bx = pad + (inner - tile) / 2;
+  const by = pad + (inner - tile) / 2;
+  const scale = tile / 24;
+  const dots = Array.from({ length: 7 }, (_, r) =>
+    Array.from({ length: 7 }, (_, c) => {
+      const x = (c + 0.5) * (size / 7);
+      const y = (r + 0.5) * (size / 7);
+      return `<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${(size * 0.0035).toFixed(2)}" fill="#4ade80" opacity="0.16"/>`;
+    }).join("")
+  ).join("");
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
   <defs>
-    <radialGradient id="bg" cx="50%" cy="35%" r="80%">
-      <stop offset="0%" stop-color="#16201b"/>
-      <stop offset="100%" stop-color="#0e1116"/>
+    <radialGradient id="bg" cx="50%" cy="30%" r="85%">
+      <stop offset="0%" stop-color="#13211a"/>
+      <stop offset="100%" stop-color="#0b1015"/>
     </radialGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#182a20"/>
+      <stop offset="100%" stop-color="#0c130f"/>
+    </linearGradient>
+    <linearGradient id="mark" x1="6" y1="6" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d1fae5"/>
+      <stop offset="45%" stop-color="#4ade80"/>
+      <stop offset="100%" stop-color="#22c55e"/>
+    </linearGradient>
   </defs>
   <rect width="${size}" height="${size}" fill="url(#bg)"/>
-  <g transform="translate(${bx} ${by}) scale(${scale})">
-    <rect width="24" height="24" rx="5.5" fill="#4ade80"/>
-    <circle cx="6" cy="17" r="2.6" fill="#0c1210"/>
-    <circle cx="17.5" cy="6.5" r="2.6" fill="#0c1210"/>
-    <path d="M8.2 15.2C10.5 11 13.2 9.2 15.5 8.2" stroke="#0c1210" stroke-width="2.1" stroke-linecap="round" fill="none"/>
-    <path d="M11.4 6.2h8.4v8.4" stroke="#0c1210" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  ${dots}
+  <g transform="translate(${bx} ${by}) scale(${scale}) scale(${24 / 36})">
+    <rect x="0.75" y="0.75" width="34.5" height="34.5" rx="4" fill="url(#tile)" stroke="#4ade80" stroke-opacity="0.45" stroke-width="1.5"/>
+    <g transform="translate(6 6)">
+      <path d="M17.7 7.55A7.25 7.25 0 1 0 17.7 16.45" stroke="url(#mark)" stroke-width="3.1" stroke-linecap="round" fill="none"/>
+      <path d="M12.4 12H18.6" stroke="url(#mark)" stroke-width="3.1" stroke-linecap="round" fill="none"/>
+      <circle cx="12" cy="12" r="1.35" fill="#0b120e" stroke="#d1fae5" stroke-width="1.1"/>
+    </g>
   </g>
 </svg>`;
 }

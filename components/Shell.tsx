@@ -10,22 +10,42 @@ const NAV = [
   { href: "/record", label: "Track record" },
 ];
 
+function LogoMark({ size = 36 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true" className="shrink-0">
+      <defs>
+        <linearGradient id="gl-tile" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#15241c" />
+          <stop offset="100%" stopColor="#0b120e" />
+        </linearGradient>
+        <linearGradient id="gl-mark" x1="6" y1="6" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#d1fae5" />
+          <stop offset="45%" stopColor="#4ade80" />
+          <stop offset="100%" stopColor="#22c55e" />
+        </linearGradient>
+      </defs>
+      <rect x="0.75" y="0.75" width="34.5" height="34.5" rx="4" fill="url(#gl-tile)" stroke="#4ade80" strokeOpacity="0.45" strokeWidth="1.5" />
+      <path d="M11.5 7.5H25" stroke="#4ade80" strokeOpacity="0.22" strokeWidth="1" strokeDasharray="1.6 2.2" />
+      <g transform="translate(6 6)">
+        <path d="M17.7 7.55A7.25 7.25 0 1 0 17.7 16.45" stroke="url(#gl-mark)" strokeWidth="3.1" strokeLinecap="round" />
+        <path d="M12.4 12H18.6" stroke="url(#gl-mark)" strokeWidth="3.1" strokeLinecap="round" />
+        <circle cx="12" cy="12" r="1.35" fill="#0b120e" stroke="#d1fae5" strokeWidth="1.1" />
+      </g>
+    </svg>
+  );
+}
+
 function Logo() {
   return (
-    <Link href="/" prefetch={false} className="flex items-center gap-2.5 shrink-0 group">
-      <span className="relative flex h-9 w-9 items-center justify-center rounded-md bg-[#4ade80] shadow-[0_0_28px_rgba(74,222,128,0.3)]">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <circle cx="6" cy="17" r="2.6" fill="#0c1210" />
-          <circle cx="17.5" cy="6.5" r="2.6" fill="#0c1210" />
-          <path d="M8.2 15.2C10.5 11 13.2 9.2 15.5 8.2" stroke="#0c1210" strokeWidth="2.1" strokeLinecap="round" />
-          <path d="M11.4 6.2h8.4v8.4" stroke="#0c1210" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" transform="rotate(0 12 12)" />
-        </svg>
+    <Link href="/" prefetch={false} className="flex items-center gap-2.5 shrink-0 group" aria-label="GreenLight home">
+      <span className="relative flex items-center justify-center drop-shadow-[0_0_14px_rgba(74,222,128,0.28)] transition-transform duration-200 group-hover:-translate-y-px">
+        <LogoMark />
       </span>
       <span className="leading-none">
-        <span className="block font-mono text-[17px] font-bold tracking-tight text-white">
+        <span className="block font-mono text-[18px] font-extrabold tracking-[-0.02em] text-[#f4f7fa]">
           Green<span className="text-[#4ade80]">Light</span>
         </span>
-        <span className="mt-1 block text-[9.5px] font-semibold uppercase tracking-[0.22em] text-[#7e8993]">
+        <span className="mt-1 block text-[9px] font-bold uppercase tracking-[0.26em] text-[#8b96a1]">
           Connect the dots
         </span>
       </span>
