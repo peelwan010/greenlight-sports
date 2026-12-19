@@ -1,4 +1,4 @@
-import { ESPN_BASE } from "./espn";
+import { ESPN_BASE, parseEspnOdds } from "./espn";
 import { applyResults, type MatchResult, type Prediction } from "./ledger";
 import { listPredictions, markSettled, pendingPredictions, type D1Like } from "./ledger-store";
 
@@ -116,6 +116,68 @@ async function basketballResult(matchId: string, matchDate: string, needPlayers:
   return null;
 }
 
+const FOOTBALL_TOTAL_KEYS: Record<string, string> = { "1.5": "15", "2.5": "25", "3.5": "35" };
+
+function closingForFootball(closing: NonNullable<ReturnType<typeof parseEspnOdds>>["closing"]): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!closing) return out;
+  if (closing.home !== null) out.home = closing.home;
+  if (closing.draw !== null) out.draw = closing.draw;
+  if (closing.away !== null) out.away = closing.away;
+  if (closing.totalLine !== null) {
+    const suffix = FOOTBALL_TOTAL_KEYS[String(closing.totalLine)];
+    if (suffix) {
+      if (closing.overOdds !== null) out[`over${suffix}`] = closing.overOdds;
+      if (closing.underOdds !== null) out[`under${suffix}`] = closing.underOdds;
+    }
+  }
+  if (closing.spreadHomeLine !== null) {
+    const hl = closing.spreadHomeLine;
+    if (closing.spreadHomeOdds !== null) out[`hcap_home_${hl > 0 ? "+" : ""}${hl}`] = closing.spreadHomeOdds;
+    if (closing.spreadAwayOdds !== null) out[`hcap_away_${-hl > 0 ? "+" : ""}${-hl}`] = closing.spreadAwayOdds;
+  }
+  return out;
+}
+
+function closingForBasketball(closing: NonNullable<ReturnType<typeof parseEspnOdds>>["closing"], rows: Prediction[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!closing) return out;
+  if (closing.home !== null) out.ml_home = closing.home;
+  if (closing.away !== null) out.ml_away = closing.away;
+  if (closing.spreadHomeLine !== null) {
+    if (closing.spreadHomeOdds !== null) out.spread_home = closing.spreadHomeOdds;
+    if (closing.spreadAwayOdds !== null) out.spread_away = closing.spreadAwayOdds;
+  }
+  if (closing.totalLine !== null) {
+    if (closing.overOdds !== null) out.total_over = closing.overOdds;
+    if (closing.underOdds !== null) out.total_under = closing.underOdds;
+  }
+  void rows;
+  return out;
+}
+
+function closingPricesByEvent(cache: Map<string, any>, groups: Map<string, Prediction[]>): Map<string, Record<string, number>> {
+  const out = new Map<string, Record<string, number>>();
+  for (const [key, rows] of groups) {
+    const first = rows[0];
+    const prefix = first.sport === "football" ? `soccer` : `nba`;
+    for (const offset of [0, -1, 1]) {
+      const ymd = shiftDate(first.matchDate, offset);
+      const board = cache.get(`${prefix}|${ymd}`) ?? cache.get(`${first.league}|${ymd}`);
+      const ev = board?.events?.find((e: any) => String(e.id) === String(first.matchId));
+      if (!ev) continue;
+      const odds = parseEspnOdds(ev.competitions?.[0]);
+      if (!odds?.closing) continue;
+      const prices = first.sport === "football"
+        ? closingForFootball(odds.closing)
+        : closingForBasketball(odds.closing, rows);
+      if (Object.keys(prices).length > 0) out.set(`${first.sport}:${first.matchId}`, prices);
+      break;
+    }
+  }
+  return out;
+}
+
 export interface SettleReport {
   checked: number;
   matchesResolved: number;
@@ -156,6 +218,16 @@ export async function settleDuePredictions(db: D1Like | null, now = new Date()):
   }
 
   const updated = applyResults(pending, results, now.toISOString(), "espn");
+  // Capture closing prices from the same final-state board so CLV can be measured later.
+  const closing = closingPricesByEvent(cache, groups);
+  for (const p of updated) {
+    const prices = closing.get(`${p.sport}:${p.matchId}`);
+    const dec = prices?.[p.selectionKey];
+    if (dec && dec > 1) {
+      p.closingOddsDecimal = dec;
+      p.closingOddsImplied = 1 / dec;
+    }
+  }
   const settled = await markSettled(db, updated);
   const remaining = pending.length - updated.length;
   return { checked, matchesResolved: results.size, settled, remaining };

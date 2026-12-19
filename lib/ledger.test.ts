@@ -252,6 +252,61 @@ describe("settlement parser", () => {
     vi.unstubAllGlobals();
     void futureIso;
   });
+
+  it("captures football closing odds for the closing total line, not only 2.5", async () => {
+    vi.resetModules();
+    const pastIso = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+    const ymd = pastIso.slice(0, 10).replace(/-/g, "");
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes(`soccer/eng.1/scoreboard?dates=${ymd}`)) {
+        return {
+          ok: true,
+          json: async () => ({
+            events: [{
+              id: "evt1",
+              status: { type: { state: "post" } },
+              competitions: [{
+                competitors: [
+                  { homeAway: "home", score: "2" },
+                  { homeAway: "away", score: "2" },
+                ],
+                odds: [{
+                  provider: { name: "ESPN BET" },
+                  total: {
+                    over: { close: { line: "o3.5", odds: "-110" } },
+                    under: { close: { line: "o3.5", odds: "-110" } },
+                  },
+                }],
+              }],
+            }],
+          }),
+        } as any;
+      }
+      return { ok: true, json: async () => ({ events: [] }) } as any;
+    });
+    resetMemoryLedger();
+    const board = footballBoard();
+    board.fixtures[0].markets.push(sel("over35", 0.55, "lean", { odds: 2.1, implied: 0.476 }));
+    const rows = await footballLedgerRows(board, "2026-12-18T17:24:12Z");
+    const pendingRows = rows.map((r) => ({ ...r, matchDate: pastIso, predictionId: `pred_${r.fingerprint.slice(0, 8)}` })) as any[];
+    for (const r of pendingRows) {
+      const dx = {
+        ...r, settledAt: null, outcome: null, actualValue: null, settlementDetail: null, settlementSource: null,
+      };
+      (globalThis as any).__greenlightLedgerMemory.rows.set(dx.fingerprint, dx);
+    }
+    const { settleDuePredictions } = await import("./ledger-settle");
+    const report = await settleDuePredictions(null);
+    expect(report.settled).toBe(4);
+    const stored = await listPredictions(null);
+    const over35 = stored.find((p) => p.selectionKey === "over35")!;
+    const expected = 1 + 100 / 110;
+    expect(over35.outcome).toBe(1);
+    expect(over35.closingOddsDecimal).toBeCloseTo(expected, 9);
+    expect(over35.closingOddsImplied).toBeCloseTo(1 / expected, 9);
+    expect(stored.find((p) => p.selectionKey === "over25")!.closingOddsDecimal).toBeNull();
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("fractional outcomes and quarter lines", () => {

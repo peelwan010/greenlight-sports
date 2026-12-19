@@ -1,6 +1,6 @@
 const ORIGIN = "https://greenlight-sports.anshpeelwan.workers.dev";
 
-export default {
+const worker = {
   async fetch(request) {
     const url = new URL(request.url);
     const target = ORIGIN + url.pathname + url.search;
@@ -18,3 +18,5 @@ export default {
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
   },
 };
+
+export default worker;

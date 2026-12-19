@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { footballData } from "./data";
 import { ESPN_BASE, espnJson, parseCompetitors, parseEspnOdds, utcDateString, type ParsedOdds } from "./espn";
 import {
@@ -7,6 +6,7 @@ import {
 } from "./intel";
 import { clamp, poissonPmf } from "./math";
 import { pct, type Verdict } from "./format";
+import { plattCalibrate, powerNoVig } from "./odds";
 
 export interface HistStat {
   hit: number;
@@ -29,6 +29,15 @@ export interface Selection {
   implied: number | null;
   edge: number | null;
   ev: number | null;
+  /** Probability used for decisions: market no-vig anchor when a price exists, otherwise validated calibration. */
+  calibratedProb: number;
+  bestOdds: number | null;
+  bestAmerican: string | null;
+  bestProvider: string | null;
+  bookCount: number;
+  openingOdds: number | null;
+  closingOdds: number | null;
+  movementDelta: number | null;
 }
 
 export interface TeamLite {
@@ -342,33 +351,76 @@ const TOTAL_KEY_FROM_LINE: Record<string, { over: string; under: string }> = {
   "3.5": { over: "over35", under: "under35" },
 };
 
+const MARKET_ANCHOR_KEYS = new Set(["home", "draw", "away", "over25", "under25"]);
+const CALIBRATED_TOTALS = new Set(["over25", "under25"]);
+
+/** Calibration when no market price exists, fitted walk-forward on 2023-24/2024-25 and checked on 2025-26. */
+export function calibratedFootballProb(key: string, rawProb: number): number {
+  if (CALIBRATED_TOTALS.has(key)) return plattCalibrate(rawProb, 0.3, 0.4);
+  return rawProb;
+}
+
+function setQuote(s: Selection, price: number | null, american: string | null, provider: string | null, fairProb: number | null, bookCount: number) {
+  if (price === null || !Number.isFinite(price) || price <= 1) return;
+  s.odds = price;
+  s.bestOdds = price;
+  s.american = american;
+  s.bestAmerican = american;
+  s.bestProvider = provider;
+  s.bookCount = bookCount;
+  if (fairProb !== null && MARKET_ANCHOR_KEYS.has(s.key)) {
+    s.calibratedProb = fairProb;
+    s.implied = fairProb;
+    s.edge = s.calibratedProb - fairProb;
+    s.ev = s.calibratedProb * price - 1;
+  } else {
+    s.implied = 1 / price;
+    s.edge = s.calibratedProb - s.implied;
+    s.ev = s.calibratedProb * price - 1;
+  }
+}
+
 function attachOdds(sels: Selection[], odds: ParsedOdds | null) {
   if (!odds) return;
+  const best = odds.best;
+  const books = odds.bookCount || 1;
   // 1X2: remove vig across all three
-  const impRaw = [odds.home ? 1 / odds.home : 0, odds.draw ? 1 / odds.draw : 0, odds.away ? 1 / odds.away : 0];
-  const impSum = impRaw[0] + impRaw[1] + impRaw[2];
-  if (impSum > 0) {
-    [["home", odds.home, odds.homeAmerican, impRaw[0]], ["draw", odds.draw, odds.drawAmerican, impRaw[1]], ["away", odds.away, odds.awayAmerican, impRaw[2]]]
-      .forEach(([key, dec, am, raw]) => {
-        const s = sels.find((x) => x.key === key);
-        if (!s || !dec) return;
-        s.odds = dec as number;
-        s.american = (am as string) ?? null;
-        s.implied = (raw as number) / impSum;
-        s.edge = s.prob - s.implied;
-        s.ev = s.prob * (dec as number) - 1;
-      });
-  }
+  const fair123 = powerNoVig([odds.home, odds.draw, odds.away]);
+  const open123 = odds.opening ? powerNoVig([odds.opening.home, odds.opening.draw, odds.opening.away]) : [null, null, null];
+  const keys = ["home", "draw", "away"] as const;
+  keys.forEach((key, i) => {
+    const s = sels.find((x) => x.key === key);
+    if (!s) return;
+    const q = best?.[key] ?? null;
+    const price = q?.odds ?? odds[key];
+    const am = q?.american ?? odds[`${key}American` as const];
+    setQuote(s, price, am, q?.provider ?? odds.provider, fair123[i], books);
+    s.openingOdds = odds.opening?.[key] ?? null;
+    s.closingOdds = odds.closing?.[key] ?? null;
+    if (s.implied !== null && open123[i] !== null) s.movementDelta = s.implied - (open123[i] as number);
+  });
   // Totals
   if (odds.totalLine !== null && odds.overOdds && odds.underOdds) {
     const pair = TOTAL_KEY_FROM_LINE[String(odds.totalLine)];
     if (pair) {
+      const fairT = powerNoVig([odds.overOdds, odds.underOdds]);
+      const openT = odds.opening ? powerNoVig([odds.opening.overOdds, odds.opening.underOdds]) : [null, null];
       const o = sels.find((x) => x.key === pair.over);
       const u = sels.find((x) => x.key === pair.under);
-      const io = 1 / odds.overOdds, iu = 1 / odds.underOdds;
-      const sum = io + iu;
-      if (o) { o.odds = odds.overOdds; o.american = odds.overAmerican; o.implied = io / sum; o.edge = o.prob - o.implied; o.ev = o.prob * odds.overOdds - 1; }
-      if (u) { u.odds = odds.underOdds; u.american = odds.underAmerican; u.implied = iu / sum; u.edge = u.prob - u.implied; u.ev = u.prob * odds.underOdds - 1; }
+      const qo = best?.overOdds ?? null;
+      const qu = best?.underOdds ?? null;
+      if (o) {
+        setQuote(o, qo?.odds ?? odds.overOdds, qo?.american ?? odds.overAmerican, qo?.provider ?? odds.provider, fairT[0], books);
+        o.openingOdds = odds.opening?.overOdds ?? null;
+        o.closingOdds = odds.closing?.overOdds ?? null;
+        if (o.implied !== null && openT[0] !== null) o.movementDelta = o.implied - (openT[0] as number);
+      }
+      if (u) {
+        setQuote(u, qu?.odds ?? odds.underOdds, qu?.american ?? odds.underAmerican, qu?.provider ?? odds.provider, fairT[1], books);
+        u.openingOdds = odds.opening?.underOdds ?? null;
+        u.closingOdds = odds.closing?.underOdds ?? null;
+        if (u.implied !== null && openT[1] !== null) u.movementDelta = u.implied - (openT[1] as number);
+      }
     }
   }
   // Spreads
@@ -378,10 +430,13 @@ function attachOdds(sels: Selection[], odds: ParsedOdds | null) {
     const ak = `hcap_away_${-hl > 0 ? "+" : ""}${-hl}`;
     const h = sels.find((x) => x.key === hk);
     const a = sels.find((x) => x.key === ak);
-    const ih = 1 / odds.spreadHomeOdds, ia = 1 / odds.spreadAwayOdds;
-    const sum = ih + ia;
-    if (h) { h.odds = odds.spreadHomeOdds; h.american = odds.spreadHomeAmerican; h.implied = ih / sum; h.edge = h.prob - h.implied; h.ev = h.prob * odds.spreadHomeOdds - 1; }
-    if (a) { a.odds = odds.spreadAwayOdds; a.american = odds.spreadAwayAmerican; a.implied = ia / sum; a.edge = a.prob - a.implied; a.ev = a.prob * odds.spreadAwayOdds - 1; }
+    const fairS = powerNoVig([odds.spreadHomeOdds, odds.spreadAwayOdds]);
+    const qh = best?.spreadHomeOdds ?? null;
+    const qa = best?.spreadAwayOdds ?? null;
+    if (h) setQuote(h, qh?.odds ?? odds.spreadHomeOdds, qh?.american ?? odds.spreadHomeAmerican, qh?.provider ?? odds.provider, null, books);
+    if (a) setQuote(a, qa?.odds ?? odds.spreadAwayOdds, qa?.american ?? odds.spreadAwayAmerican, qa?.provider ?? odds.provider, null, books);
+    if (h && fairS[0] !== null) { h.implied = fairS[0]; h.edge = h.calibratedProb - h.implied; h.ev = h.odds !== null ? h.calibratedProb * h.odds - 1 : null; }
+    if (a && fairS[1] !== null) { a.implied = fairS[1]; a.edge = a.calibratedProb - a.implied; a.ev = a.odds !== null ? a.calibratedProb * a.odds - 1 : null; }
   }
 }
 
@@ -452,9 +507,12 @@ export function buildFixture(args: {
   const { sels: raw, home: ph, draw: pd, away: pa } = rawMarkets(lh, la, model.rho ?? 0);
   const sels: Selection[] = raw.map((s) => {
     const hist = histFromProfile(bucketProf, s.key);
+    const calibratedProb = calibratedFootballProb(s.key, s.prob);
     return {
-      ...s, hist, verdict: footballVerdict(s.prob, hist),
+      ...s, hist, verdict: footballVerdict(calibratedProb, hist),
       odds: null, american: null, implied: null, edge: null, ev: null,
+      calibratedProb, bestOdds: null, bestAmerican: null, bestProvider: null, bookCount: 0,
+      openingOdds: null, closingOdds: null, movementDelta: null,
     };
   });
   attachOdds(sels, args.odds);
@@ -571,7 +629,10 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
       if (!comp || !model) continue;
       const st = ev.status?.type ?? comp.status?.type ?? {};
       const state = String(st.state ?? "pre");
-      if (state === "post") continue;
+      if (state === "post" || state === "in") continue;
+      const kickoffMs = Date.parse(ev.date ?? "");
+      const nowMs = Date.now();
+      if (!Number.isFinite(kickoffMs) || kickoffMs <= nowMs || kickoffMs > nowMs + 2 * 24 * 3600 * 1000) continue;
       const { home, away } = parseCompetitors(comp);
       if (!home || !away) continue;
       const hName: string = home.team?.displayName ?? "Home";

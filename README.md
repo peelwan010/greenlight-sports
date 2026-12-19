@@ -20,6 +20,39 @@ The site is a PWA (`public/manifest.webmanifest`, icons in `public/icons/`, `app
 
 Icons are regenerated with `npm run icons` (`tools/make-icons.mjs`).
 
+## Betting intelligence upgrade
+
+The Today tab is a decision desk, not a list of tips. Shared rules live in `lib/odds.ts` and `lib/decision.ts`; validated model changes live in `lib/football.ts`, `lib/basketball.ts` and `lib/opportunities.ts`.
+
+- **Odds math:** power-method no-vig fair probabilities, expected value, fractional Kelly (quarter Kelly, capped at 5% stake) and closing line value (`lib/odds.ts`).
+- **Market intelligence:** ESPN odds parsing now reads opening and closing snapshots and the best available price across every book in the feed (`lib/espn.ts`), so edge can be measured against fair value rather than the model's own guess.
+- **Decisions:** every selection is `BET`, `LEAN` or `NO BET`. A `BET` needs a real price, expected value of at least +2.5%, an edge larger than half its estimation uncertainty, historical reliability for that market and data quality of at least 50%. No price means `NO BET` — player props are projections only. Usage-gap lift is capped and flagged as unvalidated.
+- **Calibration:** football 1X2 fair probabilities are anchored to no-vig market odds (the market beat the model on every held-out match); goals markets use a walk-forward Platt fit; basketball props use per-stat Platt fits. Numbers and methodology: `docs/UPGRADE_REPORT.md`, reproduced with `python3 scripts/validate_upgrades.py`.
+- **Today tab:** ranked opportunities with price, fair odds, market implied, EV, edge, uncertainty, reliability, data quality, injury status, reasons and risks; a "No bet and why" panel; upcoming opportunities; recent ledger performance; and data/model status (feed freshness, cache fallback, model versions).
+- **Freshness:** ESPN responses cache for 180 s, retry once with an 8 s timeout, and fall back to the last good response marked as stale when a refresh fails.
+
+## Actual bet tracker
+
+Log real bets and see profit/loss, ROI, win rate, average odds, drawdown, closing line value and breakdowns by sport and market.
+
+- UI: `/bets` (nav: **My bets**).
+- API: `app/api/bets/route.ts` — `GET /api/bets` returns `{ storage, stats, bets }`; `POST` creates; `PATCH` updates result, closing odds or notes; `DELETE /api/bets?id=...` removes. Validation errors use `{ error: { code, message, details } }`.
+- Storage: D1 table `actual_bets` from `migrations/0003_bets.sql` in the same `LEDGER` database (falls back to in-memory storage without the binding).
+
+```bash
+curl -s -X POST http://localhost:3000/api/bets \
+  -H 'Content-Type: application/json' \
+  -d '{"sport":"football","match":"Arsenal vs Chelsea","market":"Match result","selection":"Arsenal to win","bookmaker":"Example","oddsDecimal":2.1,"stake":10}'
+curl -s http://localhost:3000/api/bets
+```
+
+Apply the new migration before deploying:
+
+```bash
+npx wrangler d1 migrations apply greenlight-ledger --remote
+npx wrangler d1 migrations apply greenlight-ledger --local
+```
+
 ## Prospective prediction ledger
 
 Every actionable pick the app shows is recorded with its timestamp, probability, verdict, odds and model/rule version, then graded once the event finishes. See `docs/MILESTONE_1_REPORT.md` for what is stored and the backtest evidence.
@@ -65,4 +98,13 @@ Only the Worker needs redeploying when the app changes; the Pages proxy stays as
 
 ```bash
 npm run typecheck && npm run lint && npm test && npm run build
+python3 scripts/validate_upgrades.py   # walk-forward calibration evidence
 ```
+
+## Troubleshooting
+
+- **Today tab shows "No bet qualifies right now"** — this is the decision rule at work: no selection's best price beats fair value by enough. Nothing is forced.
+- **Player props show NO BET** — the feed has no prop prices, so value cannot be measured. They remain projections with a calibrated probability.
+- **"Serving last-good cached ESPN response"** — ESPN failed or timed out, so the app is showing the previous cached payload; refresh later.
+- **`/api/bets` or `/api/ledger` reports `"storage":"memory"`** — the `LEDGER` D1 binding is missing or migrations are not applied (see above). Data in memory is lost when the process restarts.
+- **Closing line value shows "—"** — closing odds were not recorded for that bet yet; add them in the bet history or wait for ledger settlement to capture the close.

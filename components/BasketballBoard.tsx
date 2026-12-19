@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { ChevronDown, RefreshCw, Wifi, WifiOff } from "lucide-react";
 import type { BasketballBoard, BballGame, BballPlayer, PropPick } from "@/lib/basketball";
 import type { Selection } from "@/lib/football";
-import { formatKickoff, formatTimeUTC, pct } from "@/lib/format";
+import { formatKickoff, formatTimeIST, pct } from "@/lib/format";
 import { ConsistencyBar, DotList, ProbBar, SectionHead, Sparkbars, Stat, TeamBadge, VerdictPill } from "@/components/ui";
 
 type Tab = "props" | "games";
@@ -17,7 +17,7 @@ function StatusStrip({ board }: { board: BasketballBoard }) {
         {board.live ? "Live feed connected" : "Showing snapshot"}
       </span>
       <span className="text-[12px] text-[#7e8993]">
-        Games &amp; stats fetched {formatTimeUTC(board.fetchedAt)} · ratings through {board.ratingsThrough}
+        Games &amp; stats fetched {formatTimeIST(board.fetchedAt)} · ratings through {board.ratingsThrough}
       </span>
     </div>
   );
@@ -259,8 +259,9 @@ export default function BasketballBoard({ initial }: { initial: BasketballBoard 
     [byPlayer, board.players],
   );
   const strongCount = props.filter((p) => p.verdict === "green").length;
-  const todayKey = board.fetchedAt.slice(0, 10);
-  const todayCount = board.games.filter((g) => g.kickoff.slice(0, 10) === todayKey).length;
+  const istDay = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(iso));
+  const todayKey = istDay(board.fetchedAt);
+  const todayCount = board.games.filter((g) => istDay(g.kickoff) === todayKey).length;
 
   return (
     <>
@@ -286,7 +287,7 @@ export default function BasketballBoard({ initial }: { initial: BasketballBoard 
           ))}
         </div>
         <span className="ml-auto text-[12px] text-[#7e8993]">
-          Today&apos;s slate: {todayCount} game{todayCount === 1 ? "" : "s"} tip off today (UTC)
+          Today&apos;s slate: {todayCount} game{todayCount === 1 ? "" : "s"} tip off today (IST)
         </span>
       </div>
 

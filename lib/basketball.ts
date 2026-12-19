@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { basketballData } from "./data";
 import { ESPN_BASE, espnJson, parseCompetitors, parseEspnOdds, utcDateString, type ParsedOdds } from "./espn";
 import { clamp, mean, phi, stdev, weightedMean } from "./math";
@@ -9,6 +8,7 @@ import {
   type AvailabilityPlayer, type MatchIntel, type TeamIntel,
 } from "./intel";
 import { computeGapProfile, gapNote as describeGap, logStat, type GapStat } from "./basketball-gap";
+import { plattCalibrate, powerNoVig } from "./odds";
 
 const ALIAS: Record<string, string> = { GS: "GSW", NO: "NOP", NY: "NYK", SA: "SAS", UTAH: "UTA", WSH: "WAS" };
 const normAbbr = (a: string) => ALIAS[a] ?? a;
@@ -22,6 +22,10 @@ export interface PropPick {
   line: number;
   side: "over" | "under";
   prob: number;
+  /** Walk-forward Platt calibrated probability from the stored prop backtest. */
+  calibratedProb: number;
+  uncertainty: number;
+  gapApplied?: boolean;
   mu: number;
   sd: number;
   hitSeason: { hits: number; n: number; rate: number };
@@ -157,6 +161,19 @@ const MILESTONES: Record<BballStat, number[]> = {
   pra: [25.5, 35.5, 45.5, 55.5],
 };
 
+const PROP_CALIBRATION: Record<BballStat, { a: number; b: number }> = {
+  pts: { a: -0.1, b: 0.84 },
+  reb: { a: -0.2, b: 0.86 },
+  ast: { a: -0.18, b: 1.0 },
+  tpm: { a: -0.24, b: 0.84 },
+  pra: { a: -0.18, b: 0.88 },
+};
+
+export function calibratedPropProb(stat: BballStat, prob: number): number {
+  const c = PROP_CALIBRATION[stat];
+  return plattCalibrate(prob, c.a, c.b);
+}
+
 export function propVerdict(prob: number, blendedHit: number, consistency: number, kind: string): Verdict {
   if (prob <= 0.1) return "avoid";
   if (kind === "milestone") return prob >= 0.55 ? "lean" : "neutral";
@@ -205,7 +222,10 @@ export function evaluateProp(args: {
   const consistency = Math.round(100 * blendedHit * (0.85 + 0.15 * stability) * 10) / 10;
   return {
     key: `${stat}:${line}:${side}`,
-    stat, statLabel: STAT_LABEL[stat], line, side, prob, mu, sd,
+    stat, statLabel: STAT_LABEL[stat], line, side, prob,
+    calibratedProb: calibratedPropProb(stat, prob),
+    uncertainty: Math.max(0.04, Math.sqrt((prob * (1 - prob)) / Math.max(10, series.length))),
+    mu, sd,
     hitSeason, hitLast10, hitPrev, consistency,
     verdict: propVerdict(prob, blendedHit, consistency, kind),
     kind, oppFactor, blendedHit,
@@ -311,10 +331,14 @@ function buildPlayerProps(args: {
     const prevSeries = prevLogs.map((r) => valueOf(r, stat));
     if (series.length < 4) continue;
     const factor = data.teamDef?.[stat]?.[oppAbbr] ?? 1;
-    const gapFactor = gap.factors[stat as GapStat] ?? 1;
+    const rawGapFactor = gap.factors[stat as GapStat] ?? 1;
     const withoutSeries = gap.withoutLogs.map((r) => valueOf(r, stat));
+    const gapApplied = Math.abs(rawGapFactor - 1) > 1e-9;
+    const gapConfidence = clamp(withoutSeries.length / 6, 0.35, 1);
+    const gapFactor = 1 + clamp((rawGapFactor - 1) * gapConfidence, -0.18, 0.18);
     const { rec, mu, sd, mainLine, baselineMu } = recommendPlayerProp({ stat, series, prevSeries, oppFactor: factor, gapFactor, minRatio, withoutSeries, floors });
     rec.gapNote = describeGap(gap, stat as GapStat, player.name);
+    rec.gapApplied = gapApplied;
     recommended.push(rec);
 
     // Alt lines around the fair line, both sides shown via the stronger side
@@ -422,7 +446,10 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number 
     if (!comp) continue;
     const st = ev.status?.type ?? comp.status?.type ?? {};
     const state = String(st.state ?? "pre");
-    if (state === "post") continue;
+    if (state === "post" || state === "in") continue;
+    const kickoffMs = Date.parse(ev.date ?? "");
+    const nowMs = Date.now();
+    if (!Number.isFinite(kickoffMs) || kickoffMs <= nowMs || kickoffMs > nowMs + 2 * 24 * 3600 * 1000) continue;
     const { home: hc, away: ac } = parseCompetitors(comp);
     if (!hc || !ac) continue;
     const home = teamSide(hc.team?.abbreviation ?? "", hc.team, data);
@@ -458,27 +485,40 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number 
     const homeWin = phi(predMargin / lg.sigmaMargin);
     const odds = parseEspnOdds(comp);
 
-    const mkSel = (key: string, group: string, label: string, prob: number, oddsDec: number | null, american: string | null, impliedRaw: number | null, impliedNorm: number | null): Selection => {
+    const best = odds?.best ?? null;
+    const books = odds?.bookCount || 1;
+    const priceOf = (key: "home" | "away" | "overOdds" | "underOdds" | "spreadHomeOdds" | "spreadAwayOdds", fallback: number | null, american: string | null, impliedNorm: number | null, prob: number): { dec: number | null; am: string | null; prov: string | null; implied: number | null; cal: number } => {
+      const q = best?.[key] ?? null;
+      const dec = q?.odds ?? fallback;
+      const am = q?.american ?? american;
+      const prov = q?.provider ?? odds?.provider ?? null;
+      return { dec, am, prov, implied: impliedNorm ?? (dec ? 1 / dec : null), cal: impliedNorm ?? prob };
+    };
+    const mkSel = (key: string, group: string, label: string, prob: number, oddsDec: number | null, american: string | null, impliedRaw: number | null, impliedNorm: number | null, bestAm?: string | null, provider?: string | null, opening?: number | null, closing?: number | null): Selection => {
+      const cal = impliedNorm ?? prob;
       const s: Selection = {
         key, group, label, prob, hist: null, verdict: "neutral",
         odds: oddsDec, american, implied: impliedRaw, edge: null, ev: null,
+        calibratedProb: cal, bestOdds: oddsDec, bestAmerican: bestAm ?? american, bestProvider: provider ?? null,
+        bookCount: books, openingOdds: opening ?? null, closingOdds: closing ?? null, movementDelta: null,
       };
       if (oddsDec && impliedNorm !== null) {
         s.implied = impliedNorm;
-        s.edge = prob - impliedNorm;
-        s.ev = prob * oddsDec - 1;
+        s.edge = cal - impliedNorm;
+        s.ev = cal * oddsDec - 1;
       }
       return s;
     };
 
     const markets: Selection[] = [];
-    // Moneyline
-    const mlRaw = [odds?.home ? 1 / odds.home : null, odds?.away ? 1 / odds.away : null];
-    const mlSum = (mlRaw[0] ?? 0) + (mlRaw[1] ?? 0);
+    // Moneyline: proportional no-vig, best available price across books.
+    const mlFair = powerNoVig([odds?.home, odds?.away]);
     const hWinRate = home.last10.length ? home.last10.filter((g) => g.w).length / home.last10.length : 0.5;
     const aWinRate = away.last10.length ? away.last10.filter((g) => g.w).length / away.last10.length : 0.5;
-    const mlHome = mkSel("ml_home", "Moneyline", `${home.short} to win`, homeWin, odds?.home ?? null, odds?.homeAmerican ?? null, odds?.home ? 1 / odds.home : null, mlSum ? (mlRaw[0] ?? 0) / mlSum : null);
-    const mlAway = mkSel("ml_away", "Moneyline", `${away.short} to win`, 1 - homeWin, odds?.away ?? null, odds?.awayAmerican ?? null, odds?.away ? 1 / odds.away : null, mlSum ? (mlRaw[1] ?? 0) / mlSum : null);
+    const qh = priceOf("home", odds?.home ?? null, odds?.homeAmerican ?? null, mlFair[0], homeWin);
+    const qa = priceOf("away", odds?.away ?? null, odds?.awayAmerican ?? null, mlFair[1], 1 - homeWin);
+    const mlHome = mkSel("ml_home", "Moneyline", `${home.short} to win`, homeWin, qh.dec, qh.am, odds?.home ? 1 / odds.home : null, qh.implied, qh.am, qh.prov, odds?.opening?.home ?? null, odds?.closing?.home ?? null);
+    const mlAway = mkSel("ml_away", "Moneyline", `${away.short} to win`, 1 - homeWin, qa.dec, qa.am, odds?.away ? 1 / odds.away : null, qa.implied, qa.am, qa.prov, odds?.opening?.away ?? null, odds?.closing?.away ?? null);
     mlHome.hist = { hit: Math.round(hWinRate * home.last10.length), n: home.last10.length, rate: hWinRate, consistency: Math.round(hWinRate * 100 * 0.9), seasons: [] };
     mlAway.hist = { hit: Math.round(aWinRate * away.last10.length), n: away.last10.length, rate: aWinRate, consistency: Math.round(aWinRate * 100 * 0.9), seasons: [] };
     mlHome.verdict = homeWin >= 0.62 && hWinRate >= 0.55 ? "green" : homeWin >= 0.55 ? "lean" : "neutral";
@@ -490,16 +530,17 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number 
       const line = odds.spreadHomeLine;
       const pHome = 1 - phi((line - predMargin) / lg.sigmaMargin);
       const pAway = 1 - pHome;
+      const spFair = powerNoVig([odds.spreadHomeOdds, odds.spreadAwayOdds]);
+      const qsh = priceOf("spreadHomeOdds", odds.spreadHomeOdds, odds.spreadHomeAmerican, spFair[0], pHome);
+      const qsa = priceOf("spreadAwayOdds", odds.spreadAwayOdds, odds.spreadAwayAmerican, spFair[1], pAway);
       markets.push(
-        mkSel("spread_home", "Spread", `${home.short} ${line > 0 ? "+" : ""}${line}`, pHome, odds.spreadHomeOdds, odds.spreadHomeAmerican, odds.spreadHomeOdds ? 1 / odds.spreadHomeOdds : null, null),
-        mkSel("spread_away", "Spread", `${away.short} ${-line > 0 ? "+" : ""}${-line}`, pAway, odds.spreadAwayOdds, odds.spreadAwayAmerican, odds.spreadAwayOdds ? 1 / odds.spreadAwayOdds : null, null),
+        mkSel("spread_home", "Spread", `${home.short} ${line > 0 ? "+" : ""}${line}`, pHome, qsh.dec, qsh.am, odds.spreadHomeOdds ? 1 / odds.spreadHomeOdds : null, qsh.implied, qsh.am, qsh.prov),
+        mkSel("spread_away", "Spread", `${away.short} ${-line > 0 ? "+" : ""}${-line}`, pAway, qsa.dec, qsa.am, odds.spreadAwayOdds ? 1 / odds.spreadAwayOdds : null, qsa.implied, qsa.am, qsa.prov),
       );
-      const sp = markets.filter((m) => m.group === "Spread" && m.odds);
-      const sSum = sp.reduce((a, m) => a + 1 / (m.odds as number), 0);
-      for (const m of sp) {
-        m.implied = (1 / (m.odds as number)) / sSum;
-        m.edge = m.prob - m.implied;
-        m.ev = m.prob * (m.odds as number) - 1;
+      for (const m of markets.filter((x) => x.group === "Spread" && x.odds)) {
+        m.calibratedProb = m.implied ?? m.prob;
+        m.edge = m.calibratedProb - (m.implied ?? 1 / (m.odds as number));
+        m.ev = m.calibratedProb * (m.odds as number) - 1;
       }
     }
     // Total
@@ -511,10 +552,13 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number 
       const overRate = combined.length ? overHits / combined.length : 0.5;
       const iOver = 1 / odds.overOdds, iUnder = 1 / odds.underOdds;
       const iSum = iOver + iUnder;
-      const o = mkSel("total_over", "Total", `Over ${line}`, pOver, odds.overOdds, odds.overAmerican, iOver, iOver / iSum);
-      const u = mkSel("total_under", "Total", `Under ${line}`, 1 - pOver, odds.underOdds, odds.underAmerican, iUnder, iUnder / iSum);
-      o.edge = pOver - iOver / iSum; o.ev = pOver * odds.overOdds - 1;
-      u.edge = (1 - pOver) - iUnder / iSum; u.ev = (1 - pOver) * odds.underOdds - 1;
+      const tFair = powerNoVig([odds.overOdds, odds.underOdds]);
+      const qo = priceOf("overOdds", odds.overOdds, odds.overAmerican, tFair[0], pOver);
+      const qu = priceOf("underOdds", odds.underOdds, odds.underAmerican, tFair[1], 1 - pOver);
+      const o = mkSel("total_over", "Total", `Over ${line}`, pOver, qo.dec, qo.am, iOver, qo.implied, qo.am, qo.prov, odds.opening?.overOdds ?? null, odds.closing?.overOdds ?? null);
+      const u = mkSel("total_under", "Total", `Under ${line}`, 1 - pOver, qu.dec, qu.am, iUnder, qu.implied, qu.am, qu.prov, odds.opening?.underOdds ?? null, odds.closing?.underOdds ?? null);
+      o.edge = o.calibratedProb - (qo.implied ?? iOver / iSum); o.ev = o.odds ? o.calibratedProb * o.odds - 1 : null;
+      u.edge = u.calibratedProb - (qu.implied ?? iUnder / iSum); u.ev = u.odds ? u.calibratedProb * u.odds - 1 : null;
       o.hist = { hit: overHits, n: combined.length, rate: overRate, consistency: Math.round(overRate * 100 * 0.9), seasons: [] };
       u.hist = { hit: combined.length - overHits, n: combined.length, rate: 1 - overRate, consistency: Math.round((1 - overRate) * 100 * 0.9), seasons: [] };
       o.verdict = pOver >= 0.6 && overRate >= 0.55 ? "green" : pOver >= 0.55 ? "lean" : "neutral";

@@ -69,7 +69,11 @@ export function runFootballReplay(replay: FootballReplay): FootballBacktestResul
     const { sels: raw } = rawMarkets(m.lh, m.la, m.rho);
     const sels: Selection[] = raw.map((s) => {
       const hist = histFromProfile(bucketProf, s.key);
-      return { ...s, hist, verdict: footballVerdict(s.prob, hist), odds: null, american: null, implied: null, edge: null, ev: null };
+      return {
+        ...s, hist, verdict: footballVerdict(s.prob, hist), odds: null, american: null, implied: null, edge: null, ev: null,
+        calibratedProb: s.prob, bestOdds: null, bestAmerican: null, bestProvider: null, bookCount: 0,
+        openingOdds: null, closingOdds: null, movementDelta: null,
+      };
     });
     const pickPool = sels.filter((s) => s.group !== "Correct score" && s.group !== "Half-time / Full-time");
     const greens = pickPool.filter((s) => s.verdict === "green").sort((a, b) => pickScore(b) - pickScore(a));

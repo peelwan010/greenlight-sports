@@ -4,7 +4,6 @@ import { SectionHead, Stat } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 const fb: any = (footballData() as any).backtest;
 const bb: any = (basketballData() as any).backtest;
 

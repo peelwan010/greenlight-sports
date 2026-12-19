@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { availabilityWeight, type AvailabilityStatus, type TeamIntel } from "./intel";
 import { clamp, mean } from "./math";
 

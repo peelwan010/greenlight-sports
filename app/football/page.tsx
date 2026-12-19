@@ -4,7 +4,7 @@ import FootballBoardClient from "@/components/FootballBoard";
 export const dynamic = "force-dynamic";
 
 export default async function FootballPage() {
-  const board = await getFootballBoard({ days: 5 });
+  const board = await getFootballBoard({ days: 3 });
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
       <div className="mb-6">

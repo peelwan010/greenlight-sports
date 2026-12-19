@@ -23,15 +23,17 @@ export function decimalToAmerican(dec: number | null | undefined): string {
   return a > 0 ? `+${a}` : `${a}`;
 }
 
+export const IST_TIME_ZONE = "Asia/Kolkata";
+
 export function formatKickoff(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   try {
     return new Intl.DateTimeFormat("en-GB", {
-      weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC",
-    }).format(d) + " UTC";
+      weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: IST_TIME_ZONE,
+    }).format(d) + " IST";
   } catch {
-    return iso.slice(0, 16).replace("T", " ") + " UTC";
+    return iso.slice(0, 16).replace("T", " ") + " IST";
   }
 }
 
@@ -45,11 +47,11 @@ export function formatDateUTC(iso: string): string {
   }
 }
 
-export function formatTimeUTC(iso: string): string {
+export function formatTimeIST(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   try {
-    return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }).format(d) + " UTC";
+    return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: IST_TIME_ZONE }).format(d) + " IST";
   } catch {
     return "";
   }

@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { ChevronDown, RefreshCw, Wifi, WifiOff } from "lucide-react";
 import type { Fixture, FootballBoard, Selection } from "@/lib/football";
-import { formatKickoff, formatTimeUTC, pct } from "@/lib/format";
+import { formatKickoff, formatTimeIST, pct } from "@/lib/format";
 import { ConsistencyBar, DotList, EdgePill, ProbBar, SectionHead, TeamBadge, VerdictPill } from "@/components/ui";
 
 const KEY_GROUPS = ["Match result", "Double chance", "Draw no bet", "Handicap", "Total goals", "Both teams to score"];
@@ -269,7 +269,7 @@ function FixtureCard({ fx, open, onToggle }: { fx: Fixture; open: boolean; onTog
               </span>
             ) : (
               <>
-                <span className="mono text-[12.5px] font-semibold text-[#c9d6ce] sm:hidden">{formatTimeUTC(fx.kickoff)}</span>
+                <span className="mono text-[12.5px] font-semibold text-[#c9d6ce] sm:hidden">{formatTimeIST(fx.kickoff)}</span>
                 <span className="mono hidden text-[12.5px] font-semibold leading-tight text-[#c9d6ce] sm:block">{formatKickoff(fx.kickoff)}</span>
               </>
             )}
@@ -317,7 +317,7 @@ export default function FootballBoardClient({ initial }: { initial: FootballBoar
     setError(null);
     startTransition(async () => {
       try {
-        const res = await fetch("/api/football?league=all&force=1&days=5", { cache: "no-store" });
+        const res = await fetch("/api/football?league=all&force=1&days=3", { cache: "no-store" });
         if (!res.ok) throw new Error("Live feed request failed");
         const json = (await res.json()) as FootballBoard;
         setBoard(json);
@@ -349,7 +349,7 @@ export default function FootballBoardClient({ initial }: { initial: FootballBoar
           {board.live ? <Wifi size={12} /> : <WifiOff size={12} />}
           {board.live ? "Live feed connected" : "Showing snapshot"}
         </span>
-        <span className="text-[12px] text-[#81948a]">Fixtures &amp; DraftKings odds fetched {formatTimeUTC(board.fetchedAt)} · ratings through {board.ratingsThrough}</span>
+        <span className="text-[12px] text-[#81948a]">Fixtures &amp; DraftKings odds fetched {formatTimeIST(board.fetchedAt)} · ratings through {board.ratingsThrough}</span>
         <button type="button" className="btn ml-auto" onClick={refresh} disabled={pending}>
           <RefreshCw size={14} className={pending ? "animate-spin" : ""} />
           {pending ? "Fetching latest…" : "Refresh live data"}
@@ -374,7 +374,7 @@ export default function FootballBoardClient({ initial }: { initial: FootballBoar
         sub={
           fixtures.length
             ? `${greenCount} strong tips where the simulation and three seasons of real results agree. Open any match to see every tip, how often it has landed, and the reasoning behind each call.`
-            : "The ESPN feed did not return fixtures for the next 5 days in this selection. Try Refresh, or pick another league."
+            : "The ESPN feed did not return fixtures for the next 2 days in this selection. Try Refresh, or pick another league."
         }
       />
 

@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import footballJson from "../data/football.json";
 import basketballJson from "../data/basketball.json";
 
