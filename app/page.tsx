@@ -1,6 +1,7 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { getFootballBoard } from "@/lib/football";
-import type { Fixture, FootballBoard } from "@/lib/football";
+import type { Fixture } from "@/lib/football";
 import { getBasketballBoard } from "@/lib/basketball";
 import type { BasketballBoard } from "@/lib/basketball";
 import { formatKickoff, pct } from "@/lib/format";
@@ -14,15 +15,54 @@ const PILLARS = [
   { n: "03", title: "Plain-English reason for every selection", body: "The model writes out what drove the number — form, injuries, rest or price." },
 ];
 
-async function loadBoards(): Promise<{
-  football: FootballBoard | null;
-  basketball: BasketballBoard | null;
-}> {
-  const [fb, bb] = await Promise.allSettled([getFootballBoard({ days: 5 }), getBasketballBoard({})]);
-  return {
-    football: fb.status === "fulfilled" ? fb.value : null,
-    basketball: bb.status === "fulfilled" ? bb.value : null,
-  };
+function SectionSkeleton() {
+  return (
+    <div className="grid gap-2" aria-hidden="true">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="h-[84px] animate-pulse rounded-[4px] border border-white/[0.06] bg-white/[0.03]" />
+      ))}
+    </div>
+  );
+}
+
+async function loadFootball(): Promise<Fixture[] | null> {
+  try {
+    return (await getFootballBoard({ days: 5 })).fixtures;
+  } catch {
+    return null;
+  }
+}
+
+async function loadBasketball(): Promise<BasketballBoard | null> {
+  try {
+    return await getBasketballBoard({});
+  } catch {
+    return null;
+  }
+}
+
+async function FootballSection() {
+  const fixtures = await loadFootball();
+  if (!fixtures) {
+    return (
+      <p className="card-soft p-4 text-[13px] leading-relaxed text-[#ffd489]">
+        Live football data could not be loaded just now. Refresh this page to try again.
+      </p>
+    );
+  }
+  return <LeagueRows fixtures={fixtures} />;
+}
+
+async function BasketballSection() {
+  const board = await loadBasketball();
+  if (!board) {
+    return (
+      <p className="card-soft p-4 text-[13px] leading-relaxed text-[#ffd489]">
+        Live basketball data could not be loaded just now. Refresh this page to try again.
+      </p>
+    );
+  }
+  return <PropRows board={board} />;
 }
 
 function LeagueRows({ fixtures }: { fixtures: Fixture[] }) {
@@ -134,8 +174,7 @@ function PropRows({ board }: { board: BasketballBoard }) {
   );
 }
 
-export default async function Home() {
-  const { football, basketball } = await loadBoards();
+export default function Home() {
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
       <section className="relative overflow-hidden rounded-[4px] border border-white/[0.08] bg-[#161b22]/60 p-5 sm:p-8">
@@ -148,10 +187,10 @@ export default async function Home() {
             Every tip comes with the hit rate behind it and a plain-English reason, so you never have to trust the bot blindly.
           </p>
           <div className="mt-6 flex flex-wrap items-center gap-2.5">
-            <Link href="/football" className="btn btn-primary">
+            <Link href="/football" prefetch={false} className="btn btn-primary">
               See today&apos;s tips
             </Link>
-            <Link href="/record" className="btn">
+            <Link href="/record" prefetch={false} className="btn">
               How it&apos;s scored
             </Link>
           </div>
@@ -174,18 +213,14 @@ export default async function Home() {
           title="Today's fixtures and calls"
           sub="Grouped by league, with the model's match probabilities and the history behind each pick."
           right={
-            <Link href="/football" className="btn btn-ghost text-[13px] font-semibold text-[#4ade80]">
+            <Link href="/football" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[#4ade80]">
               All football tips
             </Link>
           }
         />
-        {football ? (
-          <LeagueRows fixtures={football.fixtures} />
-        ) : (
-          <p className="card-soft p-4 text-[13px] leading-relaxed text-[#ffd489]">
-            Live football data could not be loaded just now. Refresh this page to try again.
-          </p>
-        )}
+        <Suspense fallback={<SectionSkeleton />}>
+          <FootballSection />
+        </Suspense>
       </section>
 
       <section className="mt-10">
@@ -194,18 +229,14 @@ export default async function Home() {
           title="Player props worth a look"
           sub="Each line is checked against how often the player actually cleared it this season and last."
           right={
-            <Link href="/basketball" className="btn btn-ghost text-[13px] font-semibold text-[#4ade80]">
+            <Link href="/basketball" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[#4ade80]">
               All basketball tips
             </Link>
           }
         />
-        {basketball ? (
-          <PropRows board={basketball} />
-        ) : (
-          <p className="card-soft p-4 text-[13px] leading-relaxed text-[#ffd489]">
-            Live basketball data could not be loaded just now. Refresh this page to try again.
-          </p>
-        )}
+        <Suspense fallback={<SectionSkeleton />}>
+          <BasketballSection />
+        </Suspense>
       </section>
     </div>
   );

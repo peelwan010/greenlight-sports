@@ -12,7 +12,7 @@ const NAV = [
 
 function Logo() {
   return (
-    <Link href="/" className="flex items-center gap-2.5 shrink-0 group">
+    <Link href="/" prefetch={false} className="flex items-center gap-2.5 shrink-0 group">
       <span className="relative flex h-9 w-9 items-center justify-center rounded-md bg-[#4ade80] shadow-[0_0_28px_rgba(74,222,128,0.3)]">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <circle cx="6" cy="17" r="2.6" fill="#0c1210" />
@@ -47,7 +47,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-semibold transition-colors ${
+                  prefetch={false}
+                  className={`shrink-0 rounded-[4px] px-3.5 py-1.5 text-[13px] font-semibold transition-colors ${
                     active
                       ? "bg-[#4ade80] text-[#0c1210]"
                       : "text-[#9aa5b1] hover:bg-white/[0.06] hover:text-white"
