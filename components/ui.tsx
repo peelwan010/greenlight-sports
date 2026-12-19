@@ -156,18 +156,14 @@ export function SectionHead({
 export function EdgePill({ edge }: { edge: number | null | undefined }) {
   if (edge === null || edge === undefined) return null;
   const pts = edge * 100;
-  const good = pts >= 2;
-  const bad = pts <= -2;
   return (
     <span
       className="mono inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
-      style={{
-        color: good ? "#b7f5c0" : bad ? "#ffb3bb" : "#b7f5c0",
-        background: good ? "rgba(74,222,128,0.13)" : bad ? "rgba(251,125,138,0.12)" : "rgba(255,255,255,0.06)",
-      }}
+      style={{ color: "#b6bec9", background: "rgba(255,255,255,0.06)" }}
+      title="Model probability minus the market-implied probability. Disagreement with the market is not a proven betting edge."
     >
       {pts >= 0 ? "+" : ""}
-      {pts.toFixed(1)} edge
+      {pts.toFixed(1)} vs mkt
     </span>
   );
 }

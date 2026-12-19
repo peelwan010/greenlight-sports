@@ -77,7 +77,7 @@ export default function RecordPage() {
             <Stat
               label="Over 2.5 goals"
               value={`${pct(fb.valueByMarket.over25.hitRate)} hit`}
-              sub={`${fb.valueByMarket.over25.bets} tracked bets · ROI +${(fb.valueByMarket.over25.roi * 100).toFixed(1)}% — the one market where the model beats the closing line`}
+              sub={`${fb.valueByMarket.over25.bets} tracked bets · ROI +${(fb.valueByMarket.over25.roi * 100).toFixed(1)}% — a small sample, not yet evidence of an edge over the closing line`}
               accent="lime"
             />
           </div>
@@ -86,7 +86,7 @@ export default function RecordPage() {
           <div className="label mb-2">Honest read</div>
           <p className="text-[13px] leading-relaxed text-[#9aa5b1]">
             On 1X2 match results the market is slightly sharper than the model (Brier {fb.overall.marketBrier} vs {fb.overall.modelBrier}). That is why this site
-            leads with hit rates and consistency instead of claiming to beat the book — and why the Over 2.5 and Strong-tip records above are the numbers to watch.
+            leads with hit rates and consistency instead of claiming to beat the book. The Over 2.5 ROI rests on {fb.valueByMarket.over25.bets} bets, which is too few to call an edge; track it, don&apos;t bank on it.
           </p>
         </div>
       </section>

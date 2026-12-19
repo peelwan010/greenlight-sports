@@ -1,0 +1,170 @@
+import { ESPN_BASE } from "./espn";
+import { applyResults, type MatchResult, type Prediction } from "./ledger";
+import { listPredictions, markSettled, pendingPredictions, type D1Like } from "./ledger-store";
+
+async function getJson(url: string): Promise<any | null> {
+  try {
+    const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function shiftDate(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate.slice(0, 10)}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+
+function scoreOf(ev: any): { home: number; away: number; homeHt: number | null; awayHt: number | null; post: boolean } | null {
+  const comp = ev?.competitions?.[0];
+  const cs: any[] = comp?.competitors ?? [];
+  const home = cs.find((c) => c.homeAway === "home");
+  const away = cs.find((c) => c.homeAway === "away");
+  if (!home || !away) return null;
+  const state = ev?.status?.type?.state ?? comp?.status?.type?.state ?? "pre";
+  const h = Number(home.score), a = Number(away.score);
+  if (!Number.isFinite(h) || !Number.isFinite(a)) return null;
+  const htOf = (c: any) => {
+    const ls: any[] = c?.linescores ?? [];
+    const first = ls?.[0];
+    const v = Number(first?.value ?? first?.displayValue ?? first);
+    return Number.isFinite(v) && ls.length > 0 ? v : null;
+  };
+  return { home: h, away: a, homeHt: htOf(home), awayHt: htOf(away), post: state === "post" };
+}
+
+async function footballResult(league: string, matchId: string, matchDate: string, cache: Map<string, any>): Promise<MatchResult | null> {
+  for (const offset of [0, -1, 1]) {
+    const ymd = shiftDate(matchDate, offset);
+    const key = `${league}|${ymd}`;
+    let board = cache.get(key);
+    if (board === undefined) {
+      board = await getJson(`${ESPN_BASE}/soccer/${league}/scoreboard?dates=${ymd}`);
+      cache.set(key, board);
+    }
+    const ev = board?.events?.find((e: any) => String(e.id) === String(matchId));
+    if (!ev) continue;
+    const sc = scoreOf(ev);
+    if (!sc || !sc.post) return null;
+    let { homeHt, awayHt } = sc;
+    if (homeHt === null || awayHt === null) {
+      const sum = await getJson(`${ESPN_BASE}/soccer/${league}/summary?event=${matchId}`);
+      const comp = sum?.header?.competitions?.[0];
+      const h = comp?.competitors?.find((c: any) => c.homeAway === "home");
+      const a = comp?.competitors?.find((c: any) => c.homeAway === "away");
+      const first = (c: any) => {
+        const ls: any[] = c?.linescores ?? [];
+        const v = Number(ls?.[0]?.value ?? ls?.[0]?.displayValue ?? ls?.[0]);
+        return Number.isFinite(v) && ls.length > 0 ? v : null;
+      };
+      homeHt = first(h);
+      awayHt = first(a);
+    }
+    return { sport: "football", matchId, homeScore: sc.home, awayScore: sc.away, homeHtScore: homeHt, awayHtScore: awayHt };
+  }
+  return null;
+}
+
+function parseBoxScore(summary: any): MatchResult["players"] {
+  const players: NonNullable<MatchResult["players"]> = {};
+  const groups: any[] = summary?.boxscore?.players ?? [];
+  for (const group of groups) {
+    for (const statBlock of group?.statistics ?? []) {
+      const names: string[] = statBlock?.names ?? [];
+      const iPts = names.indexOf("PTS"), iReb = names.indexOf("REB"), iAst = names.indexOf("AST"), iTpm = names.indexOf("3PT");
+      if (iPts < 0) continue;
+      for (const entry of statBlock?.athletes ?? []) {
+        const id = String(entry?.athlete?.id ?? "");
+        const stats: string[] = entry?.stats ?? [];
+        if (!id || !stats.length) continue;
+        const pts = Number(stats[iPts]);
+        const reb = iReb >= 0 ? Number(stats[iReb]) : 0;
+        const ast = iAst >= 0 ? Number(stats[iAst]) : 0;
+        const three = iTpm >= 0 ? String(stats[iTpm] ?? "0-0") : "0-0";
+        const tpm = Number(three.split("-")[0]);
+        if (![pts, reb, ast, tpm].every(Number.isFinite)) continue;
+        players[id] = { pts, reb, ast, tpm };
+      }
+    }
+  }
+  return players;
+}
+
+async function basketballResult(matchId: string, matchDate: string, needPlayers: boolean, cache: Map<string, any>): Promise<MatchResult | null> {
+  for (const offset of [0, -1, 1]) {
+    const ymd = shiftDate(matchDate, offset);
+    const key = `nba|${ymd}`;
+    let board = cache.get(key);
+    if (board === undefined) {
+      board = await getJson(`${ESPN_BASE}/basketball/nba/scoreboard?dates=${ymd}`);
+      cache.set(key, board);
+    }
+    const ev = board?.events?.find((e: any) => String(e.id) === String(matchId));
+    if (!ev) continue;
+    const sc = scoreOf(ev);
+    if (!sc || !sc.post) return null;
+    let players: MatchResult["players"];
+    if (needPlayers) {
+      const sum = await getJson(`${ESPN_BASE}/basketball/nba/summary?event=${matchId}`);
+      players = parseBoxScore(sum);
+    }
+    return { sport: "basketball", matchId, homeScore: sc.home, awayScore: sc.away, players };
+  }
+  return null;
+}
+
+export interface SettleReport {
+  checked: number;
+  matchesResolved: number;
+  settled: number;
+  remaining: number;
+}
+
+/**
+ * Settle due predictions against ESPN final results. Only rows that are still
+ * unsettled are touched; grading is deterministic from the final score / box score.
+ */
+export async function settleDuePredictions(db: D1Like | null, now = new Date()): Promise<SettleReport> {
+  const cutoff = new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString();
+  const pending = await pendingPredictions(db, cutoff, 250);
+  if (!pending.length) return { checked: 0, matchesResolved: 0, settled: 0, remaining: 0 };
+
+  const groups = new Map<string, Prediction[]>();
+  for (const p of pending) {
+    if (now.getTime() - new Date(p.matchDate).getTime() > 14 * 24 * 60 * 60 * 1000) continue;
+    const k = `${p.sport}:${p.league}:${p.matchId}`;
+    const g = groups.get(k);
+    if (g) g.push(p);
+    else groups.set(k, [p]);
+  }
+
+  const cache = new Map<string, any>();
+  const results = new Map<string, MatchResult>();
+  let checked = 0;
+  const maxGroups = 25;
+  for (const group of [...groups.values()].slice(0, maxGroups)) {
+    const first = group[0];
+    checked += group.length;
+    const needPlayers = group.some((p) => p.playerId !== null);
+    const res = first.sport === "football"
+      ? await footballResult(first.league, first.matchId, first.matchDate, cache)
+      : await basketballResult(first.matchId, first.matchDate, needPlayers, cache);
+    if (res) results.set(`${res.sport}:${res.matchId}`, res);
+  }
+
+  const updated = applyResults(pending, results, now.toISOString(), "espn");
+  const settled = await markSettled(db, updated);
+  const remaining = pending.length - updated.length;
+  return { checked, matchesResolved: results.size, settled, remaining };
+}
+
+/** Ledger rows for the API; when settlement is requested, settle first. */
+export async function ledgerOverview(db: D1Like | null, opts: { settle?: boolean } = {}) {
+  let settleReport: SettleReport | null = null;
+  if (opts.settle) settleReport = await settleDuePredictions(db);
+  const rows = await listPredictions(db, 5000);
+  return { rows, settleReport };
+}

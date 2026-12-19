@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getBasketballBoard } from "@/lib/basketball";
+import { recordBasketballBoard } from "@/lib/ledger-hook";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +9,7 @@ export async function GET(req: Request) {
   const force = url.searchParams.get("force") === "1";
   try {
     const board = await getBasketballBoard({ force });
+    after(() => recordBasketballBoard(board).catch((e) => console.error("ledger basketball", e)));
     return NextResponse.json(board);
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "basketball board failed" }, { status: 500 });

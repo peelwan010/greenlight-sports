@@ -259,6 +259,8 @@ export default function BasketballBoard({ initial }: { initial: BasketballBoard 
     [byPlayer, board.players],
   );
   const strongCount = props.filter((p) => p.verdict === "green").length;
+  const todayKey = board.fetchedAt.slice(0, 10);
+  const todayCount = board.games.filter((g) => g.kickoff.slice(0, 10) === todayKey).length;
 
   return (
     <>
@@ -283,6 +285,9 @@ export default function BasketballBoard({ initial }: { initial: BasketballBoard 
             </button>
           ))}
         </div>
+        <span className="ml-auto text-[12px] text-[#7e8993]">
+          Today&apos;s slate: {todayCount} game{todayCount === 1 ? "" : "s"} tip off today (UTC)
+        </span>
       </div>
 
       {tab === "props" ? (

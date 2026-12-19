@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const NAV = [
+  { href: "/", label: "Today" },
   { href: "/football", label: "Football" },
   { href: "/basketball", label: "Basketball" },
   { href: "/record", label: "Track record" },
@@ -11,7 +12,7 @@ const NAV = [
 
 function Logo() {
   return (
-    <Link href="/football" className="flex items-center gap-2.5 shrink-0 group">
+    <Link href="/" className="flex items-center gap-2.5 shrink-0 group">
       <span className="relative flex h-9 w-9 items-center justify-center rounded-md bg-[#4ade80] shadow-[0_0_28px_rgba(74,222,128,0.3)]">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <circle cx="6" cy="17" r="2.6" fill="#0c1210" />

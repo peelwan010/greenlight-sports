@@ -133,7 +133,7 @@ function scoreMatrix(lh: number, la: number, rho: number, maxG = 8): number[][] 
 
 type RawSel = { key: string; group: string; label: string; prob: number };
 
-function rawMarkets(lh: number, la: number, rho: number) {
+export function rawMarkets(lh: number, la: number, rho: number) {
   const mat = scoreMatrix(lh, la, rho, 8);
   let home = 0, draw = 0, away = 0, over15 = 0, over25 = 0, over35 = 0, btts = 0, odd = 0;
   let homeCs = 0, awayCs = 0, homeO05 = 0, homeO15 = 0, homeO25 = 0, awayO05 = 0, awayO15 = 0, awayO25 = 0;
@@ -307,7 +307,7 @@ function consistencyOf(hit: number, n: number, seasons: { season: string; n: num
   return Math.round(100 * (0.66 * shrunk + 0.34 * shrunk * stability) * (0.88 + 0.12 * sampleFactor) * 10) / 10;
 }
 
-function histFromProfile(profile: any, key: string): HistStat | null {
+export function histFromProfile(profile: any, key: string): HistStat | null {
   if (!profile) return null;
   const base = histBase(key, profile.totals ?? {}, profile.n ?? 0);
   if (!base || base.n <= 0) return null;
@@ -393,7 +393,7 @@ function fallbackTeam(name: string, short: string, abbr: string): TeamLite {
   };
 }
 
-function pickScore(s: Selection): number {
+export function pickScore(s: Selection): number {
   const histRate = s.hist?.rate ?? 0.5;
   const cons = s.hist?.consistency ?? 50;
   const edgeBoost = s.edge !== null ? clamp(s.edge * 2, -0.06, 0.08) : 0;
@@ -487,7 +487,7 @@ export function buildFixture(args: {
     const over25Home = home.rates.over25, over25Away = away.rates.over25;
     dots.push(`Form: ${home.short} went Over 2.5 in ${pct(over25Home)} of their last 10 and scored 2+ in ${pct(home.rates.scored2)}; ${away.short} went Over 2.5 in ${pct(over25Away)} and scored 2+ in ${pct(away.rates.scored2)}.`);
     if (top.odds && top.implied !== null) {
-      dots.push(`Price check: model gives ${pct(top.prob)} vs ${args.odds?.provider ?? "market"}-implied ${pct(top.implied)} → an edge of ${top.edge !== null && top.edge >= 0 ? "+" : ""}${((top.edge ?? 0) * 100).toFixed(1)} points (EV ${(top.ev ?? 0) >= 0 ? "+" : ""}${((top.ev ?? 0) * 100).toFixed(1)}%).`);
+      dots.push(`Price check: model gives ${pct(top.prob)} vs ${args.odds?.provider ?? "market"}-implied ${pct(top.implied)} → the model sits ${top.edge !== null && top.edge >= 0 ? "+" : ""}${((top.edge ?? 0) * 100).toFixed(1)} points ${(top.edge ?? 0) >= 0 ? "above" : "below"} the market price (a difference of opinion, not a proven edge; the market has been sharper on 1X2).`);
     } else {
       dots.push("No live bookmaker price on this selection right now — this call is based on the model and 3-season history only, with no value check.");
     }
@@ -505,7 +505,7 @@ export function buildFixture(args: {
     dots.push(`Availability & rest adjustment: expected goals moved from ${rawLh.toFixed(2)}–${rawLa.toFixed(2)} to ${lh.toFixed(2)}–${la.toFixed(2)}.`);
   }
   if (marketGap) {
-    dots.push(`Bookmaker gap: our adjusted model gives ${pct(marketGap.prob)} on "${marketGap.label}" while the no-vig market price implies ${pct(marketGap.implied)} — a ${((marketGap.edge ?? 0) * 100).toFixed(1)}-point gap.`);
+    dots.push(`Model vs market: our adjusted model gives ${pct(marketGap.prob)} on "${marketGap.label}" while the no-vig market price implies ${pct(marketGap.implied)} — a ${((marketGap.edge ?? 0) * 100).toFixed(1)}-point disagreement. Backtests show this disagreement has lost to closing prices, so treat it as a difference of opinion, not an edge.`);
   }
 
   const risks: string[] = [];

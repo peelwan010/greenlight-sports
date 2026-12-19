@@ -157,7 +157,7 @@ const MILESTONES: Record<BballStat, number[]> = {
   pra: [25.5, 35.5, 45.5, 55.5],
 };
 
-function propVerdict(prob: number, blendedHit: number, consistency: number, kind: string): Verdict {
+export function propVerdict(prob: number, blendedHit: number, consistency: number, kind: string): Verdict {
   if (prob <= 0.1) return "avoid";
   if (kind === "milestone") return prob >= 0.55 ? "lean" : "neutral";
   if (prob >= 0.64 && blendedHit >= 0.58 && consistency >= 56) return "green";
@@ -174,7 +174,7 @@ function rateOf(arr: number[], line: number, side: "over" | "under") {
   return { hits, n: arr.length, rate: hits / arr.length };
 }
 
-function evaluateProp(args: {
+export function evaluateProp(args: {
   stat: BballStat; line: number; mu: number; sd: number; series: number[]; prevSeries: number[];
   oppFactor: number; kind: PropPick["kind"];
   baselineMu?: number; withoutSeries?: number[];
@@ -238,6 +238,54 @@ export function availabilityImpact(intel: TeamIntel, rosterPlayers: any[]): { mi
   };
 }
 
+/**
+ * The production rule that turns a player's recent series into the one recommended
+ * line per stat. Shared by the live board and the exact-rule backtest.
+ */
+export function recommendPlayerProp(args: {
+  stat: BballStat; series: number[]; prevSeries: number[]; oppFactor: number; gapFactor: number;
+  minRatio: number; withoutSeries: number[]; floors: Record<BballStat, number>;
+}): { rec: PropPick; mu: number; sd: number; mainLine: number; baselineMu: number } {
+  const { stat, series, prevSeries, oppFactor: factor, gapFactor, minRatio, withoutSeries, floors } = args;
+  const recent = series.slice(-15);
+  const ewma = weightedMean([...recent].reverse(), 0.88);
+  const seasonMean = series.reduce((a, b) => a + b, 0) / series.length;
+  const base = 0.72 * ewma + 0.28 * seasonMean;
+  const baselineMu = base * (0.55 + 0.45 * factor) * minRatio;
+  const mu = baselineMu * gapFactor;
+  const baseSd = Math.max(stdev(recent) || floors[stat], floors[stat]);
+  // Small-sample handling: a short recent window cannot understate the spread.
+  // Pool its variance with last season's, weighted by degrees of freedom.
+  let sd = baseSd;
+  if (recent.length < 10 && prevSeries.length >= 5) {
+    const nR = Math.max(1, recent.length - 1);
+    const nP = prevSeries.length - 1;
+    const prevSd = Math.max(stdev(prevSeries) || floors[stat], floors[stat]);
+    sd = Math.max(floors[stat], Math.sqrt((nR * baseSd * baseSd + nP * prevSd * prevSd) / (nR + nP)));
+  }
+  // A usage-gap lift projects a different regime (teammate out), so its spread
+  // is not the recent baseline spread. Widen sigma to the predictive spread of
+  // that regime: from the teammate-out games when there are at least two,
+  // otherwise by the lift itself (in quadrature). Never narrower than baseline.
+  const lift = mu - baselineMu;
+  if (Math.abs(gapFactor - 1) > 1e-9) {
+    if (withoutSeries.length >= 2) {
+      const withoutSd = Math.max(stdev(withoutSeries) || floors[stat], floors[stat]);
+      sd = Math.max(sd, withoutSd * Math.sqrt(1 + 1 / withoutSeries.length));
+    } else {
+      sd = Math.max(sd, Math.sqrt(sd * sd + lift * lift));
+    }
+  }
+  const mainLine = Math.floor(mu) + 0.5;
+  const k = Math.max(1, Math.round(0.55 * sd));
+  // Recommended "likely to hit" thresholds: one step ~0.55 sd beyond the projection
+  const overPick = evaluateProp({ stat, line: Math.max(0.5, mainLine - k), mu, sd, series, prevSeries, oppFactor: factor, kind: "recommended", baselineMu, withoutSeries });
+  const underPick = evaluateProp({ stat, line: mainLine + k, mu, sd, series, prevSeries, oppFactor: factor, kind: "recommended", baselineMu, withoutSeries });
+  const score = (p: PropPick) => p.prob * 0.55 + p.blendedHit * 0.3 + (p.consistency / 100) * 0.15;
+  const rec = score(overPick) >= score(underPick) ? overPick : underPick;
+  return { rec, mu, sd, mainLine, baselineMu };
+}
+
 function buildPlayerProps(args: {
   player: any; oppAbbr: string; oppName: string; teamName: string; gameId: string; data: any;
   teamIntel: TeamIntel; oppIntel: TeamIntel; missingPoints: number; missingMinutes: number; roster: any[];
@@ -262,23 +310,10 @@ function buildPlayerProps(args: {
     const series = logs.map((r) => valueOf(r, stat));
     const prevSeries = prevLogs.map((r) => valueOf(r, stat));
     if (series.length < 4) continue;
-    const recent = series.slice(-15);
-    const ewma = weightedMean([...recent].reverse(), 0.88);
-    const seasonMean = series.reduce((a, b) => a + b, 0) / series.length;
-    const base = 0.72 * ewma + 0.28 * seasonMean;
     const factor = data.teamDef?.[stat]?.[oppAbbr] ?? 1;
     const gapFactor = gap.factors[stat as GapStat] ?? 1;
-    const baselineMu = base * (0.55 + 0.45 * factor) * minRatio;
-    const mu = baselineMu * gapFactor;
     const withoutSeries = gap.withoutLogs.map((r) => valueOf(r, stat));
-    const sd = Math.max(stdev(recent) || floors[stat], floors[stat]);
-    const mainLine = Math.floor(mu) + 0.5;
-    const k = Math.max(1, Math.round(0.55 * sd));
-    // Recommended "likely to hit" thresholds: one step ~0.55 sd beyond the projection
-    const overPick = evaluateProp({ stat, line: Math.max(0.5, mainLine - k), mu, sd, series, prevSeries, oppFactor: factor, kind: "recommended", baselineMu, withoutSeries });
-    const underPick = evaluateProp({ stat, line: mainLine + k, mu, sd, series, prevSeries, oppFactor: factor, kind: "recommended", baselineMu, withoutSeries });
-    const score = (p: PropPick) => p.prob * 0.55 + p.blendedHit * 0.3 + (p.consistency / 100) * 0.15;
-    const rec = score(overPick) >= score(underPick) ? overPick : underPick;
+    const { rec, mu, sd, mainLine, baselineMu } = recommendPlayerProp({ stat, series, prevSeries, oppFactor: factor, gapFactor, minRatio, withoutSeries, floors });
     rec.gapNote = describeGap(gap, stat as GapStat, player.name);
     recommended.push(rec);
 
@@ -502,12 +537,12 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number 
     }
     if (topPicks[0]?.odds && topPicks[0].implied !== null) {
       const t = topPicks[0];
-      dots.push(`Price check: model ${pct(t.prob)} vs market-implied ${pct(t.implied)} on "${t.label}" → edge ${(t.edge ?? 0) >= 0 ? "+" : ""}${((t.edge ?? 0) * 100).toFixed(1)} points (EV ${(t.ev ?? 0) >= 0 ? "+" : ""}${((t.ev ?? 0) * 100).toFixed(1)}%).`);
+      dots.push(`Price check: model ${pct(t.prob)} vs market-implied ${pct(t.implied)} on "${t.label}" → the model sits ${(t.edge ?? 0) >= 0 ? "+" : ""}${((t.edge ?? 0) * 100).toFixed(1)} points ${(t.edge ?? 0) >= 0 ? "above" : "below"} the market (a difference of opinion, not a proven edge).`);
     } else {
       dots.push("No live price on the leading selection right now — judged on the model and recent form only.");
     }
     if (marketGap) {
-      dots.push(`Bookmaker gap: our availability-adjusted model gives ${pct(marketGap.prob)} on "${marketGap.label}" while the no-vig market price implies ${pct(marketGap.implied)} — a ${((marketGap.edge ?? 0) * 100).toFixed(1)}-point gap.`);
+      dots.push(`Model vs market: our availability-adjusted model gives ${pct(marketGap.prob)} on "${marketGap.label}" while the no-vig market price implies ${pct(marketGap.implied)} — a ${((marketGap.edge ?? 0) * 100).toFixed(1)}-point disagreement (a difference of opinion, not a proven edge).`);
     }
     const risks: string[] = [];
     if (odds) risks.push("Injury reports update until tip-off; a late scratch or minutes restriction can invalidate the adjustment. Confirm the final report before acting.");

@@ -255,6 +255,7 @@ function OneXTwo({ fx }: { fx: Fixture }) {
 
 function FixtureCard({ fx, open, onToggle }: { fx: Fixture; open: boolean; onToggle: () => void }) {
   const top = fx.topPicks[0];
+  const edgeSel = top && top.odds !== null ? top : fx.bestEdge;
   const anyLive = fx.statusState === "in";
   return (
     <article className={`card overflow-hidden transition-colors ${open ? "border-[#4ade80]/30" : "hover:border-white/[0.16]"}`}>
@@ -283,15 +284,17 @@ function FixtureCard({ fx, open, onToggle }: { fx: Fixture; open: boolean; onTog
             <OneXTwo fx={fx} />
           </div>
 
-          <div className="hidden justify-end sm:flex">
+          <div className="hidden flex-col items-end gap-1 sm:flex">
             {top ? <PickPill p={top} /> : <span className="text-[11px] text-[#687a6f]">no pick</span>}
+            {edgeSel && edgeSel.odds !== null ? <EdgePill edge={edgeSel.edge} /> : null}
           </div>
 
           <ChevronDown size={16} className={`hidden text-[#687a6f] transition-transform sm:block ${open ? "rotate-180" : ""}`} />
         </div>
 
-        <div className="px-3.5 pb-3 sm:hidden">
+        <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-3 sm:hidden">
           {top ? <PickPill p={top} /> : null}
+          {edgeSel && edgeSel.odds !== null ? <EdgePill edge={edgeSel.edge} /> : null}
         </div>
       </button>
       {open && (

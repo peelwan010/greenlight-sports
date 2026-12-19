@@ -20,6 +20,26 @@ The site is a PWA (`public/manifest.webmanifest`, icons in `public/icons/`, `app
 
 Icons are regenerated with `npm run icons` (`tools/make-icons.mjs`).
 
+## Prospective prediction ledger
+
+Every actionable pick the app shows is recorded with its timestamp, probability, verdict, odds and model/rule version, then graded once the event finishes. See `docs/MILESTONE_1_REPORT.md` for what is stored and the backtest evidence.
+
+- Storage is a Cloudflare D1 database `greenlight-ledger` (id `68817ad9-07b0-4b7f-87d2-421c459fa2b2`) bound as `LEDGER` in `wrangler.jsonc` (schema: `migrations/0001_predictions.sql` plus `migrations/0002_fractional_outcomes_and_closing_odds.sql`, which allows quarter-line half-wins/half-losses and records closing odds). Without the binding — tests, or a local checkout before the local migration — rows go to an in-memory store in the same process.
+- Record and settle run automatically after `GET /api/football` and `GET /api/basketball`; a ledger failure never breaks the board.
+- Inspect: `GET /api/ledger` (summary + recent rows), `GET /api/ledger?settle=1` or `POST /api/ledger` (run settlement now).
+
+The D1 database exists and its remote and local migrations are applied. To set the same thing up on another Cloudflare account:
+
+```bash
+npx wrangler d1 create greenlight-ledger
+# copy the returned database_id into wrangler.jsonc under d1_databases, binding "LEDGER"
+npx wrangler d1 migrations apply greenlight-ledger --remote
+npx wrangler d1 migrations apply greenlight-ledger --local   # for local dev
+npm run cf:deploy
+```
+
+Troubleshooting: if `/api/ledger` answers `"storage":"memory"`, the `LEDGER` binding is missing (not deployed yet, wrong binding name, or migration not applied). Settlement only grades matches still within 14 days of kickoff and needs ESPN to report the event as finished.
+
 ## Deploy on Cloudflare Workers
 
 The app is configured for Cloudflare Workers with `@opennextjs/cloudflare` (`wrangler.jsonc`, `open-next.config.ts`). Bundled data in `data/` is imported at build time so the worker needs no filesystem.
