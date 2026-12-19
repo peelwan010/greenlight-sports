@@ -718,7 +718,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number 
   }
   connections.splice(6);
 
-  return {
+  const board: BasketballBoard = {
     fetchedAt: new Date().toISOString(),
     ratingsThrough: data.ratingsThrough,
     games, players, topPicks, lottery, gapEdges, connections,
@@ -726,4 +726,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number 
     source: "ESPN live NBA slate & DraftKings odds · FanDuel player game logs (through yesterday)",
     league: { avgPoints: data.league.avgPoints, sigmaTotal: data.league.sigmaTotal, sigmaMargin: data.league.sigmaMargin },
   };
+  const { archiveBasketballBoard } = await import("./day-archive");
+  await archiveBasketballBoard(board).catch(() => {});
+  return board;
 }

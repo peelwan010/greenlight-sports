@@ -10,6 +10,8 @@ import { buildOpportunities } from "@/lib/opportunities";
 import type { Decision, Opportunity } from "@/lib/decision";
 import { anyEspnStale } from "@/lib/espn";
 import { FOOTBALL_MODEL_VERSION, BASKETBALL_MODEL_VERSION } from "@/lib/ledger";
+import { loadThreeDayBoards } from "@/lib/day-service";
+import DayTabs from "@/components/DayTabs";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +33,7 @@ function SectionSkeleton() {
 
 async function loadFootball(): Promise<FootballBoard | null> {
   try {
-    return await getFootballBoard({ days: 3 });
+    return await getFootballBoard({ days: 4 });
   } catch {
     return null;
   }
@@ -39,7 +41,7 @@ async function loadFootball(): Promise<FootballBoard | null> {
 
 async function loadBasketball(): Promise<BasketballBoard | null> {
   try {
-    return await getBasketballBoard({});
+    return await getBasketballBoard({ days: 4 });
   } catch {
     return null;
   }
@@ -58,7 +60,7 @@ function DecisionPill({ d }: { d: Decision }) {
 function OpportunityCard({ o }: { o: Opportunity }) {
   const when = o.kickoff ? formatKickoff(o.kickoff) : "Today";
   return (
-    <div className="card p-4">
+    <div className="card p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="label">{o.sport === "football" ? "Football" : "Basketball"} · {o.league}</span>
@@ -66,13 +68,13 @@ function OpportunityCard({ o }: { o: Opportunity }) {
         </div>
         <DecisionPill d={o.decision} />
       </div>
-      <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <div className="text-[14px] font-semibold text-white">
+      <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <div className="text-[14.5px] font-semibold text-white">
           {o.player ? `${o.player} · ${o.match}` : o.match}
         </div>
         <div className="text-[12.5px] font-semibold text-[#e8edf2]">{o.market}: {o.selection}</div>
       </div>
-      <div className="mt-2.5 grid grid-cols-2 gap-2 text-[12px] sm:grid-cols-4">
+      <div className="mt-4 grid grid-cols-2 gap-3 text-[12px] sm:grid-cols-4">
         <div>
           <div className="label !text-[10px]">Price (best)</div>
           <div className="mono text-[#f4f7fa]">{o.odds !== null ? o.odds.toFixed(2) : "No price"}{o.provider ? <span className="ml-1 text-[10px] text-[#7e8993]">{o.provider}</span> : null}</div>
@@ -121,50 +123,51 @@ function Dashboard({ opportunities, football, basketball }: {
 
   return (
     <>
-      <section className="mt-10" aria-label="Top picks">
+      <section className="mt-2" aria-label="Top picks">
         <SectionHead
           eyebrow="Betting desk"
           title="Top picks"
           sub="The best value and highest-confidence selections, ranked by probability calibration, historical reliability and data quality."
         />
         {opportunities.length === 0 ? (
-          <p className="card-soft p-4 text-[13px] text-[#9aa5b1]">No selections available yet. Live feeds may still be loading — refresh in a moment.</p>
+          <p className="card-soft p-5 text-[13px] text-[#9aa5b1]">No selections available yet. Live feeds may still be loading — refresh in a moment.</p>
         ) : bettable.length + leans.length === 0 ? (
-          <p className="card-soft p-4 text-[13px] text-[#ffd489]">No bet qualifies right now. The best price on every selection does not beat the fair probability by enough. That is a decision, not a failure.</p>
+          <p className="card-soft p-5 text-[13px] text-[#ffd489]">No bet qualifies right now. The best price on every selection does not beat the fair probability by enough. That is a decision, not a failure.</p>
         ) : (
-          <div className="grid gap-3">
+          <div className="grid gap-4">
             {[...bettable, ...leans].slice(0, 6).map((o) => <OpportunityCard key={o.id} o={o} />)}
           </div>
         )}
       </section>
 
-      <section className="mt-8" aria-label="Data and model status">
-        <div className="label">Data and model status</div>
-        <div className="mt-2 card p-4">
-          <div className="grid gap-3 text-[12.5px] sm:grid-cols-2 lg:grid-cols-4">
-            <div>
-              <div className="label !text-[10px]">Football feed</div>
-              <div className="mt-0.5 text-[#e8edf2]">{football ? `${football.fixtures.length} fixtures · ratings through ${football.ratingsThrough}` : "Unavailable — showing fallback or retry"}</div>
-              <div className="text-[11px] text-[#7e8993]">{football ? `Fetched ${formatTimeIST(football.fetchedAt)}` : "No cached response"}</div>
-            </div>
-            <div>
-              <div className="label !text-[10px]">Basketball feed</div>
-              <div className="mt-0.5 text-[#e8edf2]">{basketball ? `${basketball.games.length} games · ${basketball.topPicks.length} props over threshold` : "Unavailable — showing fallback or retry"}</div>
-              <div className="text-[11px] text-[#7e8993]">{basketball ? `Fetched ${formatTimeIST(basketball.fetchedAt)}` : "No cached response"}</div>
-            </div>
-            <div>
-              <div className="label !text-[10px]">Models and calibration</div>
-              <div className="mt-0.5 text-[#e8edf2]">{FOOTBALL_MODEL_VERSION} · {BASKETBALL_MODEL_VERSION}</div>
-              <div className="text-[11px] text-[#7e8993]">Football 1X2 and goals anchored to no-vig market fair odds; props Platt-calibrated; team basketball markets untested</div>
-            </div>
-            <div>
-              <div className="label !text-[10px]">Freshness</div>
-              <div className="mt-0.5 text-[#e8edf2]">{stale ? "Serving last-good cached ESPN response" : "Live / recently cached ESPN data"}</div>
-              <div className="text-[11px] text-[#7e8993]">Cache 180 s · retry once · 8 s timeout per request</div>
-            </div>
+      <details className="mt-12 rounded-[4px] border border-white/[0.07] bg-white/[0.015]" aria-label="Data and model status">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ade80] sm:px-5">
+          <span className="label !text-[10px]">Data and model status</span>
+          <span className="mono text-[11px] text-[#7e8993]">{stale ? "cached fallback" : "live"} · tap to view</span>
+        </summary>
+        <div className="grid gap-5 border-t border-white/[0.07] px-4 py-5 text-[12.5px] sm:grid-cols-2 sm:px-5 lg:grid-cols-4">
+          <div>
+            <div className="label !text-[10px]">Football feed</div>
+            <div className="mt-1 text-[#e8edf2]">{football ? `${football.fixtures.length} fixtures · ratings through ${football.ratingsThrough}` : "Unavailable — showing fallback or retry"}</div>
+            <div className="mt-0.5 text-[11px] text-[#7e8993]">{football ? `Fetched ${formatTimeIST(football.fetchedAt)}` : "No cached response"}</div>
+          </div>
+          <div>
+            <div className="label !text-[10px]">Basketball feed</div>
+            <div className="mt-1 text-[#e8edf2]">{basketball ? `${basketball.games.length} games · ${basketball.topPicks.length} props over threshold` : "Unavailable — showing fallback or retry"}</div>
+            <div className="mt-0.5 text-[11px] text-[#7e8993]">{basketball ? `Fetched ${formatTimeIST(basketball.fetchedAt)}` : "No cached response"}</div>
+          </div>
+          <div>
+            <div className="label !text-[10px]">Models and calibration</div>
+            <div className="mt-1 text-[#e8edf2]">{FOOTBALL_MODEL_VERSION} · {BASKETBALL_MODEL_VERSION}</div>
+            <div className="mt-0.5 text-[11px] leading-relaxed text-[#7e8993]">Football 1X2 and goals anchored to no-vig market fair odds; props Platt-calibrated; team basketball markets untested</div>
+          </div>
+          <div>
+            <div className="label !text-[10px]">Freshness</div>
+            <div className="mt-1 text-[#e8edf2]">{stale ? "Serving last-good cached ESPN response" : "Live / recently cached ESPN data"}</div>
+            <div className="mt-0.5 text-[11px] text-[#7e8993]">Cache 180 s · retry once · 8 s timeout per request</div>
           </div>
         </div>
-      </section>
+      </details>
     </>
   );
 }
@@ -186,13 +189,13 @@ function LeagueRows({ fixtures }: { fixtures: Fixture[] }) {
         const pick = fx.topPicks[0] ?? null;
         const h = pick?.hist ?? null;
         return (
-          <div key={fx.id} className="p-3.5 sm:p-4">
+          <div key={fx.id} className="p-4 sm:p-5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="label">{fx.leagueShort}</span>
               <span className="mono text-[11.5px] text-[#8b96a1]">{formatKickoff(fx.kickoff)}</span>
             </div>
-            <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <div className="text-[14px] font-semibold text-[#f4f7fa]">
+            <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <div className="text-[14.5px] font-semibold text-[#f4f7fa]">
                 {fx.home.short} <span className="text-[#7e8993]">vs</span> {fx.away.short}
               </div>
               {pick ? (
@@ -203,7 +206,7 @@ function LeagueRows({ fixtures }: { fixtures: Fixture[] }) {
                 </div>
               ) : null}
             </div>
-            <div className="mt-2.5">
+            <div className="mt-3">
               <ProbBar
                 height={6}
                 parts={[
@@ -214,14 +217,14 @@ function LeagueRows({ fixtures }: { fixtures: Fixture[] }) {
               />
             </div>
             {pick && h ? (
-              <p className="mt-2 text-[12px] leading-relaxed text-[#b6c0cb]">
+              <p className="mt-3 text-[12px] leading-relaxed text-[#b6c0cb]">
                 <span className="mono text-[#f4f7fa]">
                   {h.hit}/{h.n} ({pct(h.rate)})
                 </span>{" "}
                 in this strength band across {h.seasons.length} season{h.seasons.length === 1 ? "" : "s"}.
               </p>
             ) : null}
-            {fx.dots[0] ? <p className="mt-1 text-[12px] leading-relaxed text-[#9aa5b1]">{fx.dots[0]}</p> : null}
+            {fx.dots[0] ? <p className="mt-1.5 text-[12px] leading-relaxed text-[#9aa5b1]">{fx.dots[0]}</p> : null}
           </div>
         );
       })}
@@ -231,14 +234,14 @@ function LeagueRows({ fixtures }: { fixtures: Fixture[] }) {
 
 function PropRows({ board }: { board: BasketballBoard }) {
   if (board.topPicks.length === 0) {
-    return <p className="card-soft p-4 text-[13px] text-[#9aa5b1]">No player props clear the threshold for today&apos;s games. That happens on light slates — nothing is forced.</p>;
+    return <p className="card-soft p-5 text-[13px] text-[#9aa5b1]">No player props clear the threshold for today&apos;s games. That happens on light slates — nothing is forced.</p>;
   }
   return (
     <div className="card divide-y divide-white/[0.06]">
       {board.topPicks.slice(0, 4).map((p, i) => (
-        <div key={`${p.key}-${p.playerId ?? i}-${i}`} className="p-3.5 sm:p-4">
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <div className="text-[14px] font-semibold text-[#f4f7fa]">
+        <div key={`${p.key}-${p.playerId ?? i}-${i}`} className="p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+            <div className="text-[14.5px] font-semibold text-[#f4f7fa]">
               {p.playerName ?? "Player"}{" "}
               <span className="text-[12px] font-normal text-[#8b96a1]">
                 {p.team ?? ""}
@@ -253,7 +256,7 @@ function PropRows({ board }: { board: BasketballBoard }) {
               <VerdictPill verdict={p.verdict} small />
             </div>
           </div>
-          <p className="mt-2 text-[12px] leading-relaxed text-[#b6c0cb]">
+          <p className="mt-2.5 text-[12px] leading-relaxed text-[#b6c0cb]">
             Cleared the line in{" "}
             <span className="mono text-[#f4f7fa]">
               {p.hitSeason.hits}/{p.hitSeason.n} ({pct(p.hitSeason.rate)})
@@ -271,7 +274,7 @@ function PropRows({ board }: { board: BasketballBoard }) {
             ) : null}
             .
           </p>
-          {p.gapNote ? <p className="mt-1 text-[12px] leading-relaxed text-[#9aa5b1]">{p.gapNote}</p> : null}
+          {p.gapNote ? <p className="mt-1.5 text-[12px] leading-relaxed text-[#9aa5b1]">{p.gapNote}</p> : null}
         </div>
       ))}
     </div>
@@ -282,11 +285,12 @@ async function LiveSections() {
   const [football, basketball] = await Promise.all([loadFootball(), loadBasketball()]);
   const nowIso = new Date().toISOString();
   const opportunities = buildOpportunities({ football, basketball, now: new Date(nowIso), horizonDays: 2 });
-  return (
+  const initial = await loadThreeDayBoards({ football, basketball });
+  const today = (
     <>
       <Dashboard opportunities={opportunities} football={football} basketball={basketball} />
 
-      <section className="mt-10">
+      <section className="mt-14">
         <SectionHead
           eyebrow="Football"
           title="Today's fixtures and calls"
@@ -300,11 +304,11 @@ async function LiveSections() {
         {football ? (
           <LeagueRows fixtures={football.fixtures} />
         ) : (
-          <p className="card-soft p-4 text-[13px] leading-relaxed text-[#ffd489]">Live football data could not be loaded just now. Refresh this page to try again.</p>
+          <p className="card-soft p-5 text-[13px] leading-relaxed text-[#ffd489]">Live football data could not be loaded just now. Refresh this page to try again.</p>
         )}
       </section>
 
-      <section className="mt-10">
+      <section className="mt-14">
         <SectionHead
           eyebrow="Basketball"
           title="Player props worth a look"
@@ -318,42 +322,43 @@ async function LiveSections() {
         {basketball ? (
           <PropRows board={basketball} />
         ) : (
-          <p className="card-soft p-4 text-[13px] leading-relaxed text-[#ffd489]">Live basketball data could not be loaded just now. Refresh this page to try again.</p>
+          <p className="card-soft p-5 text-[13px] leading-relaxed text-[#ffd489]">Live basketball data could not be loaded just now. Refresh this page to try again.</p>
         )}
       </section>
     </>
   );
+  return <DayTabs initial={initial} today={today} />;
 }
 
 export default function Home() {
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
-      <section className="relative overflow-hidden rounded-[4px] border border-white/[0.08] bg-[#161b22]/60 p-5 sm:p-8">
-        <div className="relative">
-          <div className="label mb-3">Betting intelligence desk</div>
-          <h1 className="max-w-3xl text-[30px] font-extrabold leading-[1.08] tracking-tight text-[#f4f7fa] sm:text-[52px]">
-            Read the data. <span className="text-[#4ade80]">Shows its work.</span>
-          </h1>
-          <p className="mt-4 max-w-2xl text-[14px] leading-relaxed text-[#c2ced6] sm:text-[15px]">
-            Ranked picks with price, fair value and the reason behind every call — best value and high confidence only.
-          </p>
-          <div className="mt-6 flex flex-wrap items-center gap-2.5">
-            <Link href="/football" prefetch={false} className="btn btn-primary">
-              See today&apos;s tips
-            </Link>
-            <Link href="/record" prefetch={false} className="btn">
-              How it&apos;s scored
-            </Link>
-          </div>
+    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-14">
+      <section className="relative overflow-hidden rounded-[4px] border border-white/[0.08] bg-[#161b22]/60 px-6 py-8 sm:px-10 sm:py-12">
+        <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#4ade80]/70 to-transparent" aria-hidden="true" />
+        <div className="label mb-4">Consistency-first picks</div>
+        <h1 className="text-[30px] font-extrabold leading-[1.1] tracking-tight text-[#f4f7fa] sm:text-[46px]">
+          <span className="block">Reads the data.</span>
+          <span className="block text-[#4ade80]">Shows its work.</span>
+        </h1>
+        <p className="mt-5 max-w-2xl text-[14px] leading-relaxed text-[#c2ced6] sm:text-[15px]">
+          Every tip comes with the hit rate behind it and a plain-English reason, so you never have to trust the bot blindly.
+        </p>
+        <div className="mt-7 flex flex-wrap items-center gap-2.5">
+          <Link href="/football" prefetch={false} className="btn btn-primary">
+            See today&apos;s tips
+          </Link>
+          <Link href="/record" prefetch={false} className="btn">
+            How it&apos;s scored
+          </Link>
         </div>
       </section>
 
-      <section className="mt-5 grid gap-3 sm:grid-cols-3" aria-label="What every pick includes">
+      <section className="mt-4 overflow-hidden rounded-[4px] border border-white/[0.08] bg-white/[0.015] sm:grid sm:grid-cols-3" aria-label="What every pick includes">
         {PILLARS.map((p) => (
-          <div key={p.n} className="card-soft p-4">
-            <div className="label mb-2">{p.n}</div>
-            <h2 className="text-[14px] font-semibold leading-snug text-[#f4f7fa]">{p.title}</h2>
-            <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#9aa5b1]">{p.body}</p>
+          <div key={p.n} className="border-b border-white/[0.07] p-5 last:border-b-0 sm:border-b-0 sm:border-r sm:p-6 sm:last:border-r-0">
+            <div className="label mb-2.5">{p.n}</div>
+            <h2 className="text-[14.5px] font-semibold leading-snug text-[#f4f7fa]">{p.title}</h2>
+            <p className="mt-2 text-[12.5px] leading-relaxed text-[#9aa5b1]">{p.body}</p>
           </div>
         ))}
       </section>

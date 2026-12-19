@@ -9,16 +9,20 @@ import { ConsistencyBar, DotList, ProbBar, SectionHead, Sparkbars, Stat, TeamBad
 
 type Tab = "props" | "games";
 
-function StatusStrip({ board }: { board: BasketballBoard }) {
+function StatusStrip({ board, refresh, pending }: { board: BasketballBoard; refresh: () => void; pending: boolean }) {
   return (
-    <div className="mb-5 flex flex-wrap items-center gap-2">
+    <div className="mb-7 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3">
       <span className={`pill ${board.live ? "pill-green" : "pill-trap"}`}>
         {board.live ? <Wifi size={12} /> : <WifiOff size={12} />}
         {board.live ? "Live feed connected" : "Showing snapshot"}
       </span>
-      <span className="text-[12px] text-[#7e8993]">
+      <span className="text-[12px] leading-relaxed text-[#7e8993]">
         Games &amp; stats fetched {formatTimeIST(board.fetchedAt)} · ratings through {board.ratingsThrough}
       </span>
+      <button type="button" className="btn ml-auto" onClick={refresh} disabled={pending}>
+        <RefreshCw size={14} className={pending ? "animate-spin" : ""} />
+        {pending ? "Fetching latest…" : "Refresh live data"}
+      </button>
     </div>
   );
 }
@@ -265,16 +269,10 @@ export default function BasketballBoard({ initial }: { initial: BasketballBoard 
 
   return (
     <>
-      <StatusStrip board={board} />
-      <div className="mb-5 flex flex-wrap items-center gap-2">
-        <button type="button" className="btn ml-auto" onClick={refresh} disabled={pending}>
-          <RefreshCw size={14} className={pending ? "animate-spin" : ""} />
-          {pending ? "Fetching latest…" : "Refresh live data"}
-        </button>
-      </div>
-      {error && <div className="mb-4 rounded-md border border-[#f8c35b]/30 bg-[#f8c35b]/[0.08] px-4 py-3 text-[13px] text-[#ffd489]">{error}</div>}
+      <StatusStrip board={board} refresh={refresh} pending={pending} />
+      {error && <div className="mb-5 rounded-[4px] border border-[#f8c35b]/30 bg-[#f8c35b]/[0.08] px-4 py-3 text-[13px] text-[#ffd489]">{error}</div>}
 
-      <div className="mb-6 flex flex-wrap items-center gap-3">
+      <div className="mb-7 flex flex-wrap items-center gap-3">
         <div className="flex gap-1.5">
           {([
             ["props", "Player props", props.length],
@@ -303,14 +301,14 @@ export default function BasketballBoard({ initial }: { initial: BasketballBoard 
             }
           />
           {board.gapEdges?.length > 0 && (
-            <div className="mb-5 rounded-lg border border-[#4ade80]/30 bg-[#4ade80]/[0.06] p-4">
-              <div className="mono mb-1 text-[11px] uppercase tracking-wider text-[#4ade80]">Usage gaps · best lines after a teammate sits</div>
-              <p className="mb-3 text-[12px] leading-relaxed text-[#9fb3a3]">
+            <div className="mb-7 rounded-[4px] border border-[#4ade80]/30 bg-[#4ade80]/[0.06] p-5">
+              <div className="mono mb-1.5 text-[11px] uppercase tracking-wider text-[#4ade80]">Usage gaps · best lines after a teammate sits</div>
+              <p className="mb-4 text-[12px] leading-relaxed text-[#9fb3a3]">
                 The model checks who is out, then measures how each teammate actually played in the games that player missed. These are the lines lifted most by those splits — not just a flat minutes bump.
               </p>
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 {board.gapEdges.map((e) => (
-                  <div key={`${e.playerId}-${e.stat}-${e.line}`} className="rounded-md border border-white/[0.07] bg-black/20 px-3 py-2.5">
+                  <div key={`${e.playerId}-${e.stat}-${e.line}`} className="rounded-[4px] border border-white/[0.07] bg-black/20 px-3.5 py-3">
                     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                       <span className="text-[13.5px] font-semibold text-white">{e.playerName}</span>
                       <span className="mono text-[12px] text-[#8ef0a4]">
@@ -318,31 +316,33 @@ export default function BasketballBoard({ initial }: { initial: BasketballBoard 
                       </span>
                       <span className="mono ml-auto text-[12px] text-white">{pct(e.prob)} <span className="text-[#6d7a72]">chance</span></span>
                     </div>
-                    <div className="mono mt-1 text-[11px] text-[#6d7a72]">
+                    <div className="mono mt-1.5 text-[11px] leading-relaxed text-[#6d7a72]">
                       {e.team} vs {e.opp} · projection {e.mu.toFixed(1)} (was {e.baselineMu.toFixed(1)} before the gap) · chance before gap {pct(e.baselineProb)}
                       {e.hitWithout ? ` · hit ${e.hitWithout.hits}/${e.hitWithout.n} in games the teammate sat` : ""}
                     </div>
-                    <div className="mt-1.5 break-words text-[12.5px] leading-relaxed text-[#b7c7ba]">{e.reason}</div>
+                    <div className="mt-2 break-words text-[12.5px] leading-relaxed text-[#b7c7ba]">{e.reason}</div>
                   </div>
                 ))}
               </div>
             </div>
           )}
           {board.connections?.length > 0 && (
-            <div className="mb-5 rounded-lg border border-white/[0.08] bg-white/[0.025] p-4">
-              <div className="mono mb-2 text-[11px] uppercase tracking-wider text-[#9aa5b1]">Next man up · rotation gaps</div>
-              <div className="space-y-2.5">
+            <details className="mb-7 rounded-[4px] border border-white/[0.08] bg-white/[0.02] px-4 py-3 sm:px-5">
+              <summary className="mono cursor-pointer list-none py-1 text-[11px] uppercase tracking-wider text-[#9aa5b1] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ade80]">
+                Next man up · rotation gaps ({board.connections.length})
+              </summary>
+              <div className="mt-3 space-y-3.5 border-t border-white/[0.07] pt-4">
                 {board.connections.map((c, i) => (
                   <div key={`${c.gameId}-${c.outPlayer}-${i}`} className="text-[13px] leading-relaxed">
                     <span className="font-semibold text-white">{c.outPlayer} out → {c.beneficiary} up</span>
-                    <div className="mono mt-0.5 text-[11px] text-[#5c666f]">{c.matchup}</div>
-                    <div className="text-[#b7c2ad]">{c.reason}</div>
+                    <div className="mono mt-1 text-[11px] text-[#5c666f]">{c.matchup}</div>
+                    <div className="mt-0.5 text-[#b7c2ad]">{c.reason}</div>
                   </div>
                 ))}
               </div>
-            </div>
+            </details>
           )}
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {richPlayers.map((pl) => (
               <PlayerCard key={pl.id} player={pl} open={openId === pl.id} onToggle={() => setOpenId(openId === pl.id ? null : pl.id)} />
             ))}
@@ -363,7 +363,7 @@ export default function BasketballBoard({ initial }: { initial: BasketballBoard 
             title={board.games.length ? `${board.games.length} upcoming game${board.games.length === 1 ? "" : "s"}` : "No upcoming games found"}
             sub="Elo-adjusted simulations with projected scores and win probability. Open a game for the tips and the reasoning."
           />
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {board.games.map((g) => (
               <GameCard key={g.id} game={g} open={openId === g.id} onToggle={() => setOpenId(openId === g.id ? null : g.id)} />
             ))}
@@ -379,15 +379,17 @@ export default function BasketballBoard({ initial }: { initial: BasketballBoard 
         </>
       )}
 
-      <div className="mt-8 card-soft p-4 sm:p-5">
-        <div className="label mb-2">How to read this page</div>
-        <div className="grid gap-x-8 gap-y-2 text-[12.5px] leading-relaxed text-[#9aa5b1] sm:grid-cols-2">
+      <details className="mt-12 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3 sm:px-5">
+        <summary className="label cursor-pointer list-none py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ade80]">
+          How to read this page
+        </summary>
+        <div className="mt-3 grid gap-x-8 gap-y-2.5 border-t border-white/[0.07] pt-4 text-[12.5px] leading-relaxed text-[#9aa5b1] sm:grid-cols-2">
           <p><span className="font-semibold text-white">Chance %</span> — how often the line comes out in thousands of simulated runs of the player&apos;s night.</p>
           <p><span className="font-semibold text-white">Season hit</span> — how often this player actually cleared the same kind of line in real games this season.</p>
           <p><span className="font-semibold text-[#4ade80]">Strong tip</span> — the simulation and the real hit rates agree, and the line keeps landing game after game.</p>
           <p><span className="font-semibold text-[#f8c35b]">Risky</span> — tempting on paper, but recent games have gone the other way. Treat as a maybe.</p>
         </div>
-      </div>
+      </details>
     </>
   );
 }

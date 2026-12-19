@@ -677,7 +677,7 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
   }));
 
   fixtures.sort((a, b) => +new Date(a.kickoff) - +new Date(b.kickoff));
-  return {
+  const board: FootballBoard = {
     fetchedAt: new Date().toISOString(),
     ratingsThrough: data.ratingsThrough,
     leagues: (data.leagues as any[]).map((l) => ({ espn: l.espn, name: l.name, short: l.short, country: l.country })),
@@ -685,4 +685,7 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
     live: anyOk,
     source: "ESPN live fixtures & DraftKings odds · openfootball results · EPL closing-odds archive",
   };
+  const { archiveFootballBoard } = await import("./day-archive");
+  await archiveFootballBoard(board).catch(() => {});
+  return board;
 }

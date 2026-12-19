@@ -215,7 +215,7 @@ function propLedgerBase(
   };
 }
 
-function teamLine(key: string, odds: any): number | null {
+export function teamLine(key: string, odds: any): number | null {
   if (key === "spread_home") return odds?.spreadHomeLine ?? null;
   if (key === "spread_away") {
     if (odds?.spreadAwayLine !== null && odds?.spreadAwayLine !== undefined) return odds.spreadAwayLine;

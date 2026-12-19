@@ -31,6 +31,15 @@ The Today tab is a decision desk, not a list of tips. Shared rules live in `lib/
 - **Today tab:** ranked opportunities with price, fair odds, market implied, EV, edge, uncertainty, reliability, data quality, injury status, reasons and risks; a "No bet and why" panel; upcoming opportunities; recent ledger performance; and data/model status (feed freshness, cache fallback, model versions).
 - **Freshness:** ESPN responses cache for 180 s, retry once with an 8 s timeout, and fall back to the last good response marked as stale when a refresh fails.
 
+## Live intelligence
+
+`/live` is the real-time board for football and NBA. The server combines ESPN (primary), TheSportsDB and OpenLigaDB (secondary/failover), normalizes teams and scores, removes duplicates, records cross-provider conflicts, ignores stale feeds when a fresh source exists, and exposes provider health in the UI.
+
+- **Football:** score- and clock-aware Poisson engine with live shot-quality proxy, momentum from key events and stats, red-card and game-state effects, next goal, another goal, BTTS, over/under, expected final and top scorelines (`lib/live-football.ts`).
+- **Basketball:** pace/efficiency-adjusted win probability, projected final/total/margin, margin distribution, overtime and blowout risk, comeback probability, next score, period projection and run momentum (`lib/live-basketball.ts`).
+- **Player projections:** rotation-aware minutes with foul trouble, score script, teammate availability, Bayesian live rate updates and correlated Monte Carlo for points, rebounds, assists and PRA, with over/under probabilities and 80% intervals (`lib/live-player-projections.ts`).
+- **Data and validation:** `lib/live-data.ts`, `scripts/fetch_live_validation.py`, `data/live_validation.json`. Methodology, validation numbers and limitations: `docs/LIVE_INTELLIGENCE_REPORT.md`.
+
 ## Actual bet tracker
 
 Log real bets and see profit/loss, ROI, win rate, average odds, drawdown, closing line value and breakdowns by sport and market.

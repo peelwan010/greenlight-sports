@@ -1,4 +1,5 @@
 import { americanToDecimal } from "./format";
+import type { D1Like } from "./ledger-store";
 
 export const ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports";
 
@@ -7,10 +8,41 @@ export type EspnFetchResult = { data: any | null; ok: boolean };
 const lastGood = new Map<string, unknown>();
 const lastGoodAt = new Map<string, string>();
 const staleSince = new Map<string, string>();
+const freshUntil = new Map<string, number>();
+const inFlight = new Map<string, Promise<any | null>>();
+const fallbackSnapshots = new Map<string, { payload: any; at: string }>();
+const lastSnapshotWrite = new Map<string, number>();
+
+type Breaker = { failures: number; openUntil: number };
+const breakers = new Map<string, Breaker>();
+
+/** In-process result reuse for repeated requests. Live data is refreshed more often by callers using force. */
+const FRESH_MS = 60_000;
+const BREAKER_FAILURES = 3;
+const BREAKER_COOLDOWN_MS = 60_000;
+const SNAPSHOT_WRITE_EVERY_MS = 60_000;
 
 export interface EspnCacheInfo {
   stale: boolean;
   lastGoodAt: string | null;
+}
+
+export interface EspnResilienceInfo {
+  snapshot: boolean;
+  breakerOpen: boolean;
+  circuitOpenUntil: string | null;
+}
+
+/** Test hook: clear every in-process cache, in-flight request and circuit state. */
+export function resetEspnResilience(): void {
+  lastGood.clear();
+  lastGoodAt.clear();
+  staleSince.clear();
+  freshUntil.clear();
+  inFlight.clear();
+  fallbackSnapshots.clear();
+  lastSnapshotWrite.clear();
+  breakers.clear();
 }
 
 export function espnCacheInfo(url: string): EspnCacheInfo {
@@ -21,29 +53,160 @@ export function anyEspnStale(): boolean {
   return staleSince.size > 0;
 }
 
-export async function espnJson(url: string, force = false): Promise<any | null> {
+function providerKey(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.host}${u.pathname.split("/").slice(0, 5).join("/")}`;
+  } catch {
+    return url;
+  }
+}
+
+function snapshotDb(): Promise<D1Like | null> {
+  return import("./ledger-store")
+    .then((m) => m.resolveLedgerDb())
+    .catch(() => null);
+}
+
+async function readSnapshot(url: string): Promise<{ payload: any; at: string } | null> {
+  const mem = fallbackSnapshots.get(url);
+  if (mem) return mem;
+  try {
+    const db = await snapshotDb();
+    if (db) {
+      const row = await db
+        .prepare("SELECT payload, fetched_at FROM feed_snapshots WHERE url = ?")
+        .bind(url)
+        .first<{ payload: string; fetched_at: string }>();
+      if (row?.payload) {
+        const parsed = JSON.parse(row.payload);
+        fallbackSnapshots.set(url, { payload: parsed, at: row.fetched_at });
+        return { payload: parsed, at: row.fetched_at };
+      }
+    }
+  } catch {
+    // A missing snapshot table or unavailable binding must never take the board down.
+  }
+  return null;
+}
+
+async function writeSnapshot(url: string, payload: any, at: string): Promise<void> {
+  fallbackSnapshots.set(url, { payload, at });
+  const now = Date.now();
+  if (now - (lastSnapshotWrite.get(url) ?? 0) < SNAPSHOT_WRITE_EVERY_MS) return;
+  lastSnapshotWrite.set(url, now);
+  try {
+    const db = await snapshotDb();
+    if (!db) return;
+    await db
+      .prepare(
+        `INSERT INTO feed_snapshots (url, payload, fetched_at) VALUES (?, ?, ?)
+         ON CONFLICT(url) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at`,
+      )
+      .bind(url, JSON.stringify(payload), at)
+      .run();
+  } catch {
+    // Snapshotting is best effort; the in-memory copy still covers this instance.
+  }
+}
+
+function markStale(url: string, at: string | null): void {
+  if (!staleSince.has(url)) staleSince.set(url, new Date().toISOString());
+  if (at && !lastGoodAt.has(url)) lastGoodAt.set(url, at);
+}
+
+function openBreaker(provider: string, ms: number): void {
+  breakers.set(provider, { failures: BREAKER_FAILURES, openUntil: Date.now() + ms });
+}
+
+function recordFailure(provider: string): void {
+  const cur = breakers.get(provider) ?? { failures: 0, openUntil: 0 };
+  if (cur.openUntil > Date.now()) return;
+  const failures = cur.failures + 1;
+  breakers.set(provider, {
+    failures,
+    openUntil: failures >= BREAKER_FAILURES ? Date.now() + BREAKER_COOLDOWN_MS : 0,
+  });
+}
+
+async function serveSnapshot(url: string): Promise<any | null> {
+  if (lastGood.has(url)) {
+    markStale(url, lastGoodAt.get(url) ?? null);
+    return lastGood.get(url);
+  }
+  const snap = await readSnapshot(url);
+  if (snap) {
+    lastGood.set(url, snap.payload);
+    lastGoodAt.set(url, snap.at);
+    markStale(url, snap.at);
+    return snap.payload;
+  }
+  return null;
+}
+
+export function espnResilienceInfo(url: string): EspnResilienceInfo {
+  const b = breakers.get(providerKey(url));
+  return {
+    snapshot: fallbackSnapshots.has(url),
+    breakerOpen: Boolean(b && b.openUntil > Date.now()),
+    circuitOpenUntil: b && b.openUntil > Date.now() ? new Date(b.openUntil).toISOString() : null,
+  };
+}
+
+async function fetchEspn(url: string, force: boolean): Promise<any | null> {
+  const provider = providerKey(url);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await fetch(url, force
-        ? { cache: "no-store", signal: AbortSignal.timeout(8000) }
-        : { next: { revalidate: 180 }, signal: AbortSignal.timeout(8000) });
+      const res = await fetch(
+        url,
+        force
+          ? { cache: "no-store", signal: AbortSignal.timeout(8000) }
+          : { next: { revalidate: 180 }, signal: AbortSignal.timeout(8000) } as RequestInit,
+      );
+      if (res.status === 429) {
+        const retryAfter = Number(res.headers?.get?.("retry-after"));
+        const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 15 * 60_000) : BREAKER_COOLDOWN_MS;
+        openBreaker(provider, waitMs);
+        break;
+      }
       if (!res.ok) throw new Error(String(res.status));
       const json = await res.json();
+      const at = new Date().toISOString();
       lastGood.set(url, json);
-      lastGoodAt.set(url, new Date().toISOString());
+      lastGoodAt.set(url, at);
+      freshUntil.set(url, Date.now() + FRESH_MS);
       staleSince.delete(url);
+      breakers.delete(provider);
+      await writeSnapshot(url, json, at);
       return json;
     } catch {
       if (attempt === 0) continue;
-      const cached = lastGood.get(url) as any;
-      if (cached !== undefined) {
-        if (!staleSince.has(url)) staleSince.set(url, new Date().toISOString());
-        return cached;
-      }
-      return null;
+      recordFailure(provider);
     }
   }
-  return null;
+  return serveSnapshot(url);
+}
+
+/**
+ * Fetch an ESPN JSON endpoint with resilience in order:
+ * 1. reuse a fresh in-process response (unless force),
+ * 2. respect an open circuit breaker (after 3 failures or a 429),
+ * 3. single-flight concurrent callers on the same URL,
+ * 4. on failure, serve the last-good in-memory response, then the durable D1 snapshot.
+ */
+export async function espnJson(url: string, force = false): Promise<any | null> {
+  const now = Date.now();
+  const provider = providerKey(url);
+  const breaker = breakers.get(provider);
+  if (breaker && breaker.openUntil > now) return serveSnapshot(url);
+  if (!force && (freshUntil.get(url) ?? 0) > now && lastGood.has(url)) return lastGood.get(url);
+  const pending = inFlight.get(url);
+  if (pending) return pending;
+  const task = fetchEspn(url, force).finally(() => {
+    inFlight.delete(url);
+  });
+  inFlight.set(url, task);
+  return task;
 }
 
 export function utcDateString(offsetDays = 0): string {

@@ -1,0 +1,29 @@
+import { NextResponse } from "next/server";
+import { getBasketballBoard } from "@/lib/basketball";
+import { getFootballBoard } from "@/lib/football";
+import { getArchivedDayBoard, isDayKey, type DaySport } from "@/lib/day-archive";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(req: Request) {
+  const url = new URL(req.url);
+  const rawDay = url.searchParams.get("day");
+  const day = isDayKey(rawDay) ? rawDay : "today";
+  const sportParam = url.searchParams.get("sport");
+  const sport: DaySport | "all" = sportParam === "football" || sportParam === "basketball" ? sportParam : "all";
+  const force = url.searchParams.get("force") === "1";
+  try {
+    if (day !== "yesterday") {
+      const jobs: Promise<unknown>[] = [];
+      if (sport !== "basketball") jobs.push(getFootballBoard({ force, days: 4 }));
+      if (sport !== "football") jobs.push(getBasketballBoard({ force, days: 4 }));
+      await Promise.allSettled(jobs);
+    }
+    const board = await getArchivedDayBoard(day, { sport, refreshResults: day === "yesterday" });
+    return NextResponse.json(board, {
+      headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120" },
+    });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : "day board failed" }, { status: 500 });
+  }
+}

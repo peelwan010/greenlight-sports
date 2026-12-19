@@ -303,3 +303,17 @@ a.btn-primary {
     scroll-behavior: auto !important;
   }
 }
+
+
+.live-dot {
+  animation: live-blink 1.2s ease-in-out infinite;
+}
+
+@keyframes live-blink {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(255, 77, 90, 0.55); }
+  50% { opacity: 0.35; box-shadow: 0 0 0 4px rgba(255, 77, 90, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot { animation: none; }
+}

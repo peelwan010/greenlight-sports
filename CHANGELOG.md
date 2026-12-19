@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-19 — Complete live intelligence upgrade
+
+### Added
+- Multi-provider live data layer (`lib/live-data.ts`): ESPN primary, TheSportsDB secondary (football and NBA), OpenLigaDB secondary (Bundesliga); team-name normalization, duplicate removal, conflict resolution, freshness checks (180 s stale window), stale-source failover, provider diagnostics and 20 s response cache.
+- Football in-play engine (`lib/live-football.ts`): dynamic Poisson win/draw/win, next goal, another goal, BTTS, over/under, expected final score, most likely scorelines, shot-quality proxy, momentum, red-card and game-state adjustments, confidence and drivers.
+- Basketball in-play engine (`lib/live-basketball.ts`): pace- and efficiency-adjusted win probability, projected final score/total/margin, margin bins, overtime and blowout risk, comeback probability, next-score probabilities, period projection, play-by-play momentum and efficiency stats.
+- Rotation-aware player projections (`lib/live-player-projections.ts`): starter/bench minutes, foul trouble, score script/blowout, inactive-teammate redistribution, Bayesian live rate updates, correlated Monte Carlo distributions for points, rebounds, assists and PRA, 80% intervals, over/under probabilities and explanations.
+- Live UI (`/live`): win-probability trend, momentum, live stat comparisons, key events, player projection cards with lines and explanations, source/provider status and conflict details.
+- Historical validation (`scripts/fetch_live_validation.py`, `data/live_validation.json`, `lib/live-validation.test.ts`) and report `docs/LIVE_INTELLIGENCE_REPORT.md`.
+
+### Changed
+- `/api/live` now returns the upgraded board with prediction, player projections and provider diagnostics; live refresh polls every 30 seconds.
+
 ## 2026-12-19 — Betting intelligence upgrade
 
 ### Added

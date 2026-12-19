@@ -1,10 +1,13 @@
 import { getBasketballBoard } from "@/lib/basketball";
+import { loadThreeDayBoards } from "@/lib/day-service";
 import BasketballBoardClient from "@/components/BasketballBoard";
+import DayTabs from "@/components/DayTabs";
 
 export const dynamic = "force-dynamic";
 
 export default async function BasketballPage() {
-  const board = await getBasketballBoard({});
+  const board = await getBasketballBoard({ days: 4 });
+  const initial = await loadThreeDayBoards({ sport: "basketball", basketball: board });
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
       <div className="mb-6">
@@ -17,7 +20,12 @@ export default async function BasketballPage() {
           over the season and the last 10 games. The lines that have been landing consistently surface first — with the reasoning written out.
         </p>
       </div>
-      <BasketballBoardClient initial={board} />
+      <DayTabs
+        initial={initial}
+        sport="basketball"
+        sportLabel="Basketball"
+        today={<BasketballBoardClient initial={board} />}
+      />
     </div>
   );
 }

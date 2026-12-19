@@ -16,6 +16,8 @@ import {
   type Prediction,
 } from "./ledger";
 import { listPredictions, pendingPredictions, recordPredictions, resetMemoryLedger, markSettled, type D1Like } from "./ledger-store";
+import { anyEspnStale, espnJson, resetEspnResilience } from "./espn";
+import { archiveFootballBoard, dayDates, footballFixtureTips, getArchivedDayBoard, istDayOf, rowToFixture, shiftDay } from "./day-archive";
 
 const future = new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString();
 
@@ -434,5 +436,154 @@ describe("metrics foundation", () => {
     expect(isTrackedVerdict("trap")).toBe(true);
     expect(isTrackedVerdict("neutral")).toBe(false);
     expect(isTrackedVerdict("avoid")).toBe(false);
+  });
+});
+
+describe("ESPN resilience layer", () => {
+  const ok = (data: any) => ({ ok: true, status: 200, json: async () => data }) as Response;
+
+  beforeEach(() => {
+    resetEspnResilience();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("dedupes concurrent requests, reuses the fresh result, and falls back to last-good on failure", async () => {
+    const url = "https://site.api.espn.com/apis/site/v2/sports/test-football/scoreboard?case=fresh";
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(ok({ events: [{ id: "1" }] }))
+      .mockRejectedValue(new Error("upstream down"))
+      .mockRejectedValue(new Error("upstream down"));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-19T10:00:00Z"));
+    try {
+      const [a, b] = await Promise.all([espnJson(url), espnJson(url)]);
+      expect(a).toEqual({ events: [{ id: "1" }] });
+      expect(b).toEqual({ events: [{ id: "1" }] });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const cached = await espnJson(url);
+      expect(cached).toEqual({ events: [{ id: "1" }] });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const forced = await espnJson(url, true);
+      expect(forced).toEqual({ events: [{ id: "1" }] });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(anyEspnStale()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens the circuit after repeated failures and after a 429, without calling fetch again while open", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-19T11:00:00Z"));
+    try {
+      const base = "https://site.api.espn.com/apis/site/v2/sports/test-basketball/scoreboard";
+      const fetchMock = vi.fn().mockRejectedValue(new Error("down"));
+      vi.stubGlobal("fetch", fetchMock);
+      for (let i = 0; i < 3; i++) {
+        await espnJson(`${base}?n=${i}`, true);
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(6); // one retry per call, then breaker opens
+      await espnJson(`${base}?n=4`, true);
+      expect(fetchMock).toHaveBeenCalledTimes(6);
+
+      resetEspnResilience();
+      const limited = vi.fn().mockResolvedValue({ ok: false, status: 429, headers: new Headers({ "retry-after": "120" }) } as Response);
+      vi.stubGlobal("fetch", limited);
+      const url = "https://site.api.espn.com/apis/site/v2/sports/test-hockey/scoreboard";
+      await espnJson(url, true);
+      await espnJson(url, true);
+      expect(limited).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("Rolling 3-day prediction archive", () => {
+  const boardWith = (verdict: "green" | "lean", kickoff: string) => ({
+    fetchedAt: "2026-12-18T09:00:00Z",
+    fixtures: [{
+      id: "m-1",
+      league: "eng.1",
+      leagueShort: "Premier League",
+      kickoff,
+      statusState: "pre",
+      home: { name: "Arsenal" },
+      away: { name: "Chelsea" },
+      topPicks: [{ key: "home" }],
+      marketGap: null,
+      markets: [
+        { key: "home", group: "Match result", label: "Arsenal to win", prob: 0.58, verdict, odds: 2.1, american: "+110", bestOdds: 2.1 },
+        { key: "away", group: "Match result", label: "Chelsea to win", prob: 0.2, verdict: "avoid", odds: 3.8, american: "+280", bestOdds: 3.8 },
+        { key: "over25", group: "Totals", label: "Over 2.5 goals", prob: 0.52, verdict: "neutral", odds: 1.95, american: "-105", bestOdds: 1.95 },
+      ],
+    }],
+  }) as any;
+
+  it("uses IST calendar days for the rolling window", () => {
+    // 18:29 UTC is 23:59 IST on the 19th; 18:30 UTC is 00:00 IST on the 20th.
+    expect(istDayOf("2026-12-19T18:29:00Z")).toBe("2026-12-19");
+    expect(istDayOf("2026-12-19T18:30:00Z")).toBe("2026-12-20");
+    expect(shiftDay("2026-12-31", 1)).toBe("2027-01-01");
+    expect(dayDates(new Date("2026-12-19T18:30:00Z"))).toEqual({
+      yesterday: "2026-12-19",
+      today: "2026-12-20",
+      tomorrow: "2026-12-21",
+    });
+  });
+
+  it("keeps every non-avoid tip and never overwrites earlier predictions or results when the date changes", async () => {
+    const kickoff = "2026-12-19T15:00:00Z"; // 20:30 IST, 19 Dec
+    const first = boardWith("green", kickoff);
+    expect(footballFixtureTips(first.fixtures[0]).map((t) => t.key)).toEqual(["home", "over25"]);
+    await archiveFootballBoard(first, null);
+    // A later fetch for the same match must not replace the captured call.
+    await archiveFootballBoard(boardWith("lean", kickoff), null);
+
+    const archived = await getArchivedDayBoard("yesterday", { db: null, now: new Date("2026-12-20T06:00:00Z") });
+    expect(archived.dayIst).toBe("2026-12-19");
+    expect(archived.fixtures).toHaveLength(1);
+    expect(archived.fixtures[0].tips.map((t) => t.verdict)).toEqual(["green", "neutral"]);
+    expect(archived.fixtures[0].statusState).toBe("pre");
+
+    // After the date rolls to the 20th, the 20th's own today tab starts empty.
+    const rolledToday = await getArchivedDayBoard("today", { db: null, now: new Date("2026-12-20T06:00:00Z") });
+    expect(rolledToday.fixtures).toHaveLength(0);
+    // The 19th's row still comes back frozen as yesterday on the 20th.
+    const afterRoll = await getArchivedDayBoard("yesterday", { db: null, now: new Date("2026-12-20T06:00:00Z") });
+    expect(afterRoll.fixtures[0].tips.map((t) => t.key)).toEqual(["home", "over25"]);
+  });
+
+  it("grades archived tips against the final score, including half outcomes", () => {
+    const row = {
+      sport: "football" as const,
+      match_id: "m-2",
+      day_ist: "2026-12-19",
+      league: "eng.1",
+      league_short: "Premier League",
+      kickoff: "2026-12-19T15:00:00Z",
+      home_team: "Arsenal",
+      away_team: "Chelsea",
+      status_state: "post",
+      home_score: 3,
+      away_score: 1,
+      home_ht_score: 1,
+      away_ht_score: 0,
+      tips_json: JSON.stringify([
+        { key: "home", group: "Match result", label: "Arsenal to win", verdict: "green", prob: 0.58, odds: 2.1, line: null },
+        { key: "over25", group: "Totals", label: "Over 2.5 goals", verdict: "neutral", prob: 0.52, odds: 1.95, line: null },
+        { key: "home", group: "Handicap", label: "Arsenal -0.5", verdict: "lean", prob: 0.55, odds: 1.9, line: -0.5 },
+      ]),
+      players_json: null,
+      tips_captured_at: "2026-12-18T09:00:00Z",
+      updated_at: "2026-12-19T18:00:00Z",
+    };
+    const fx = rowToFixture(row);
+    expect(fx.tips.map((t) => t.outcome)).toEqual([1, 1, 1]);
+    expect(fx.tips.map((t) => t.outcomeLabel)).toEqual(["win", "win", "win"]);
   });
 });

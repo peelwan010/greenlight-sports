@@ -36,7 +36,7 @@ function scoreOf(ev: any): { home: number; away: number; homeHt: number | null; 
   return { home: h, away: a, homeHt: htOf(home), awayHt: htOf(away), post: state === "post" };
 }
 
-async function footballResult(league: string, matchId: string, matchDate: string, cache: Map<string, any>): Promise<MatchResult | null> {
+export async function footballResult(league: string, matchId: string, matchDate: string, cache: Map<string, any>): Promise<MatchResult | null> {
   for (const offset of [0, -1, 1]) {
     const ymd = shiftDate(matchDate, offset);
     const key = `${league}|${ymd}`;
@@ -93,7 +93,7 @@ function parseBoxScore(summary: any): MatchResult["players"] {
   return players;
 }
 
-async function basketballResult(matchId: string, matchDate: string, needPlayers: boolean, cache: Map<string, any>): Promise<MatchResult | null> {
+export async function basketballResult(matchId: string, matchDate: string, needPlayers: boolean, cache: Map<string, any>): Promise<MatchResult | null> {
   for (const offset of [0, -1, 1]) {
     const ymd = shiftDate(matchDate, offset);
     const key = `nba|${ymd}`;

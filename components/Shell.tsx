@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-const NAV = [
-  { href: "/", label: "Today" },
+const NAV: { href: string; label: string; shortLabel?: string; liveDot?: boolean }[] = [
+  { href: "/", label: "Overview" },
+  { href: "/live", label: "Live", liveDot: true },
   { href: "/football", label: "Football" },
   { href: "/basketball", label: "Basketball" },
-  { href: "/record", label: "Track record" },
+  { href: "/record", label: "Track record", shortLabel: "Record" },
 ];
 
 function LogoMark({ size = 36 }: { size?: number }) {
@@ -37,7 +38,7 @@ function LogoMark({ size = 36 }: { size?: number }) {
 
 function Logo() {
   return (
-    <Link href="/" prefetch={false} className="flex items-center gap-2.5 shrink-0 group" aria-label="GreenLight home">
+    <Link href="/" prefetch={false} className="flex items-center gap-2.5 shrink-0 group">
       <span className="relative flex items-center justify-center drop-shadow-[0_0_14px_rgba(74,222,128,0.28)] transition-transform duration-200 group-hover:-translate-y-px">
         <LogoMark />
       </span>
@@ -49,6 +50,7 @@ function Logo() {
           Connect the dots
         </span>
       </span>
+      <span className="sr-only"> home</span>
     </Link>
   );
 }
@@ -60,7 +62,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#0e1116]/85 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl flex-col gap-2.5 px-4 py-3 sm:px-6 md:flex-row md:items-center md:justify-between md:gap-4">
           <Logo />
-          <nav aria-label="Main" className="hide-scroll-x -mx-1 flex items-center gap-1 px-1">
+          <nav aria-label="Main" className="grid w-full grid-cols-5 gap-0.5 md:flex md:w-auto md:flex-wrap md:items-center md:justify-end md:gap-1">
             {NAV.map((item) => {
               const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
               return (
@@ -68,13 +70,23 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                   key={item.href}
                   href={item.href}
                   prefetch={false}
-                  className={`shrink-0 rounded-[4px] px-3.5 py-1.5 text-[13px] font-semibold transition-colors ${
+                  className={`inline-flex min-h-11 items-center justify-center rounded-[4px] px-0.5 py-2 text-center text-[11px] font-semibold leading-tight transition-colors sm:px-2 sm:text-[12px] md:min-h-9 md:px-3.5 md:text-[13px] ${
                     active
                       ? "bg-[#4ade80] text-[#0c1210]"
                       : "text-[#9aa5b1] hover:bg-white/[0.06] hover:text-white"
                   }`}
                 >
-                  {item.label}
+                  {item.liveDot && (
+                    <span className={`live-dot mr-1.5 inline-block h-1.5 w-1.5 rounded-full ${active ? "bg-[#0c1210]" : "bg-[#ff4d5a]"}`} aria-hidden="true" />
+                  )}
+                  {item.shortLabel ? (
+                    <>
+                      <span className="sm:hidden">{item.shortLabel}</span>
+                      <span className="hidden sm:inline">{item.label}</span>
+                    </>
+                  ) : (
+                    item.label
+                  )}
                 </Link>
               );
             })}

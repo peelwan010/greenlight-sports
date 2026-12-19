@@ -260,7 +260,7 @@ function FixtureCard({ fx, open, onToggle }: { fx: Fixture; open: boolean; onTog
   return (
     <article className={`card overflow-hidden transition-colors ${open ? "border-[#4ade80]/30" : "hover:border-white/[0.16]"}`}>
       <button type="button" onClick={onToggle} aria-expanded={open} className="block w-full text-left">
-        <div className="grid grid-cols-[44px_1fr_auto] items-center gap-x-3 px-3.5 py-3 sm:grid-cols-[56px_1fr_150px_140px_18px] sm:px-4">
+        <div className="grid grid-cols-[44px_1fr_auto] items-center gap-x-3 px-4 py-4 sm:grid-cols-[56px_1fr_150px_140px_18px] sm:px-5">
           <div className="text-center">
             {anyLive ? (
               <span className="mono inline-flex items-center gap-1 text-[11px] font-bold text-[#fb7d8a]">
@@ -344,20 +344,20 @@ export default function FootballBoardClient({ initial }: { initial: FootballBoar
 
   return (
     <>
-      <div className="mb-5 flex flex-wrap items-center gap-2">
+      <div className="mb-7 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3">
         <span className={`pill ${board.live ? "pill-green" : "pill-trap"}`}>
           {board.live ? <Wifi size={12} /> : <WifiOff size={12} />}
           {board.live ? "Live feed connected" : "Showing snapshot"}
         </span>
-        <span className="text-[12px] text-[#81948a]">Fixtures &amp; DraftKings odds fetched {formatTimeIST(board.fetchedAt)} · ratings through {board.ratingsThrough}</span>
+        <span className="text-[12px] leading-relaxed text-[#81948a]">Fixtures &amp; DraftKings odds fetched {formatTimeIST(board.fetchedAt)} · ratings through {board.ratingsThrough}</span>
         <button type="button" className="btn ml-auto" onClick={refresh} disabled={pending}>
           <RefreshCw size={14} className={pending ? "animate-spin" : ""} />
           {pending ? "Fetching latest…" : "Refresh live data"}
         </button>
       </div>
-      {error && <div className="mb-4 rounded-xl border border-[#f8c35b]/30 bg-[#f8c35b]/[0.08] px-4 py-3 text-[13px] text-[#ffd489]">{error}</div>}
+      {error && <div className="mb-5 rounded-[4px] border border-[#f8c35b]/30 bg-[#f8c35b]/[0.08] px-4 py-3 text-[13px] text-[#ffd489]">{error}</div>}
 
-      <div className="mb-6 flex flex-wrap items-center gap-3">
+      <div className="mb-7 flex flex-wrap items-center gap-3">
         <div className="hide-scroll-x flex gap-1.5">
           {[{ espn: "all", short: "All leagues" }, ...board.leagues].map((l) => (
             <button key={l.espn} type="button" onClick={() => setLeague(l.espn)} className={`chip ${league === l.espn ? "chip-active" : ""}`}>
@@ -378,15 +378,15 @@ export default function FootballBoardClient({ initial }: { initial: FootballBoar
         }
       />
 
-      <div className="space-y-5">
+      <div className="space-y-8">
         {leagueGroups(fixtures).map(([lg, list]) => (
           <section key={lg}>
-            <div className="mb-2 flex items-center gap-2.5 px-1">
-              <span className="text-[13px] font-extrabold uppercase tracking-wide text-white">{lg}</span>
+            <div className="mb-3 flex items-center gap-2.5 px-1">
+              <span className="text-[12.5px] font-extrabold uppercase tracking-[0.08em] text-white">{lg}</span>
               <span className="mono text-[11px] text-[#687a6f]">{list.length} matches</span>
               <span className="h-px flex-1 bg-white/[0.08]" />
             </div>
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {list.map((fx) => (
                 <FixtureCard key={fx.id} fx={fx} open={openId === fx.id} onToggle={() => setOpenId(openId === fx.id ? null : fx.id)} />
               ))}
@@ -404,15 +404,17 @@ export default function FootballBoardClient({ initial }: { initial: FootballBoar
         </div>
       )}
 
-      <div className="mt-8 card-soft p-4 sm:p-5">
-        <div className="label mb-2">How to read this page</div>
-        <div className="grid gap-x-8 gap-y-2 text-[12.5px] leading-relaxed text-[#a9bbb0] sm:grid-cols-2">
+      <details className="mt-12 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3 sm:px-5">
+        <summary className="label cursor-pointer list-none py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ade80]">
+          How to read this page
+        </summary>
+        <div className="mt-3 grid gap-x-8 gap-y-2.5 border-t border-white/[0.07] pt-4 text-[12.5px] leading-relaxed text-[#a9bbb0] sm:grid-cols-2">
           <p><span className="font-semibold text-white">Chance %</span> — how often this outcome comes out in thousands of simulated runs of the match.</p>
           <p><span className="font-semibold text-white">&quot;Hit X% of the time&quot;</span> — how often the same kind of bet actually landed in real matches like this one, over the last three seasons.</p>
           <p><span className="font-semibold text-[#4ade80]">Strong tip</span> — both the simulation and the real history agree it lands often, and it keeps landing season after season.</p>
           <p><span className="font-semibold text-[#f8c35b]">Risky</span> — looks tempting on paper, but real matches have punished it recently. Treat as a maybe, not a banker.</p>
         </div>
-      </div>
+      </details>
     </>
   );
 }
