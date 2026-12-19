@@ -1,0 +1,10 @@
+node_modules/
+.next/
+.open-next/
+.wrangler/
+dist/
+tsconfig.tsbuildinfo
+pipeline/.cache/
+cache/
+.mlai/browser/
+.mlai/learned/

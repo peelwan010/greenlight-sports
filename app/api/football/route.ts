@@ -1,0 +1,17 @@
+import { NextResponse } from "next/server";
+import { getFootballBoard } from "@/lib/football";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(req: Request) {
+  const url = new URL(req.url);
+  const league = url.searchParams.get("league") ?? "all";
+  const force = url.searchParams.get("force") === "1";
+  const days = Math.min(6, Math.max(1, Number(url.searchParams.get("days") ?? 5)));
+  try {
+    const board = await getFootballBoard({ league, force, days });
+    return NextResponse.json(board);
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : "football board failed" }, { status: 500 });
+  }
+}

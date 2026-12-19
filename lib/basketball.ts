@@ -1,0 +1,650 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { basketballData } from "./data";
+import { ESPN_BASE, espnJson, parseCompetitors, parseEspnOdds, utcDateString, type ParsedOdds } from "./espn";
+import { clamp, mean, phi, stdev, weightedMean } from "./math";
+import { pct, type Verdict } from "./format";
+import type { Selection } from "./football";
+import {
+  availabilityWeight, buildBasketballIntel, summarizeAvailability,
+  type AvailabilityPlayer, type MatchIntel, type TeamIntel,
+} from "./intel";
+import { computeGapProfile, gapNote as describeGap, logStat, type GapStat } from "./basketball-gap";
+
+const ALIAS: Record<string, string> = { GS: "GSW", NO: "NOP", NY: "NYK", SA: "SAS", UTAH: "UTA", WSH: "WAS" };
+const normAbbr = (a: string) => ALIAS[a] ?? a;
+
+export type BballStat = "pts" | "reb" | "ast" | "tpm" | "pra";
+
+export interface PropPick {
+  key: string;
+  stat: BballStat;
+  statLabel: string;
+  line: number;
+  side: "over" | "under";
+  prob: number;
+  mu: number;
+  sd: number;
+  hitSeason: { hits: number; n: number; rate: number };
+  hitLast10: { hits: number; n: number; rate: number };
+  hitPrev: { hits: number; n: number; rate: number } | null;
+  consistency: number;
+  verdict: Verdict;
+  kind: "recommended" | "alt" | "milestone";
+  oppFactor: number;
+  blendedHit: number;
+  baselineMu?: number;
+  baselineProb?: number;
+  gapLift?: number;
+  gapNote?: string;
+  hitWithout?: { hits: number; n: number; rate: number } | null;
+  playerId?: string;
+  playerName?: string;
+  team?: string;
+  opp?: string;
+  pos?: string;
+}
+
+export interface GapEdge {
+  playerId: string;
+  playerName: string;
+  team: string;
+  opp: string;
+  gameId: string;
+  stat: BballStat;
+  statLabel: string;
+  line: number;
+  side: "over" | "under";
+  prob: number;
+  baselineProb: number;
+  gapLift: number;
+  mu: number;
+  baselineMu: number;
+  hitWithout: { hits: number; n: number; rate: number } | null;
+  missing: string[];
+  reason: string;
+}
+
+export interface BballPlayer {
+  id: string;
+  name: string;
+  team: string;
+  teamName: string;
+  opp: string;
+  oppName: string;
+  pos: string;
+  min: number;
+  minutesLast5: number;
+  minutesTrend: number;
+  availability: AvailabilityPlayer | null;
+  teammatesOut: string[];
+  gameId: string;
+  ppg: number;
+  rpg: number;
+  apg: number;
+  recommended: PropPick[];
+  allProps: PropPick[];
+  dots: string[];
+  risks: string[];
+}
+
+export interface BballTeamSide {
+  abbr: string;
+  name: string;
+  short: string;
+  elo: number;
+  off: number;
+  def: number;
+  pace: number;
+  season: { gp: number; w: number; l: number; ppg: number; oppPpg: number };
+  last10: { date: string; opp: string; pts: number; oppPts: number; w: boolean }[];
+  missing?: boolean;
+}
+
+export interface BballGame {
+  id: string;
+  kickoff: string;
+  status: string;
+  statusState: string;
+  home: BballTeamSide;
+  away: BballTeamSide;
+  predHome: number;
+  predAway: number;
+  predTotal: number;
+  predMargin: number;
+  homeWin: number;
+  odds: ParsedOdds | null;
+  markets: Selection[];
+  topPicks: Selection[];
+  dots: string[];
+  risks: string[];
+  bestEdge: Selection | null;
+  marketGap: Selection | null;
+  intel: MatchIntel;
+  availabilityShift: { home: number; away: number; total: number };
+  rotation: { homeMissingMinutes: number; awayMissingMinutes: number };
+}
+
+export interface BballConnection {
+  gameId: string;
+  matchup: string;
+  outPlayer: string;
+  outStatus: string;
+  beneficiary: string;
+  beneficiaryTeam: string;
+  reason: string;
+}
+
+export interface BasketballBoard {
+  fetchedAt: string;
+  ratingsThrough: string;
+  games: BballGame[];
+  players: BballPlayer[];
+  topPicks: PropPick[];
+  lottery: PropPick[];
+  gapEdges: GapEdge[];
+  connections: BballConnection[];
+  live: boolean;
+  source: string;
+  league: { avgPoints: number; sigmaTotal: number; sigmaMargin: number };
+}
+
+const STAT_LABEL: Record<BballStat, string> = { pts: "Points", reb: "Rebounds", ast: "Assists", tpm: "Threes", pra: "Pts + Reb + Ast" };
+const MILESTONES: Record<BballStat, number[]> = {
+  pts: [20.5, 25.5, 30.5, 35.5, 40.5],
+  reb: [8.5, 10.5, 12.5, 15.5],
+  ast: [5.5, 8.5, 10.5, 12.5],
+  tpm: [2.5, 3.5, 4.5, 5.5],
+  pra: [25.5, 35.5, 45.5, 55.5],
+};
+
+function propVerdict(prob: number, blendedHit: number, consistency: number, kind: string): Verdict {
+  if (prob <= 0.1) return "avoid";
+  if (kind === "milestone") return prob >= 0.55 ? "lean" : "neutral";
+  if (prob >= 0.64 && blendedHit >= 0.58 && consistency >= 56) return "green";
+  if (prob >= 0.55) return "lean";
+  return "neutral";
+}
+
+function rateOf(arr: number[], line: number, side: "over" | "under") {
+  if (!arr.length) return { hits: 0, n: 0, rate: 0.5 };
+  let hits = 0;
+  for (const v of arr) {
+    if (side === "over" ? v > line : v < line) hits++;
+  }
+  return { hits, n: arr.length, rate: hits / arr.length };
+}
+
+function evaluateProp(args: {
+  stat: BballStat; line: number; mu: number; sd: number; series: number[]; prevSeries: number[];
+  oppFactor: number; kind: PropPick["kind"];
+  baselineMu?: number; withoutSeries?: number[];
+}): PropPick {
+  const { stat, line, mu, sd, series, prevSeries, oppFactor, kind, baselineMu, withoutSeries } = args;
+  const pOver = 1 - phi((line - mu) / sd);
+  const side: "over" | "under" = pOver >= 0.5 ? "over" : "under";
+  const prob = side === "over" ? pOver : 1 - pOver;
+  const pOverBase = baselineMu !== undefined ? 1 - phi((line - baselineMu) / sd) : pOver;
+  const baselineProb = side === "over" ? pOverBase : 1 - pOverBase;
+  const hitWithout = withoutSeries && withoutSeries.length >= 2 ? rateOf(withoutSeries, line, side) : null;
+  const hitSeason = rateOf(series, line, side);
+  const hitLast10 = rateOf(series.slice(-10), line, side);
+  const prev = prevSeries.length >= 5 ? rateOf(prevSeries.slice(-40), line, side) : null;
+  const hitPrev = prev;
+  // monthly stability
+  const chunkRates: number[] = [];
+  const chunks = 3;
+  const size = Math.ceil(series.length / chunks);
+  for (let i = 0; i < chunks; i++) {
+    const part = series.slice(i * size, (i + 1) * size);
+    if (part.length >= 3) chunkRates.push(rateOf(part, line, side).rate);
+  }
+  const stability = chunkRates.length > 1 ? clamp(1 - stdev(chunkRates) * 2.2, 0, 1) : 0.7;
+  const blendedHit = prev
+    ? hitSeason.rate * 0.5 + hitLast10.rate * 0.3 + prev.rate * 0.2
+    : hitSeason.rate * 0.65 + hitLast10.rate * 0.35;
+  const consistency = Math.round(100 * blendedHit * (0.85 + 0.15 * stability) * 10) / 10;
+  return {
+    key: `${stat}:${line}:${side}`,
+    stat, statLabel: STAT_LABEL[stat], line, side, prob, mu, sd,
+    hitSeason, hitLast10, hitPrev, consistency,
+    verdict: propVerdict(prob, blendedHit, consistency, kind),
+    kind, oppFactor, blendedHit,
+    baselineMu, baselineProb, gapLift: prob - baselineProb, hitWithout,
+  };
+}
+
+export function availabilityImpact(intel: TeamIntel, rosterPlayers: any[]): { missingPoints: number; missingMinutes: number; replacement: number } {
+  const byId = new Map(rosterPlayers.map((p) => [String(p.id), p]));
+  const byName = new Map(rosterPlayers.map((p) => [String(p.name).toLowerCase(), p]));
+  const rotation = [...rosterPlayers].sort((a, b) => b.min - a.min).slice(0, 8);
+  const replacement = rotation.length >= 6 ? mean(rotation.slice(-2).map((p) => p.ppg)) : 0;
+  let missingPoints = 0;
+  let missingMinutes = 0;
+  for (const inj of intel.injuries) {
+    const w = availabilityWeight(inj.status);
+    if (w <= 0) continue;
+    const p = byId.get(inj.id) ?? byName.get(inj.name.toLowerCase());
+    if (p) {
+      missingPoints += Math.max(0, p.ppg - replacement) * w;
+      missingMinutes += p.min * w;
+    } else if (inj.status === "out") {
+      missingPoints += 0.8;
+    }
+  }
+  return {
+    missingPoints: Math.min(16, Math.round(missingPoints * 10) / 10),
+    missingMinutes: Math.min(100, Math.round(missingMinutes * 10) / 10),
+    replacement,
+  };
+}
+
+function buildPlayerProps(args: {
+  player: any; oppAbbr: string; oppName: string; teamName: string; gameId: string; data: any;
+  teamIntel: TeamIntel; oppIntel: TeamIntel; missingPoints: number; missingMinutes: number; roster: any[];
+}): BballPlayer {
+  const { player, oppAbbr, oppName, teamName, gameId, data, teamIntel, roster } = args;
+  const logs: any[][] = player.logs26 ?? [];
+  const prevLogs: any[][] = player.logs25 ?? [];
+  const mins = logs.map((r) => Number(r[2]) || 0);
+  const seasonMin = mean(mins) || player.min || 1;
+  const minutesLast5 = mins.length >= 5 ? mean(mins.slice(-5)) : seasonMin;
+  const minRatio = clamp(minutesLast5 / Math.max(seasonMin, 1), 0.85, 1.15);
+  const availability = teamIntel.injuries.find((p) => p.id === String(player.id) || p.name.toLowerCase() === String(player.name).toLowerCase()) ?? null;
+  const gap = computeGapProfile(player, roster, teamIntel);
+  const teammatesOut = gap.missing.map((p) => p.name);
+  const valueOf = (row: any[], stat: BballStat): number => logStat(row, stat);
+  const floors: Record<BballStat, number> = { pts: 4.5, reb: 2.0, ast: 1.8, tpm: 0.9, pra: 7.0 };
+  const stats: BballStat[] = ["pts", "reb", "ast", "tpm", "pra"];
+  const recommended: PropPick[] = [];
+  const allProps: PropPick[] = [];
+
+  for (const stat of stats) {
+    const series = logs.map((r) => valueOf(r, stat));
+    const prevSeries = prevLogs.map((r) => valueOf(r, stat));
+    if (series.length < 4) continue;
+    const recent = series.slice(-15);
+    const ewma = weightedMean([...recent].reverse(), 0.88);
+    const seasonMean = series.reduce((a, b) => a + b, 0) / series.length;
+    const base = 0.72 * ewma + 0.28 * seasonMean;
+    const factor = data.teamDef?.[stat]?.[oppAbbr] ?? 1;
+    const gapFactor = gap.factors[stat as GapStat] ?? 1;
+    const baselineMu = base * (0.55 + 0.45 * factor) * minRatio;
+    const mu = baselineMu * gapFactor;
+    const withoutSeries = gap.withoutLogs.map((r) => valueOf(r, stat));
+    const sd = Math.max(stdev(recent) || floors[stat], floors[stat]);
+    const mainLine = Math.floor(mu) + 0.5;
+    const k = Math.max(1, Math.round(0.55 * sd));
+    // Recommended "likely to hit" thresholds: one step ~0.55 sd beyond the projection
+    const overPick = evaluateProp({ stat, line: Math.max(0.5, mainLine - k), mu, sd, series, prevSeries, oppFactor: factor, kind: "recommended", baselineMu, withoutSeries });
+    const underPick = evaluateProp({ stat, line: mainLine + k, mu, sd, series, prevSeries, oppFactor: factor, kind: "recommended", baselineMu, withoutSeries });
+    const score = (p: PropPick) => p.prob * 0.55 + p.blendedHit * 0.3 + (p.consistency / 100) * 0.15;
+    const rec = score(overPick) >= score(underPick) ? overPick : underPick;
+    rec.gapNote = describeGap(gap, stat as GapStat, player.name);
+    recommended.push(rec);
+
+    // Alt lines around the fair line, both sides shown via the stronger side
+    for (let delta = -2; delta <= 2; delta++) {
+      const line = mainLine + delta;
+      if (line < 0.5) continue;
+      const p = evaluateProp({ stat, line, mu, sd, series, prevSeries, oppFactor: factor, kind: delta === 0 ? "alt" : "alt", baselineMu, withoutSeries });
+      p.gapNote = rec.gapNote;
+      allProps.push(p);
+    }
+    for (const line of MILESTONES[stat]) {
+      if (line <= mainLine) continue;
+      const p = evaluateProp({ stat, line, mu, sd, series, prevSeries, oppFactor: factor, kind: "milestone", baselineMu, withoutSeries });
+      p.gapNote = rec.gapNote;
+      allProps.push(p);
+    }
+  }
+
+  if (availability && (availability.status === "questionable" || availability.status === "doubtful")) {
+    for (const prop of recommended) {
+      if (prop.verdict === "green") prop.verdict = "lean";
+    }
+  }
+  recommended.sort((a, b) => {
+    const order: Record<string, number> = { pts: 0, reb: 1, ast: 2, pra: 3, tpm: 4 };
+    return order[a.stat] - order[b.stat];
+  });
+  for (const prop of [...recommended, ...allProps]) {
+    prop.playerId = player.id;
+    prop.playerName = player.name;
+    prop.team = player.team;
+    prop.opp = oppAbbr;
+    prop.pos = player.pos;
+  }
+  const topRec = [...recommended].sort((a, b) => (b.prob * 0.55 + b.blendedHit * 0.3 + (b.consistency / 100) * 0.15) - (a.prob * 0.55 + a.blendedHit * 0.3 + (a.consistency / 100) * 0.15))[0];
+  const dots: string[] = [];
+  const risks: string[] = [];
+  if (topRec) {
+    dots.push(`Projection: ${player.name} averages ${player.ppg} pts / ${player.rpg} reb / ${player.apg} ast this season; model projects ${topRec.mu.toFixed(1)} ${topRec.statLabel.toLowerCase()} vs ${oppName} (opponent allows ${((topRec.oppFactor - 1) * 100 >= 0 ? "+" : "")}${((topRec.oppFactor - 1) * 100).toFixed(1)}% vs league average).`);
+    dots.push(`Consistency: ${topRec.side === "over" ? "Over" : "Under"} ${topRec.line} ${topRec.statLabel} hit ${topRec.hitSeason.hits}/${topRec.hitSeason.n} this season (${pct(topRec.hitSeason.rate)}), ${topRec.hitLast10.hits}/${topRec.hitLast10.n} in the last 10${topRec.hitPrev ? `, ${pct(topRec.hitPrev.rate)} last season` : ""}.`);
+    dots.push(`Model probability ${pct(topRec.prob)} of clearing this model threshold (projection ± ${topRec.sd.toFixed(1)}); consistency score ${topRec.consistency}/100.`);
+    if (Math.abs(minutesLast5 - seasonMin) >= 1.2 || gap.factors.pts > 1.015) {
+      const bits = [`Rotation: ${minutesLast5.toFixed(1)} minutes over the last 5 games vs ${seasonMin.toFixed(1)} on the season`];
+      if (gap.factors.pts > 1.015) bits.push(`scoring projection raised ${Math.round((gap.factors.pts - 1) * 100)}% for the ${gap.missing.map((m) => `${m.name} (${m.status})`).slice(0, 2).join(" / ")} gap`);
+      dots.push(`${bits.join("; ")}.`);
+    }
+    if (topRec.gapNote) dots.push(topRec.gapNote);
+    if (availability) {
+      const label = availability.status === "probable" ? "Probable" : availability.status === "doubtful" ? "Doubtful" : "Questionable";
+      risks.push(`${label} on the official injury report — this projection assumes he plays; confirm he is active before acting.`);
+    }
+    if (player.min < 22) risks.push(`Minutes risk: ${player.name} averages only ${player.min} minutes — a rotation change can move a projection by 2–3 points.`);
+    if (topRec.hitSeason.n < 10) risks.push("Small 2026-27 sample (fewer than 10 games) — the prior-season rate carries more weight.");
+    risks.push("No player-prop odds are in the free feed, so this is a model projection and consistency read — not a bookmaker line, price or value bet.");
+    risks.push("One early foul-trouble night or blowout can cut minutes; player projections are higher variance than full-game markets.");
+  }
+  return {
+    id: player.id, name: player.name, team: player.team, teamName, opp: oppAbbr, oppName, pos: player.pos,
+    min: player.min, minutesLast5, minutesTrend: seasonMin ? minutesLast5 / seasonMin - 1 : 0,
+    availability, teammatesOut, gameId, ppg: player.ppg, rpg: player.rpg, apg: player.apg,
+    recommended, allProps, dots, risks,
+  };
+}
+
+function pickScore(s: Selection): number {
+  const rate = s.hist?.rate ?? 0.5;
+  const edgeBoost = s.edge !== null ? clamp(s.edge * 2, -0.06, 0.08) : 0;
+  return s.prob * 0.65 + rate * 0.25 + edgeBoost;
+}
+
+function teamSide(abbrRaw: string, teamObj: any, data: any): BballTeamSide {
+  const abbr = normAbbr(abbrRaw);
+  const t = data.teams?.[abbr];
+  const name = teamObj?.displayName ?? abbr;
+  const short = teamObj?.shortDisplayName ?? name;
+  if (!t) {
+    return { abbr, name, short, elo: 1500, off: 1, def: 1, pace: 1, season: { gp: 0, w: 0, l: 0, ppg: 0, oppPpg: 0 }, last10: [], missing: true };
+  }
+  return { abbr, name, short, elo: t.elo, off: t.off, def: t.def, pace: t.pace, season: t.season, last10: t.last10 ?? [] };
+}
+
+export async function getBasketballBoard(opts: { force?: boolean; days?: number } = {}): Promise<BasketballBoard> {
+  const data = basketballData();
+  const days = opts.days ?? 3;
+  const events: any[] = [];
+  const seen = new Set<string>();
+  let live = false;
+  for (let d = 0; d < days; d++) {
+    const day = await espnJson(`${ESPN_BASE}/basketball/nba/scoreboard?dates=${utcDateString(d)}`, opts.force);
+    if (!day) continue;
+    live = true;
+    for (const ev of day.events ?? []) {
+      if (!seen.has(ev.id)) {
+        seen.add(ev.id);
+        events.push(ev);
+      }
+    }
+  }
+  const games: BballGame[] = [];
+  const teamNames: Record<string, { name: string; short: string }> = {};
+  const gameByTeam: Record<string, { gameId: string; opp: string; oppName: string }> = {};
+
+  for (const ev of events) {
+    const comp = ev.competitions?.[0];
+    if (!comp) continue;
+    const st = ev.status?.type ?? comp.status?.type ?? {};
+    const state = String(st.state ?? "pre");
+    if (state === "post") continue;
+    const { home: hc, away: ac } = parseCompetitors(comp);
+    if (!hc || !ac) continue;
+    const home = teamSide(hc.team?.abbreviation ?? "", hc.team, data);
+    const away = teamSide(ac.team?.abbreviation ?? "", ac.team, data);
+    teamNames[home.abbr] = { name: home.name, short: home.short };
+    teamNames[away.abbr] = { name: away.name, short: away.short };
+    gameByTeam[home.abbr] = { gameId: String(ev.id), opp: away.abbr, oppName: away.short };
+    gameByTeam[away.abbr] = { gameId: String(ev.id), opp: home.abbr, oppName: home.short };
+
+    const lg = data.league;
+    const kickoff = ev.date ?? comp.date ?? new Date().toISOString();
+    const summary = await espnJson(`${ESPN_BASE}/basketball/nba/summary?event=${ev.id}`, opts.force).catch(() => null);
+    const intel = buildBasketballIntel({
+      summary,
+      home: { abbr: home.abbr, teamId: hc.team?.id ? String(hc.team.id) : null },
+      away: { abbr: away.abbr, teamId: ac.team?.id ? String(ac.team.id) : null },
+      kickoff,
+      homeDates: home.last10.map((g) => g.date),
+      awayDates: away.last10.map((g) => g.date),
+    });
+    const allPlayers = Object.values(data.players ?? {}) as any[];
+    const homeRoster = allPlayers.filter((p) => p.team === home.abbr);
+    const awayRoster = allPlayers.filter((p) => p.team === away.abbr);
+    const homeImpact = availabilityImpact(intel.home, homeRoster);
+    const awayImpact = availabilityImpact(intel.away, awayRoster);
+    const paceMatch = (home.pace + away.pace) / 2;
+    const rawPredHome = lg.avgPoints * home.off * away.def * paceMatch * lg.homeBoost;
+    const rawPredAway = lg.avgPoints * away.off * home.def * paceMatch * (2 - lg.homeBoost);
+    const predHome = Math.max(60, rawPredHome - homeImpact.missingPoints);
+    const predAway = Math.max(60, rawPredAway - awayImpact.missingPoints);
+    const predTotal = predHome + predAway;
+    const predMargin = predHome - predAway;
+    const homeWin = phi(predMargin / lg.sigmaMargin);
+    const odds = parseEspnOdds(comp);
+
+    const mkSel = (key: string, group: string, label: string, prob: number, oddsDec: number | null, american: string | null, impliedRaw: number | null, impliedNorm: number | null): Selection => {
+      const s: Selection = {
+        key, group, label, prob, hist: null, verdict: "neutral",
+        odds: oddsDec, american, implied: impliedRaw, edge: null, ev: null,
+      };
+      if (oddsDec && impliedNorm !== null) {
+        s.implied = impliedNorm;
+        s.edge = prob - impliedNorm;
+        s.ev = prob * oddsDec - 1;
+      }
+      return s;
+    };
+
+    const markets: Selection[] = [];
+    // Moneyline
+    const mlRaw = [odds?.home ? 1 / odds.home : null, odds?.away ? 1 / odds.away : null];
+    const mlSum = (mlRaw[0] ?? 0) + (mlRaw[1] ?? 0);
+    const hWinRate = home.last10.length ? home.last10.filter((g) => g.w).length / home.last10.length : 0.5;
+    const aWinRate = away.last10.length ? away.last10.filter((g) => g.w).length / away.last10.length : 0.5;
+    const mlHome = mkSel("ml_home", "Moneyline", `${home.short} to win`, homeWin, odds?.home ?? null, odds?.homeAmerican ?? null, odds?.home ? 1 / odds.home : null, mlSum ? (mlRaw[0] ?? 0) / mlSum : null);
+    const mlAway = mkSel("ml_away", "Moneyline", `${away.short} to win`, 1 - homeWin, odds?.away ?? null, odds?.awayAmerican ?? null, odds?.away ? 1 / odds.away : null, mlSum ? (mlRaw[1] ?? 0) / mlSum : null);
+    mlHome.hist = { hit: Math.round(hWinRate * home.last10.length), n: home.last10.length, rate: hWinRate, consistency: Math.round(hWinRate * 100 * 0.9), seasons: [] };
+    mlAway.hist = { hit: Math.round(aWinRate * away.last10.length), n: away.last10.length, rate: aWinRate, consistency: Math.round(aWinRate * 100 * 0.9), seasons: [] };
+    mlHome.verdict = homeWin >= 0.62 && hWinRate >= 0.55 ? "green" : homeWin >= 0.55 ? "lean" : "neutral";
+    mlAway.verdict = 1 - homeWin >= 0.62 && aWinRate >= 0.55 ? "green" : 1 - homeWin >= 0.55 ? "lean" : "neutral";
+    markets.push(mlHome, mlAway);
+
+    // Spread
+    if (odds?.spreadHomeLine !== null && odds?.spreadHomeLine !== undefined) {
+      const line = odds.spreadHomeLine;
+      const pHome = 1 - phi((line - predMargin) / lg.sigmaMargin);
+      const pAway = 1 - pHome;
+      markets.push(
+        mkSel("spread_home", "Spread", `${home.short} ${line > 0 ? "+" : ""}${line}`, pHome, odds.spreadHomeOdds, odds.spreadHomeAmerican, odds.spreadHomeOdds ? 1 / odds.spreadHomeOdds : null, null),
+        mkSel("spread_away", "Spread", `${away.short} ${-line > 0 ? "+" : ""}${-line}`, pAway, odds.spreadAwayOdds, odds.spreadAwayAmerican, odds.spreadAwayOdds ? 1 / odds.spreadAwayOdds : null, null),
+      );
+      const sp = markets.filter((m) => m.group === "Spread" && m.odds);
+      const sSum = sp.reduce((a, m) => a + 1 / (m.odds as number), 0);
+      for (const m of sp) {
+        m.implied = (1 / (m.odds as number)) / sSum;
+        m.edge = m.prob - m.implied;
+        m.ev = m.prob * (m.odds as number) - 1;
+      }
+    }
+    // Total
+    if (odds?.totalLine !== null && odds?.totalLine !== undefined && odds.overOdds && odds.underOdds) {
+      const line = odds.totalLine;
+      const pOver = 1 - phi((line - predTotal) / lg.sigmaTotal);
+      const combined = [...home.last10, ...away.last10];
+      const overHits = combined.filter((g) => g.pts + g.oppPts > line).length;
+      const overRate = combined.length ? overHits / combined.length : 0.5;
+      const iOver = 1 / odds.overOdds, iUnder = 1 / odds.underOdds;
+      const iSum = iOver + iUnder;
+      const o = mkSel("total_over", "Total", `Over ${line}`, pOver, odds.overOdds, odds.overAmerican, iOver, iOver / iSum);
+      const u = mkSel("total_under", "Total", `Under ${line}`, 1 - pOver, odds.underOdds, odds.underAmerican, iUnder, iUnder / iSum);
+      o.edge = pOver - iOver / iSum; o.ev = pOver * odds.overOdds - 1;
+      u.edge = (1 - pOver) - iUnder / iSum; u.ev = (1 - pOver) * odds.underOdds - 1;
+      o.hist = { hit: overHits, n: combined.length, rate: overRate, consistency: Math.round(overRate * 100 * 0.9), seasons: [] };
+      u.hist = { hit: combined.length - overHits, n: combined.length, rate: 1 - overRate, consistency: Math.round((1 - overRate) * 100 * 0.9), seasons: [] };
+      o.verdict = pOver >= 0.6 && overRate >= 0.55 ? "green" : pOver >= 0.55 ? "lean" : "neutral";
+      u.verdict = 1 - pOver >= 0.6 && 1 - overRate >= 0.55 ? "green" : 1 - pOver >= 0.55 ? "lean" : "neutral";
+      markets.push(o, u);
+    }
+
+    const pickPool = markets.filter((m) => m.prob >= 0.4);
+    const topPicks = [...markets].sort((a, b) => pickScore(b) - pickScore(a)).slice(0, 3);
+    const bestEdge = markets.filter((m) => m.edge !== null).sort((a, b) => (b.edge ?? 0) * Math.min(1, b.prob * 1.4) - (a.edge ?? 0) * Math.min(1, a.prob * 1.4))[0] ?? null;
+    const marketGap = bestEdge && (bestEdge.edge ?? 0) >= 0.04 && bestEdge.prob >= 0.4 ? bestEdge : null;
+
+    const dots: string[] = [];
+    dots.push(`Model score: ${home.short} ${predHome.toFixed(1)} – ${predAway.toFixed(1)} ${away.short} (total ${predTotal.toFixed(1)}). Built from recency-weighted offence, defence and pace ratings.`);
+    dots.push(`Elo: ${home.short} ${home.elo.toFixed(0)} vs ${away.short} ${away.elo.toFixed(0)}; recent form ${home.short} ${home.season.w}-${home.season.l} (${home.season.ppg} ppg), ${away.short} ${away.season.w}-${away.season.l} (${away.season.ppg} ppg).`);
+    dots.push(`Availability: ${home.short} — ${summarizeAvailability(intel.home)}; ${away.short} — ${summarizeAvailability(intel.away)}.`);
+    dots.push(`Rotation & rest: ${home.short} ${intel.home.restLabel.toLowerCase()}; ${away.short} ${intel.away.restLabel.toLowerCase()}. Missing rotation minutes: ${home.short} ${homeImpact.missingMinutes.toFixed(0)}, ${away.short} ${awayImpact.missingMinutes.toFixed(0)}.`);
+    if (homeImpact.missingPoints > 0 || awayImpact.missingPoints > 0) {
+      dots.push(`Injury adjustment: model score moved from ${rawPredHome.toFixed(1)}–${rawPredAway.toFixed(1)} to ${predHome.toFixed(1)}–${predAway.toFixed(1)} for missing players (replacement-level scoring already credited).`);
+    }
+    if (topPicks[0]?.odds && topPicks[0].implied !== null) {
+      const t = topPicks[0];
+      dots.push(`Price check: model ${pct(t.prob)} vs market-implied ${pct(t.implied)} on "${t.label}" → edge ${(t.edge ?? 0) >= 0 ? "+" : ""}${((t.edge ?? 0) * 100).toFixed(1)} points (EV ${(t.ev ?? 0) >= 0 ? "+" : ""}${((t.ev ?? 0) * 100).toFixed(1)}%).`);
+    } else {
+      dots.push("No live price on the leading selection right now — judged on the model and recent form only.");
+    }
+    if (marketGap) {
+      dots.push(`Bookmaker gap: our availability-adjusted model gives ${pct(marketGap.prob)} on "${marketGap.label}" while the no-vig market price implies ${pct(marketGap.implied)} — a ${((marketGap.edge ?? 0) * 100).toFixed(1)}-point gap.`);
+    }
+    const risks: string[] = [];
+    if (odds) risks.push("Injury reports update until tip-off; a late scratch or minutes restriction can invalidate the adjustment. Confirm the final report before acting.");
+    risks.push("NBA totals and spreads swing with pace and garbage time; a blowout changes minutes and scoring distribution.");
+    risks.push("Injury adjustments are estimates: replacement-level scoring is credited from each team's recent rotation data, not a full lineup simulation.");
+    if (home.missing || away.missing) risks.push("One team is missing from the ratings dataset; league-average defaults are used.");
+
+    games.push({
+      id: String(ev.id), kickoff: ev.date ?? new Date().toISOString(),
+      status: String(state === "in" ? "LIVE" : (st.detail ?? "Scheduled")), statusState: state,
+      home, away, predHome, predAway, predTotal, predMargin, homeWin, odds, markets, topPicks, dots, risks, bestEdge, marketGap, intel,
+      availabilityShift: {
+        home: Math.round((rawPredHome - predHome) * 10) / 10,
+        away: Math.round((rawPredAway - predAway) * 10) / 10,
+        total: Math.round(((rawPredHome + rawPredAway) - predTotal) * 10) / 10,
+      },
+      rotation: { homeMissingMinutes: homeImpact.missingMinutes, awayMissingMinutes: awayImpact.missingMinutes },
+    });
+  }
+  games.sort((a, b) => +new Date(a.kickoff) - +new Date(b.kickoff));
+
+  // ---- player props for teams playing today ----
+  const players: BballPlayer[] = [];
+  const teamMaxDate: Record<string, string> = {};
+  for (const p of Object.values(data.players ?? {}) as any[]) {
+    if (!teamMaxDate[p.team] || p.lastDate > teamMaxDate[p.team]) teamMaxDate[p.team] = p.lastDate;
+  }
+  for (const game of games) {
+    for (const side of [game.home, game.away]) {
+      const roster = (Object.values(data.players ?? {}) as any[])
+        .filter((p) => p.team === side.abbr && p.games >= 5 && p.min >= 12)
+        .sort((a, b) => b.min - a.min)
+        .slice(0, 8);
+      const opp = side === game.home ? game.away : game.home;
+      const teamIntel = side === game.home ? game.intel.home : game.intel.away;
+      const oppIntel = side === game.home ? game.intel.away : game.intel.home;
+      const missingMinutes = side === game.home ? game.rotation.homeMissingMinutes : game.rotation.awayMissingMinutes;
+      const missingPoints = side === game.home ? game.availabilityShift.home : game.availabilityShift.away;
+      for (const p of roster) {
+        const outNow = teamIntel.out.some((x) => x.id === String(p.id) || x.name.toLowerCase() === String(p.name).toLowerCase());
+        if (outNow) continue;
+        players.push(buildPlayerProps({
+          player: p, oppAbbr: opp.abbr, oppName: opp.short, teamName: side.short, gameId: game.id, data,
+          teamIntel, oppIntel, missingMinutes, missingPoints, roster,
+        }));
+      }
+    }
+  }
+
+  const recAll = players.flatMap((p) => p.recommended.map((r) => ({ p, r })));
+  const seenGapPlayers = new Set<string>();
+  const gapEdges: GapEdge[] = recAll
+    .filter(({ p, r }) => (r.gapLift ?? 0) >= 0.02 && r.prob >= 0.55 && r.side === "over" && (!p.availability || p.availability.status === "probable"))
+    .sort((a, b) => ((b.r.gapLift ?? 0) * b.r.prob + (b.r.hitWithout?.rate ?? 0) * 0.15) - ((a.r.gapLift ?? 0) * a.r.prob + (a.r.hitWithout?.rate ?? 0) * 0.15))
+    .filter(({ p }) => {
+      if (seenGapPlayers.has(p.id)) return false;
+      seenGapPlayers.add(p.id);
+      return true;
+    })
+    .slice(0, 12)
+    .map(({ p, r }) => ({
+      playerId: p.id,
+      playerName: p.name,
+      team: p.teamName,
+      opp: p.opp,
+      gameId: p.gameId,
+      stat: r.stat,
+      statLabel: r.statLabel,
+      line: r.line,
+      side: r.side,
+      prob: r.prob,
+      baselineProb: r.baselineProb ?? r.prob,
+      gapLift: r.gapLift ?? 0,
+      mu: r.mu,
+      baselineMu: r.baselineMu ?? r.mu,
+      hitWithout: r.hitWithout ?? null,
+      missing: p.teammatesOut,
+      reason: r.gapNote ?? `${p.name}'s projection is raised ${Math.round(((r.mu / Math.max(r.baselineMu ?? r.mu, 0.01)) - 1) * 100)}% because a key teammate is unavailable.`,
+    }));
+  const topPicks = recAll
+    .filter(({ p, r }) => r.prob >= 0.6 && r.blendedHit >= 0.56 && (!p.availability || p.availability.status === "probable"))
+    .sort((a, b) => (b.r.prob * 0.5 + b.r.blendedHit * 0.3 + (b.r.consistency / 100) * 0.2) - (a.r.prob * 0.5 + a.r.blendedHit * 0.3 + (a.r.consistency / 100) * 0.2))
+    .slice(0, 14)
+    .map(({ r }) => r);
+  const lottery = players
+    .flatMap((p) => p.allProps.filter((x) => x.kind === "milestone" && x.side === "over" && x.prob <= 0.1).map((r) => ({ p, r })))
+    .sort((a, b) => a.r.prob - b.r.prob)
+    .slice(0, 14)
+    .map(({ r }) => r);
+
+  // Hidden connections: who absorbs an injured player's minutes and shots, per game.
+  const connections: BballConnection[] = [];
+  for (const game of games) {
+    const matchup = `${game.away.short} at ${game.home.short}`;
+    for (const side of [game.home, game.away]) {
+      const intel = side === game.home ? game.intel.home : game.intel.away;
+      const opp = side === game.home ? game.away : game.home;
+      const roster = (Object.values(data.players ?? {}) as any[])
+        .filter((p) => p.team === side.abbr && p.games >= 5)
+        .sort((a, b) => b.min - a.min);
+      const outNames = new Set(intel.out.concat(intel.doubtful).map((x) => x.name.toLowerCase()));
+      for (const inj of intel.out) {
+        const injured = roster.find((p) => String(p.id) === inj.id || p.name.toLowerCase() === inj.name.toLowerCase());
+        if (!injured || injured.min < 18) continue;
+        const pos = String(injured.pos ?? "").toUpperCase();
+        const sameRole = roster.filter((p) => {
+          const n = String(p.name).toLowerCase();
+          if (outNames.has(n)) return false;
+          const q = String(p.pos ?? "").toUpperCase();
+          return pos.startsWith(q.charAt(0)) || q.startsWith(pos.charAt(0));
+        });
+        const pool = sameRole.length ? sameRole : roster.filter((p) => !outNames.has(String(p.name).toLowerCase()));
+        const beneficiary = pool.find((p) => p.min >= 15 && p.min < injured.min) ?? pool[0];
+        if (!beneficiary) continue;
+        const gain = Math.round(injured.min * 0.55);
+        const points = Math.round((beneficiary.ppg * (gain / Math.max(beneficiary.min, 1))) * 10) / 10;
+        connections.push({
+          gameId: game.id,
+          matchup,
+          outPlayer: inj.name,
+          outStatus: "out",
+          beneficiary: beneficiary.name,
+          beneficiaryTeam: side.short,
+          reason: `${inj.name} is out (${injured.min.toFixed(0)} min/game), so ${beneficiary.name} is first in line for roughly ${gain} of those minutes against ${opp.short} — about +${points.toFixed(1)} points on his ${beneficiary.ppg.toFixed(1)} average before matchup adjustments.`,
+        });
+      }
+    }
+    if (connections.filter((c) => c.gameId === game.id).length > 3) break;
+  }
+  connections.splice(6);
+
+  return {
+    fetchedAt: new Date().toISOString(),
+    ratingsThrough: data.ratingsThrough,
+    games, players, topPicks, lottery, gapEdges, connections,
+    live,
+    source: "ESPN live NBA slate & DraftKings odds · FanDuel player game logs (through yesterday)",
+    league: { avgPoints: data.league.avgPoints, sigmaTotal: data.league.sigmaTotal, sigmaMargin: data.league.sigmaMargin },
+  };
+}
