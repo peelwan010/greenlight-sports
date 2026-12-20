@@ -332,7 +332,7 @@ export default function OverviewTabs({ initial }: { initial: OverviewDashboard }
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void refresh(false);
-    }, 30_000);
+    }, 20_000);
     return () => clearInterval(timer);
   }, [refresh]);
 

@@ -21,7 +21,7 @@ export async function GET(req: Request) {
     }
     const board = await getArchivedDayBoard(day, { sport, refreshResults: day === "yesterday" });
     return NextResponse.json(board, {
-      headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120" },
+      headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=60" },
     });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "day board failed" }, { status: 500 });

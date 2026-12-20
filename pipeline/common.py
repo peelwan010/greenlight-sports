@@ -2,7 +2,9 @@ import hashlib
 import json
 import math
 import os
+import random
 import re
+import tempfile
 import time
 import unicodedata
 from pathlib import Path
@@ -19,6 +21,9 @@ UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, 
 SESSION = requests.Session()
 SESSION.headers.update(UA)
 
+# Transient failures worth retrying: rate limits and server-side errors.
+RETRY_STATUSES = {408, 425, 429, 500, 502, 503, 504}
+
 
 def _cache_path(key: str) -> Path:
     safe = re.sub(r"[^a-zA-Z0-9_.-]", "_", key)[:180]
@@ -26,24 +31,56 @@ def _cache_path(key: str) -> Path:
     return CACHE / f"{safe}-{digest}"
 
 
-def fetch_text(url: str, cache_key: str | None = None, timeout: int = 40, retries: int = 3, max_age_hours: float = 24) -> str:
+def _atomic_write(path: Path, text: str) -> None:
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def fetch_text(
+    url: str,
+    cache_key: str | None = None,
+    timeout: int = 40,
+    retries: int = 4,
+    max_age_hours: float = 24,
+    allow_stale: bool = False,
+) -> str:
     path = _cache_path(cache_key or url)
-    if path.exists():
+    cached = path.read_text(encoding="utf-8", errors="replace") if path.exists() else None
+    if cached is not None:
         age = time.time() - path.stat().st_mtime
         if age < max_age_hours * 3600:
-            return path.read_text(encoding="utf-8", errors="replace")
+            return cached
     last_err = None
     for attempt in range(retries):
         try:
             r = SESSION.get(url, timeout=timeout)
             if r.status_code == 200:
                 text = r.content.decode("utf-8-sig", errors="replace")
-                path.write_text(text, encoding="utf-8")
+                _atomic_write(path, text)
                 return text
             last_err = f"HTTP {r.status_code}"
+            if r.status_code not in RETRY_STATUSES:
+                break
+            retry_after = r.headers.get("Retry-After")
+            if retry_after and retry_after.isdigit():
+                time.sleep(min(int(retry_after), 30))
+                continue
         except Exception as e:  # noqa: BLE001
-            last_err = str(e)
-        time.sleep(0.6 * (attempt + 1))
+            last_err = f"{type(e).__name__}: {e}"
+        time.sleep(min(0.8 * (2 ** attempt) + random.random() * 0.4, 10))
+    # Only fall back to an expired cache when the caller says stale data is safe.
+    if allow_stale and cached is not None:
+        print(f"warning: using stale cache for {url} ({last_err})", flush=True)
+        return cached
     raise RuntimeError(f"fetch failed {url}: {last_err}")
 
 
@@ -53,9 +90,11 @@ def fetch_json(url: str, cache_key: str | None = None, **kw):
 
 def write_json(name: str, obj) -> None:
     path = DATA / name
+    tmp = path.with_suffix(path.suffix + ".tmp")
     raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
-    path.write_text(raw, encoding="utf-8")
-    print(f"wrote {name}: {len(raw)/1024:.0f} KB")
+    tmp.write_text(raw, encoding="utf-8")
+    os.replace(tmp, path)
+    print(f"wrote {name}: {len(raw)/1024:.0f} KB", flush=True)
 
 
 def norm(s: str) -> str:

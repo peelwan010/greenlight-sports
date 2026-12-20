@@ -2,6 +2,16 @@
 
 Personal football and basketball prediction dashboard. Data comes from ESPN's public feed plus bundled model history in `data/`; no API keys or database are needed.
 
+## Automation
+
+`.github/workflows/auto-refresh.yml` keeps the site current without manual steps:
+
+- Every 15 minutes the workflow runs `python3 pipeline/build.py` (football ratings/profiles and basketball team + player ratings), validates the output (`pipeline/validate.py`), and only commits/deploys when the numbers actually changed.
+- A failed or invalid sport build never overwrites the previous good `data/*.json`; the workflow still marks the run failed so GitHub notifies the owner.
+- Data commits are pushed to `main` with `[skip ci]`; code pushes to `main` and manual dispatches rebuild and deploy straight away.
+- Build and deploy use the `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1, Account Settings read) and `CLOUDFLARE_ACCOUNT_ID` repository secrets.
+- Live data refreshes in the browser every 15 s on `/live` and every 20 s on Overview / Football / Basketball; API responses and ESPN fetches cache for at most 20 s.
+
 ## Web
 
 ```bash

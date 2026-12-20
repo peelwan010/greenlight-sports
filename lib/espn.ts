@@ -17,7 +17,7 @@ type Breaker = { failures: number; openUntil: number };
 const breakers = new Map<string, Breaker>();
 
 /** In-process result reuse for repeated requests. Live data is refreshed more often by callers using force. */
-const FRESH_MS = 60_000;
+const FRESH_MS = 20_000;
 const BREAKER_FAILURES = 3;
 const BREAKER_COOLDOWN_MS = 60_000;
 const SNAPSHOT_WRITE_EVERY_MS = 60_000;
@@ -161,7 +161,7 @@ async function fetchEspn(url: string, force: boolean): Promise<any | null> {
         url,
         force
           ? { cache: "no-store", signal: AbortSignal.timeout(8000) }
-          : { next: { revalidate: 180 }, signal: AbortSignal.timeout(8000) } as RequestInit,
+          : { next: { revalidate: 20 }, signal: AbortSignal.timeout(8000) } as RequestInit,
       );
       if (res.status === 429) {
         const retryAfter = Number(res.headers?.get?.("retry-after"));

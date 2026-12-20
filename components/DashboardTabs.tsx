@@ -405,7 +405,7 @@ export default function DashboardTabs({ initial }: { initial: SportDashboard }) 
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       void refresh(false);
-    }, 30_000);
+    }, 20_000);
     return () => clearInterval(timer);
   }, [refresh]);
 

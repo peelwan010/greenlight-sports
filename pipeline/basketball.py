@@ -1,28 +1,58 @@
 import datetime as dt
 import io
+import json
 import math
 import os
 
 import numpy as np
 import pandas as pd
 
-from common import fetch_json, fetch_text, phi, r, write_json
+from common import DATA, SESSION, fetch_json, fetch_text, phi, r, write_json
 
 REPO = "xtheredshirtx/fanduel-player-data"
 BASE = f"https://raw.githubusercontent.com/{REPO}/main/NBA/csv/"
 
 
-def latest_csv(season: str) -> str:
-    names = []
+def _csv_names(season: str) -> list[str]:
+    prefix = f"NBA_players_game_log_{season}_as_of_"
+    names: list[str] = []
     try:
-        items = fetch_json(f"https://api.github.com/repos/{REPO}/contents/NBA/csv", cache_key="fanduel_nba_csv.json", max_age_hours=12)
-        names = [it["name"] for it in items if it["name"].startswith(f"NBA_players_game_log_{season}_as_of_") and it["name"].endswith(".csv")]
-    except Exception:
-        names = []
+        items = fetch_json(f"https://api.github.com/repos/{REPO}/contents/NBA/csv", cache_key="fanduel_nba_csv.json", timeout=30, max_age_hours=6)
+        names = sorted(it["name"] for it in items if it["name"].startswith(prefix) and it["name"].endswith(".csv"))
+    except Exception as e:  # noqa: BLE001
+        print(f"warning: GitHub listing failed for {season} ({e}); probing recent dates", flush=True)
     if names:
-        name = sorted(names)[-1]
-    else:
-        name = f"NBA_players_game_log_{season}_as_of_2026-12-18.csv"
+        return names
+    # Listing can be rate-limited; raw.githubusercontent has no such limit, so probe recent dates.
+    for back in range(0, 14):
+        day = (dt.date.today() - dt.timedelta(days=back)).isoformat()
+        probe = f"{prefix}{day}.csv"
+        try:
+            r = SESSION.head(BASE + probe, timeout=20)
+            if r.status_code == 200:
+                return [probe]
+        except Exception:
+            continue
+    # Last resort: reuse the file the current data was built from (keeps the site on data, never crashes).
+    try:
+        prev = json.loads((DATA / "basketball.json").read_text(encoding="utf-8"))
+        src = str(prev.get("sourceCsv", ""))
+        if season in src:
+            return [src]
+    except Exception:
+        pass
+    raise RuntimeError(f"no NBA player log CSV found for {season}")
+
+
+def latest_csv(season: str) -> str:
+    name = _csv_names(season)[-1]
+    try:
+        day = dt.date.fromisoformat(name.rsplit("as_of_", 1)[-1].removesuffix(".csv"))
+        age_days = (dt.date.today() - day).days
+        if age_days > 4:
+            print(f"warning: newest NBA log file for {season} is {age_days} days old ({name})", flush=True)
+    except Exception:
+        pass
     return name
 
 
@@ -44,6 +74,7 @@ def load_logs(season: str) -> pd.DataFrame:
     df = df[df["min"] > 0].copy()
     df["season"] = season
     df = df.sort_values(["date", "player"]).reset_index(drop=True)
+    df.attrs["sourceCsv"] = name
     return df
 
 
@@ -275,6 +306,7 @@ def build_basketball():
 
     out = {
         "generatedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "sourceCsv": str(logs26.attrs.get("sourceCsv", "")),
         "ratingsThrough": ref.strftime("%Y-%m-%d"),
         "league": {"avgPoints": round(lg_avg, 2), "avgPoss": round(lg_poss, 1), "sigmaTotal": round(sigma_total, 2), "sigmaMargin": round(sigma_margin, 2), "homeBoost": 1.02},
         "teams": team_meta,

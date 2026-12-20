@@ -9,7 +9,7 @@ export async function GET(req: Request) {
   try {
     const board = await getLiveBoard({ force });
     return NextResponse.json(board, {
-      headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=15, stale-while-revalidate=45" },
+      headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=10, stale-while-revalidate=20" },
     });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "live board failed" }, { status: 500 });

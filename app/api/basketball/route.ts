@@ -12,7 +12,7 @@ export async function GET(req: Request) {
     const board = await getBasketballBoard({ force });
     after(() => recordBasketballBoard(board).catch((e) => console.error("ledger basketball", e)));
     return NextResponse.json(slimBasketballBoard(board), {
-      headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" },
+      headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=60" },
     });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "basketball board failed" }, { status: 500 });

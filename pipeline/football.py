@@ -68,9 +68,10 @@ def match_espn(league: str, of_name: str, espn_names: list[str]) -> str | None:
     return best if bs >= 0.72 else None
 
 
-def fetch_openfootball(season: str, of_code: str):
+def fetch_openfootball(season: str, of_code: str, allow_stale: bool = False):
     url = f"https://raw.githubusercontent.com/openfootball/football.json/master/{season}/{of_code}.json"
-    return fetch_json(url, cache_key=f"of_{season}_{of_code}.json", max_age_hours=24 * 7)
+    # Past seasons are immutable, so an expired cache is a safe fallback for them.
+    return fetch_json(url, cache_key=f"of_{season}_{of_code}.json", max_age_hours=24 * 7, allow_stale=allow_stale)
 
 
 def fetch_espn_teams(espn_code: str):
@@ -309,7 +310,11 @@ def build_football():
 
     for lg in LEAGUES:
         code = lg["espn"]
-        espn_teams = fetch_espn_teams(code)
+        try:
+            espn_teams = fetch_espn_teams(code)
+        except Exception as e:  # noqa: BLE001
+            print(f"warning: skipping league {code}: team list unavailable ({e})", flush=True)
+            continue
         espn_names = [t["displayName"] for t in espn_teams]
         cur_of = fetch_openfootball(CUR_SEASON, lg["of"])
         of_cur_names = sorted({m["team1"] for m in cur_of["matches"]} | {m["team2"] for m in cur_of["matches"]})
@@ -341,7 +346,7 @@ def build_football():
         # historical openfootball
         hl = []
         for season in HIST_SEASONS:
-            data = fetch_openfootball(season, lg["of"])
+            data = fetch_openfootball(season, lg["of"], allow_stale=True)
             for m in data["matches"]:
                 sc = m.get("score")
                 if isinstance(sc, dict):
@@ -375,6 +380,9 @@ def build_football():
             "avgGoals": round(float(np.mean([m["hg"] + m["ag"] for m in hl[-380:]])) if hl else 2.7, 2),
             "homeWinRate": round(float(np.mean([m["hg"] > m["ag"] for m in hl[-380:]])) if hl else 0.45, 3),
         }
+
+    if len(league_meta) < 6:
+        raise RuntimeError(f"only {len(league_meta)}/{len(LEAGUES)} leagues available; keeping previous football.json")
 
     # sort
     for m in all_matches:
@@ -536,7 +544,7 @@ def epl_backtest():
     seasons_needed = ["2021-22", "2022-23"] + HIST_SEASONS
     of_matches: dict[str, list[dict]] = {}
     for s in seasons_needed:
-        d = fetch_openfootball(s, "en.1")
+        d = fetch_openfootball(s, "en.1", allow_stale=True)
         rows = []
         for m in d["matches"]:
             sc = m.get("score")

@@ -116,7 +116,7 @@ export interface LiveDataResult {
 
 const PROVIDER_PRIORITY = { espn: 1, openligadb: 2, thesportsdb: 3 };
 const STALE_AFTER_MS = 180_000;
-const CACHE_TTL_MS = 20_000;
+const CACHE_TTL_MS = 12_000;
 const FETCH_TIMEOUT_MS = 8_000;
 
 async function fetchJson(url: string): Promise<any | null> {

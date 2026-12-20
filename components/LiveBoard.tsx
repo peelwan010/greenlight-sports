@@ -624,7 +624,7 @@ export default function LiveBoardClient({ initial }: { initial: LiveBoard }) {
   useEffect(() => {
     const id = setInterval(() => {
       void refresh(false);
-    }, 30_000);
+    }, 15_000);
     return () => clearInterval(id);
   }, [refresh]);
 

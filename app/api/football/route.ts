@@ -14,7 +14,7 @@ export async function GET(req: Request) {
     const board = await getFootballBoard({ league, force, days });
     after(() => recordFootballBoard(board).catch((e) => console.error("ledger football", e)));
     return NextResponse.json(slimFootballBoard(board), {
-      headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" },
+      headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=60" },
     });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "football board failed" }, { status: 500 });
