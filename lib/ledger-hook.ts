@@ -1,6 +1,5 @@
 import { basketballData, footballData } from "./data";
 import { basketballLedgerRows, footballLedgerRows, type NewPrediction } from "./ledger";
-import { settleDuePredictions } from "./ledger-settle";
 import { recordPredictions, resolveLedgerDb } from "./ledger-store";
 
 export interface LedgerWriteResult {
@@ -10,18 +9,19 @@ export interface LedgerWriteResult {
   rows: number;
 }
 
+// Recording runs inside the board response path, which has a very small CPU budget
+// on Cloudflare Workers. Settlement grading is heavier and runs from the scheduled
+// ledger refresh (POST /api/ledger) instead, so it is not done here.
 export async function recordFootballBoard(board: Parameters<typeof footballLedgerRows>[0]): Promise<LedgerWriteResult> {
   const db = await resolveLedgerDb();
   const rows: NewPrediction[] = await footballLedgerRows(board, footballData()?.generatedAt ?? null);
   const recorded = await recordPredictions(db, rows);
-  const settle = await settleDuePredictions(db);
-  return { storage: db ? "d1" : "memory", recorded, settled: settle.settled, rows: rows.length };
+  return { storage: db ? "d1" : "memory", recorded, settled: 0, rows: rows.length };
 }
 
 export async function recordBasketballBoard(board: Parameters<typeof basketballLedgerRows>[0]): Promise<LedgerWriteResult> {
   const db = await resolveLedgerDb();
   const rows: NewPrediction[] = await basketballLedgerRows(board, basketballData()?.generatedAt ?? null);
   const recorded = await recordPredictions(db, rows);
-  const settle = await settleDuePredictions(db);
-  return { storage: db ? "d1" : "memory", recorded, settled: settle.settled, rows: rows.length };
+  return { storage: db ? "d1" : "memory", recorded, settled: 0, rows: rows.length };
 }
