@@ -5,6 +5,7 @@ import { RefreshCw } from "lucide-react";
 import type { DayFixture, DayTip } from "@/lib/day-archive";
 import type { SportDashboard } from "@/lib/dashboard-window";
 import { formatKickoff, pct } from "@/lib/format";
+import { isStrongTip } from "@/lib/tip-stats";
 import FootballBoardClient from "./FootballBoard";
 import BasketballBoard from "./BasketballBoard";
 
@@ -101,9 +102,11 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
     if (conf !== 0) return conf;
     return Date.parse(b.completedAt ?? b.kickoff) - Date.parse(a.completedAt ?? a.kickoff);
   });
+  const allTips = sortedFixtures.flatMap((fx) => fx.tips);
   const graded = sortedFixtures.reduce(
     (acc, fx) => {
       for (const tip of fx.tips) {
+        if (!isStrongTip(tip)) continue;
         const outcome = outcomeText(tip);
         if (outcome === "Won") acc.won++;
         else if (outcome === "Lost") acc.lost++;
@@ -116,6 +119,7 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
     { won: 0, lost: 0, push: 0, void: 0, pending: 0 },
   );
   const tipsArchived = graded.won + graded.lost + graded.push + graded.void + graded.pending;
+  const mediumOrLow = allTips.length - tipsArchived;
   const decided = graded.won + graded.lost;
   const hitRate = decided ? Math.round((graded.won / decided) * 100) : null;
 
@@ -144,7 +148,7 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
           {sortedFixtures.length} completed {sortedFixtures.length === 1 ? noun : plural}
         </h2>
         <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-[var(--muted)]">
-          Every original bot prediction is compared against the official final score and graded Won, Lost, Push or Void. Open a {noun} to see its Market | Prediction | Confidence | Actual Result | Outcome rows, sorted by confidence.
+          Every original bot prediction is compared against the official final score and graded Won, Lost, Push or Void. Won/Lost totals and hit rate count only Strong (high-confidence) tips — medium, low and avoid calls stay in the table but are excluded from those figures. Open a {noun} to see its Market | Prediction | Confidence | Actual Result | Outcome rows, sorted by confidence.
         </p>
       </div>
 
@@ -213,9 +217,12 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
         {sortedFixtures.length > 0 && (
           <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[4px] border border-white/[0.07] bg-white/[0.07] sm:grid-cols-4" aria-label={`${noun} grading readout`}>
             <div className="bg-[var(--panel)] px-4 py-3">
-              <p className="label">Tips archived</p>
+              <p className="label">Strong tips</p>
               <p className="mono mt-1.5 text-[20px] font-semibold leading-none text-[var(--heading)]">{tipsArchived}</p>
-              <p className="mt-1.5 text-[11px] text-[var(--faint)]">{graded.pending ? `${graded.pending} ungraded` : "All graded"}</p>
+              <p className="mt-1.5 text-[11px] text-[var(--faint)]">
+                {graded.pending ? `${graded.pending} ungraded` : "All graded"}
+                {mediumOrLow ? ` · ${mediumOrLow} medium/low excluded` : ""}
+              </p>
             </div>
             <div className="bg-[var(--panel)] px-4 py-3">
               <p className="label">Won / Lost</p>
@@ -224,12 +231,12 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
                 <span className="mx-1.5 text-[var(--faint)]">/</span>
                 <span className="text-[var(--red)]">{graded.lost}</span>
               </p>
-              <p className="mt-1.5 text-[11px] text-[var(--faint)]">Decided tips</p>
+              <p className="mt-1.5 text-[11px] text-[var(--faint)]">Strong tips only</p>
             </div>
             <div className="bg-[var(--panel)] px-4 py-3">
               <p className="label">Hit rate</p>
               <p className="mono mt-1.5 text-[20px] font-semibold leading-none tabular-nums text-[var(--accent)]">{hitRate === null ? "—" : `${hitRate}%`}</p>
-              <p className="mt-1.5 text-[11px] text-[var(--faint)]">Won ÷ decided tips</p>
+              <p className="mt-1.5 text-[11px] text-[var(--faint)]">Strong tips · Won ÷ decided</p>
             </div>
             <div className="bg-[var(--panel)] px-4 py-3">
               <p className="label">Push / Void</p>
@@ -248,7 +255,8 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
           const open = Boolean(openIds[id]);
           const panelId = `${baseId}-fx-${id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
           const tips = [...fx.tips].sort((a, b) => b.prob - a.prob);
-          const counts = tips.reduce(
+          const strong = tips.filter(isStrongTip);
+          const counts = strong.reduce(
             (acc, tip) => {
               const o = outcomeText(tip);
               if (o === "Won") acc.won++;
@@ -282,14 +290,19 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
                     {fx.homeHtScore !== null && fx.awayHtScore !== null ? ` · HT ${fx.homeHtScore}–${fx.awayHtScore}` : ""}
                   </p>
                   <p className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px]">
-                    {tips.length ? (
+                    {strong.length ? (
                       <>
                         <span className="text-[var(--accent)]">Won {counts.won}</span>
                         <span className="text-[var(--red)]">Lost {counts.lost}</span>
                         <span className="text-[var(--amber)]">Push {counts.push}</span>
                         {counts.void ? <span className="text-[var(--faint)]">Void {counts.void}</span> : null}
                         {counts.pending ? <span className="text-[var(--faint)]">Ungraded {counts.pending}</span> : null}
+                        {tips.length > strong.length ? (
+                          <span className="text-[var(--faint)]">· {tips.length - strong.length} medium/low not counted</span>
+                        ) : null}
                       </>
+                    ) : tips.length ? (
+                      <span className="text-[var(--faint)]">No strong tips · medium/low excluded from record</span>
                     ) : (
                       <span className="text-[var(--faint)]">No predictions archived</span>
                     )}

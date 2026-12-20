@@ -433,8 +433,8 @@ export async function refreshDayResults(
   for (const row of rows) {
     let tips: ArchivedTip[] = [];
     try { tips = JSON.parse(row.tips_json) as ArchivedTip[]; } catch { tips = []; }
-    let storedPlayers: Record<string, unknown> | null = null;
-    try { storedPlayers = row.players_json ? JSON.parse(row.players_json) : null; } catch { storedPlayers = null; }
+    let storedPlayers: MatchResult["players"] = undefined;
+    try { storedPlayers = row.players_json ? (JSON.parse(row.players_json) as MatchResult["players"]) : undefined; } catch { storedPlayers = undefined; }
     const hasPlayers = Boolean(storedPlayers && Object.keys(storedPlayers).length);
     const needPlayers = tips.some((t) => Boolean(t.playerId));
     const needBox = needPlayers && !hasPlayers;
@@ -458,20 +458,32 @@ export async function refreshDayResults(
         };
       }
     }
-    if (result && row.sport === "basketball" && needPlayers && (!result.players || Object.keys(result.players).length === 0)) {
-      const players: NonNullable<MatchResult["players"]> = {};
-      const filled = new Set<string>();
-      for (const t of tips) {
-        if (!t.playerId || filled.has(t.playerId)) continue;
-        filled.add(t.playerId);
-        const playerName = statmusePlayerNameFromLabel(t.label);
-        if (!playerName) continue;
-        const line = (await statmusePlayerLine(playerName, row.home_team, row.kickoff))
-          ?? (await statmusePlayerLine(playerName, row.away_team, row.kickoff));
-        if (!line) continue;
-        players[t.playerId] = { pts: line.pts, reb: line.reb, ast: line.ast, tpm: line.tpm ?? 0 };
+    if (result && row.sport === "basketball" && needBox) {
+      const merged: NonNullable<MatchResult["players"]> = {
+        ...(storedPlayers ?? {}),
+        ...(result.players ?? {}),
+      };
+      if (Object.keys(merged).length === 0) {
+        const wanted: { id: string; name: string }[] = [];
+        const seen = new Set<string>();
+        for (const t of tips) {
+          if (!t.playerId || seen.has(t.playerId)) continue;
+          seen.add(t.playerId);
+          const playerName = statmusePlayerNameFromLabel(t.label);
+          if (playerName) wanted.push({ id: t.playerId, name: playerName });
+        }
+        const lookups = await mapLimit(wanted, 6, async (p) => {
+          const line = (await statmusePlayerLine(p.name, row.home_team, row.kickoff))
+            ?? (await statmusePlayerLine(p.name, row.away_team, row.kickoff));
+          return line ? ([p.id, line] as const) : null;
+        });
+        for (const item of lookups) {
+          if (!item) continue;
+          const [id, line] = item;
+          merged[id] = { pts: line.pts, reb: line.reb, ast: line.ast, tpm: line.tpm ?? 0 };
+        }
       }
-      if (Object.keys(players).length) result = { ...result, players };
+      if (Object.keys(merged).length) result = { ...result, players: merged };
     }
     if (!result) continue;
     const kickoffMs = Date.parse(row.kickoff);
@@ -482,6 +494,19 @@ export async function refreshDayResults(
     updated++;
   }
   return updated;
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const idx = next++;
+      out[idx] = await fn(items[idx]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(limit, 1), items.length) }, worker));
+  return out;
 }
 
 function parseJson<T>(raw: string | null, fallback: T): T {
