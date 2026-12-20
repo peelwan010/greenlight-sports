@@ -9,7 +9,6 @@ const lastGood = new Map<string, unknown>();
 const lastGoodAt = new Map<string, string>();
 const staleSince = new Map<string, string>();
 const freshUntil = new Map<string, number>();
-const inFlight = new Map<string, Promise<any | null>>();
 const fallbackSnapshots = new Map<string, { payload: any; at: string }>();
 const lastSnapshotWrite = new Map<string, number>();
 
@@ -39,7 +38,6 @@ export function resetEspnResilience(): void {
   lastGoodAt.clear();
   staleSince.clear();
   freshUntil.clear();
-  inFlight.clear();
   fallbackSnapshots.clear();
   lastSnapshotWrite.clear();
   breakers.clear();
@@ -191,8 +189,11 @@ async function fetchEspn(url: string, force: boolean): Promise<any | null> {
  * Fetch an ESPN JSON endpoint with resilience in order:
  * 1. reuse a fresh in-process response (unless force),
  * 2. respect an open circuit breaker (after 3 failures or a 429),
- * 3. single-flight concurrent callers on the same URL,
- * 4. on failure, serve the last-good in-memory response, then the durable D1 snapshot.
+ * 3. on failure, serve the last-good in-memory response, then the durable D1 snapshot.
+ *
+ * Deliberately no shared in-flight promise: on Cloudflare Workers a promise that
+ * performs I/O belongs to the request that started it, so handing it to another
+ * request throws and returned intermittent 500s. Concurrent callers each fetch.
  */
 export async function espnJson(url: string, force = false): Promise<any | null> {
   const now = Date.now();
@@ -200,13 +201,7 @@ export async function espnJson(url: string, force = false): Promise<any | null> 
   const breaker = breakers.get(provider);
   if (breaker && breaker.openUntil > now) return serveSnapshot(url);
   if (!force && (freshUntil.get(url) ?? 0) > now && lastGood.has(url)) return lastGood.get(url);
-  const pending = inFlight.get(url);
-  if (pending) return pending;
-  const task = fetchEspn(url, force).finally(() => {
-    inFlight.delete(url);
-  });
-  inFlight.set(url, task);
-  return task;
+  return fetchEspn(url, force);
 }
 
 const IST_OFFSET_MS = 5.5 * 3600 * 1000;

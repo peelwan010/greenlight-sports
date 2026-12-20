@@ -474,28 +474,30 @@ describe("ESPN resilience layer", () => {
     vi.restoreAllMocks();
   });
 
-  it("dedupes concurrent requests, reuses the fresh result, and falls back to last-good on failure", async () => {
+  it("lets concurrent requests fetch independently, reuses the fresh result, and falls back to last-good on failure", async () => {
     const url = "https://site.api.espn.com/apis/site/v2/sports/test-football/scoreboard?case=fresh";
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(ok({ events: [{ id: "1" }] }))
-      .mockRejectedValue(new Error("upstream down"))
-      .mockRejectedValue(new Error("upstream down"));
+      .mockResolvedValueOnce(ok({ events: [{ id: "1" }] }));
     vi.stubGlobal("fetch", fetchMock);
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-19T10:00:00Z"));
     try {
+      // No shared in-flight promise: each concurrent request runs its own fetch so a
+      // Workers request never awaits I/O started by another request.
       const [a, b] = await Promise.all([espnJson(url), espnJson(url)]);
       expect(a).toEqual({ events: [{ id: "1" }] });
       expect(b).toEqual({ events: [{ id: "1" }] });
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
 
       const cached = await espnJson(url);
       expect(cached).toEqual({ events: [{ id: "1" }] });
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
 
+      fetchMock.mockRejectedValue(new Error("upstream down"));
       const forced = await espnJson(url, true);
       expect(forced).toEqual({ events: [{ id: "1" }] });
-      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
       expect(anyEspnStale()).toBe(true);
     } finally {
       vi.useRealTimers();
