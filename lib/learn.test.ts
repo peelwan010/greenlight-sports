@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateGroup, makeExperimentId, splitChronological, type SettledRow } from "./learn";
+import { evaluateGroup, evaluateSegment, makeExperimentId, segmentOf, splitChronological, type SettledRow } from "./learn";
 import { DEFAULT_SETTINGS } from "./model-settings";
 
 const row = (i: number, prob: number, outcome: number, extra: Partial<SettledRow> = {}): SettledRow => ({
@@ -78,5 +78,58 @@ describe("champion vs challenger evaluation", () => {
     const a = makeExperimentId("football", "2026-12-20T00:00:00.000Z");
     const b = makeExperimentId("football", "2026-12-20T00:00:01.000Z");
     expect(a).not.toBe(b);
+  });
+});
+
+describe("per-market segment evaluation", () => {
+  it("derives segment keys that match the runtime settings lookup", () => {
+    expect(segmentOf("football", row(0, 0.6, 1, { marketGroup: "Total goals" }))).toBe("football:Total goals");
+    expect(segmentOf("basketball_team", row(0, 0.6, 1, { sport: "basketball", marketGroup: "Moneyline" }))).toBe("basketball_team:Moneyline");
+    expect(segmentOf("basketball_prop", row(0, 0.6, 1, { sport: "basketball", stat: "pts", playerId: "p1" }))).toBe("basketball_prop:Player props / Points");
+    expect(segmentOf("football", row(0, 0.6, 1))).toBeNull();
+  });
+
+  it("raises the Strong threshold for a weak market segment only when the holdout improves", () => {
+    const rows: SettledRow[] = [];
+    for (let i = 0; i < 480; i++) {
+      const day = 1 + Math.floor(i / 30);
+      const high = i % 80 >= 50;
+      rows.push({
+        id: `s${i}`, sport: "football", selectionKey: "home", stat: null, marketGroup: "Both teams to score",
+        rawProb: high ? 0.68 : 0.62, outcome: high ? (i % 10 === 0 ? 0 : 1) : (i % 20 < 9 ? 1 : 0),
+        predictedAt: `2026-12-${String(day).padStart(2, "0")}T${String(i % 24).padStart(2, "0")}:00:00.000Z`,
+      });
+    }
+    const result = evaluateSegment("football:Both teams to score", "football", rows, DEFAULT_SETTINGS, 480);
+    expect(result.accepted).toBe(true);
+    expect(result.challenger.threshold).toBeGreaterThan(DEFAULT_SETTINGS.football.greenProb);
+    expect(result.challenger.hitRate).toBeGreaterThan(result.champion.hitRate);
+  });
+
+  it("learns a market-blend weight when the market is sharper than the model", () => {
+    const rows: SettledRow[] = [];
+    for (let i = 0; i < 240; i++) {
+      const day = 1 + Math.floor(i / 20);
+      const at = `2026-12-${String(day).padStart(2, "0")}T${String(i % 20).padStart(2, "0")}:00:00.000Z`;
+      const marketRow = i % 2 === 1;
+      if (marketRow) {
+        // Model says 62%, market says 85%; outcome follows the market (~95% wins).
+        rows.push({
+          id: `m${i}`, sport: "football", selectionKey: "home", stat: null, marketGroup: "Match result",
+          rawProb: 0.62, oddsImplied: 0.85, outcome: i % 40 === 1 ? 0 : 1, predictedAt: at,
+        });
+      } else {
+        // Model says 66% above the threshold, market says 50%, outcome is a coin flip.
+        rows.push({
+          id: `m${i}`, sport: "football", selectionKey: "home", stat: null, marketGroup: "Match result",
+          rawProb: 0.66, oddsImplied: 0.5, outcome: Math.floor(i / 2) % 2, predictedAt: at,
+        });
+      }
+    }
+    const result = evaluateSegment("football:Match result", "football", rows, DEFAULT_SETTINGS, 240);
+    expect(result.accepted).toBe(true);
+    expect(result.challenger.hitRate).toBeGreaterThan(result.champion.hitRate);
+    expect(result.nextMarketWeight).not.toBeNull();
+    expect(result.nextMarketWeight).toBeLessThan(1);
   });
 });

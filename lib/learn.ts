@@ -7,10 +7,10 @@
  */
 import { fitPlatt, applyPlatt, type Bin, type PlattModel } from "./calibration";
 import {
-  calibrateBasketballTeam, calibrateFootball, loadSettings, recentExperiments,
-  saveExperiment, saveSettings, type ModelSettings,
+  blendMarket, calibrateBasketballTeam, calibrateFootball, loadSettings, recentExperiments,
+  saveExperiment, saveSettings, segmentSettings, type ModelSettings, type SegmentSettings,
 } from "./model-settings";
-import { calibratedPropProb, type BballStat } from "./basketball";
+import { calibratedPropProb, propSegmentKey, type BballStat } from "./basketball";
 import type { D1Like } from "./ledger-store";
 
 export type GroupKey = "football" | "basketball_team" | "basketball_prop";
@@ -21,6 +21,8 @@ export interface SettledRow {
   selectionKey: string;
   stat: string | null;
   playerId?: string | null;
+  marketGroup?: string | null;
+  oddsImplied?: number | null;
   rawProb: number;
   outcome: number;
   predictedAt: string;
@@ -223,13 +225,187 @@ export function makeExperimentId(group: string, at: string): string {
   return `${group}-${at.replace(/[^0-9]/g, "")}`;
 }
 
+const MIN_SEG_ROWS = 50;
+const MIN_SEG_VALIDATION = 15;
+const MIN_SEG_COVERAGE = 10;
+const MARKET_WEIGHTS = [0.9, 0.8, 0.7, 0.6, 0.5];
+const MIN_IMPLIED_SHARE = 0.6;
+
+export interface SegmentResult {
+  segment: string;
+  group: GroupKey;
+  accepted: boolean;
+  reason?: string;
+  champion: GroupMetrics;
+  challenger: GroupMetrics;
+  total: number;
+  train: number;
+  validation: number;
+  nextThreshold?: number;
+  nextCalibration?: PlattModel | null;
+  nextMarketWeight?: number | null;
+}
+
+/** Segment key matching the runtime lookup (`football:<market group>`, `basketball_team:<market group>`, `basketball_prop:<market group>`). */
+export function segmentOf(group: GroupKey, row: SettledRow): string | null {
+  if (group === "basketball_prop") {
+    if (row.marketGroup) return `basketball_prop:${row.marketGroup}`;
+    if (row.stat && VALID_PROP_STATS.has(row.stat)) return propSegmentKey(row.stat as BballStat);
+    return null;
+  }
+  return row.marketGroup ? `${group}:${row.marketGroup}` : null;
+}
+
+function segmentChampionProb(group: GroupKey, row: SettledRow, settings: ModelSettings, segmentKey: string): number {
+  if (group === "football") return calibrateFootball(row.rawProb, row.selectionKey, settings, segmentKey);
+  if (group === "basketball_prop") return calibratedPropProb(row.stat as BballStat, row.rawProb, settings, segmentKey);
+  return calibrateBasketballTeam(row.rawProb, settings, segmentKey);
+}
+
+function segmentBaseThreshold(group: GroupKey, settings: ModelSettings): number {
+  if (group === "football") return settings.football.greenProb;
+  if (group === "basketball_prop") return settings.prop.greenProb;
+  return settings.basketballTeam.greenProb;
+}
+
+function segmentBaseLean(group: GroupKey, settings: ModelSettings): number {
+  if (group === "football") return settings.football.leanProb;
+  if (group === "basketball_prop") return settings.prop.leanProb;
+  return settings.basketballTeam.leanProb;
+}
+
+/**
+ * Per-market tuning: same champion/challenger holdout test as evaluateGroup, but scoped
+ * to one market segment and additionally allowed to blend the model probability with the
+ * market-implied probability at a learned weight.
+ */
+export function evaluateSegment(
+  segmentKey: string,
+  group: GroupKey,
+  rowsInput: SettledRow[],
+  settings: ModelSettings,
+  minRows = MIN_SEG_ROWS,
+): SegmentResult {
+  const rows = rowsInput.filter((r) => Number.isFinite(r.rawProb) && Number.isFinite(r.outcome) && r.outcome >= 0 && r.outcome <= 1);
+  const seg = segmentSettings(settings, segmentKey);
+  const champThreshold = seg?.greenProb ?? segmentBaseThreshold(group, settings);
+  const champCal = seg?.calibration ?? currentCalibration(group, settings);
+  const champWeight = seg?.marketWeight ?? null;
+  const { train, validation } = splitChronological(rows, 0.65);
+  const empty: GroupMetrics = { threshold: champThreshold, hitRate: 0, coverage: 0, brier: 1, calibration: champCal };
+  const base: SegmentResult = {
+    segment: segmentKey, group, accepted: false, champion: empty, challenger: empty,
+    total: rows.length, train: train.length, validation: validation.length,
+  };
+  if (rows.length < Math.max(MIN_SEG_ROWS, minRows)) return { ...base, reason: `insufficient history (${rows.length} settled rows)` };
+  if (train.length < 30 || validation.length < MIN_SEG_VALIDATION) {
+    return { ...base, reason: `insufficient holdout (${train.length} train / ${validation.length} validation)` };
+  }
+
+  const probsFor = (list: SettledRow[], model: PlattModel | null, weight: number | null): number[] =>
+    list.map((r) => {
+      let p = model ? applyPlatt(model, r.rawProb) : segmentChampionProb(group, r, settings, segmentKey);
+      if (weight != null && r.oddsImplied != null && Number.isFinite(r.oddsImplied) && r.oddsImplied > 0 && r.oddsImplied < 1) {
+        p = blendMarket(p, r.oddsImplied, weight);
+      }
+      return p;
+    });
+
+  const trainChampProbs = probsFor(train, null, champWeight);
+  const trainChamp = hitStats(train, trainChampProbs, champThreshold);
+
+  const calibrationCandidates: (PlattModel | null)[] = [null];
+  const fitted = fitCalibration(train);
+  if (fitted) {
+    const fittedAll = hitStats(train, train.map((r) => applyPlatt(fitted, r.rawProb)), 1);
+    if (fittedAll.brier <= trainChamp.brier - 0.002) calibrationCandidates.push(fitted);
+  }
+  const impliedRows = train.filter((r) => r.oddsImplied != null && Number.isFinite(r.oddsImplied) && r.oddsImplied > 0 && r.oddsImplied < 1).length;
+  const weightCandidates: (number | null)[] = [champWeight];
+  if (impliedRows >= train.length * MIN_IMPLIED_SHARE) {
+    for (const w of MARKET_WEIGHTS) if (w !== champWeight) weightCandidates.push(w);
+  }
+
+  const coverageFloor = Math.max(MIN_SEG_COVERAGE, Math.ceil(trainChamp.coverage * MIN_COVERAGE_FRACTION));
+  let best: { model: PlattModel | null; weight: number | null; threshold: number; hitRate: number; coverage: number; brier: number } | null = null;
+  for (const model of calibrationCandidates) {
+    for (const weight of weightCandidates) {
+      const probs = probsFor(train, model, weight);
+      const all = hitStats(train, probs, 1);
+      if (weight !== champWeight && all.brier > trainChamp.brier + 0.005) continue;
+      for (const t of THRESHOLD_GRID) {
+        const m = hitStats(train, probs, t);
+        if (m.coverage < coverageFloor) continue;
+        const sameAsChamp = model === null && weight === champWeight;
+        if (sameAsChamp && t === champThreshold) continue;
+        const better = !best
+          || m.hitRate > best.hitRate + 1e-9
+          || (Math.abs(m.hitRate - best.hitRate) <= 1e-9 && m.coverage > best.coverage)
+          || (Math.abs(m.hitRate - best.hitRate) <= 1e-9 && m.coverage === best.coverage && t < best.threshold);
+        if (better && m.brier <= trainChamp.brier + 0.01) {
+          best = { model, weight, threshold: t, hitRate: m.hitRate, coverage: m.coverage, brier: m.brier };
+        }
+      }
+    }
+  }
+  if (!best) return { ...base, reason: "no candidate met the coverage floor" };
+
+  const valChampProbs = probsFor(validation, null, champWeight);
+  const valChallProbs = probsFor(validation, best.model, best.weight);
+  const valChamp = hitStats(validation, valChampProbs, champThreshold);
+  const valChall = hitStats(validation, valChallProbs, best.threshold);
+  const valFloor = Math.max(MIN_SEG_COVERAGE, Math.ceil(valChamp.coverage * MIN_COVERAGE_FRACTION));
+
+  const champion: GroupMetrics = { threshold: champThreshold, hitRate: valChamp.hitRate, coverage: valChamp.coverage, brier: valChamp.brier, calibration: champCal };
+  const challenger: GroupMetrics = { threshold: best.threshold, hitRate: valChall.hitRate, coverage: valChall.coverage, brier: valChall.brier, calibration: best.model ?? champCal };
+
+  let accepted = false;
+  let reason: string;
+  if (valChall.coverage < valFloor) {
+    reason = `challenger coverage ${valChall.coverage} below floor ${valFloor}`;
+  } else if (valChall.brier > valChamp.brier + 0.01) {
+    reason = `challenger holdout Brier ${valChall.brier.toFixed(3)} worse than champion ${valChamp.brier.toFixed(3)}`;
+  } else if (valChamp.coverage === 0) {
+    accepted = valChall.coverage >= MIN_SEG_COVERAGE && valChall.hitRate >= 0.55;
+    reason = accepted ? "champion had no holdout tips; challenger cleared the minimum bar" : "champion had no holdout tips and challenger did not clear 55%";
+  } else if (valChall.hitRate >= valChamp.hitRate + ACCEPT_MARGIN) {
+    accepted = true;
+    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% beats champion ${(valChamp.hitRate * 100).toFixed(1)}%`;
+  } else {
+    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% did not beat champion ${(valChamp.hitRate * 100).toFixed(1)}% + ${(ACCEPT_MARGIN * 100).toFixed(1)}pt`;
+  }
+
+  return {
+    ...base, accepted, reason, champion, challenger,
+    nextThreshold: best.threshold,
+    nextCalibration: best.model,
+    nextMarketWeight: best.weight,
+  };
+}
+
+function applyAcceptedSegment(settings: ModelSettings, result: SegmentResult): ModelSettings {
+  const next: ModelSettings = JSON.parse(JSON.stringify(settings));
+  const key = result.segment;
+  const prev = next.segments[key] ?? {};
+  const t = result.nextThreshold ?? result.challenger.threshold;
+  const baseLean = segmentBaseLean(result.group, next);
+  const entry: SegmentSettings = { ...prev, greenProb: t };
+  entry.leanProb = Math.min(prev.leanProb ?? baseLean, Math.max(0.45, Math.round((t - 0.05) * 100) / 100));
+  if (result.nextCalibration) entry.calibration = result.nextCalibration;
+  if (result.nextMarketWeight != null) entry.marketWeight = result.nextMarketWeight;
+  next.segments[key] = entry;
+  return next;
+}
+
 export async function settledLedgerRows(db: D1Like, limit = 4000): Promise<SettledRow[]> {
   const res = await db.prepare(
-    "SELECT prediction_id, sport, selection_key, stat, player_id, raw_prob, outcome, predicted_at FROM predictions WHERE settled_at IS NOT NULL AND outcome IS NOT NULL ORDER BY predicted_at ASC LIMIT ?",
+    "SELECT prediction_id, sport, selection_key, stat, player_id, market_group, odds_implied, raw_prob, outcome, predicted_at FROM predictions WHERE settled_at IS NOT NULL AND outcome IS NOT NULL ORDER BY predicted_at ASC LIMIT ?",
   ).bind(limit).all<any>();
   return (res.results ?? []).map((r) => ({
     id: r.prediction_id, sport: r.sport, selectionKey: r.selection_key, stat: r.stat ?? null,
-    playerId: r.player_id ?? null, rawProb: Number(r.raw_prob), outcome: Number(r.outcome), predictedAt: r.predicted_at,
+    playerId: r.player_id ?? null, marketGroup: r.market_group ?? null,
+    oddsImplied: r.odds_implied == null ? null : Number(r.odds_implied),
+    rawProb: Number(r.raw_prob), outcome: Number(r.outcome), predictedAt: r.predicted_at,
   }));
 }
 
@@ -241,6 +417,8 @@ export interface LearningReport {
   settled: number;
   groups: Array<Omit<GroupResult, "nextCalibration"> & { nextCalibration?: PlattModel | null }>;
   promoted: GroupKey[];
+  segments: SegmentResult[];
+  promotedSegments: string[];
 }
 
 export async function runLearning(db: D1Like, now = new Date()): Promise<LearningReport> {
@@ -249,12 +427,12 @@ export async function runLearning(db: D1Like, now = new Date()): Promise<Learnin
   try {
     rows = await settledLedgerRows(db);
   } catch (e) {
-    return { ok: false, skipped: `ledger unavailable: ${e instanceof Error ? e.message : String(e)}`, version: 0, updatedAt: null, settled: 0, groups: [], promoted: [] };
+    return { ok: false, skipped: `ledger unavailable: ${e instanceof Error ? e.message : String(e)}`, version: 0, updatedAt: null, settled: 0, groups: [], promoted: [], segments: [], promotedSegments: [] };
   }
   const settings = await loadSettings(db);
   const report: LearningReport = {
     ok: true, version: settings.version, updatedAt: settings.updatedAt,
-    settled: rows.length, groups: [], promoted: [],
+    settled: rows.length, groups: [], promoted: [], segments: [], promotedSegments: [],
   };
   if (rows.length < MIN_ROWS) {
     report.skipped = `only ${rows.length} settled predictions; need at least ${MIN_ROWS}`;
@@ -290,7 +468,43 @@ export async function runLearning(db: D1Like, now = new Date()): Promise<Learnin
       // Experiment logging is best-effort; the settings save below is what matters.
     }
   }
-  if (report.promoted.length) {
+  const bySegment = new Map<string, { group: GroupKey; rows: SettledRow[] }>();
+  for (const r of rows) {
+    const g = groupOf(r);
+    if (!g) continue;
+    const seg = segmentOf(g, r);
+    if (!seg) continue;
+    const bucket = bySegment.get(seg);
+    if (bucket) bucket.rows.push(r);
+    else bySegment.set(seg, { group: g, rows: [r] });
+  }
+  for (const seg of [...bySegment.keys()].sort()) {
+    const { group, rows: segRows } = bySegment.get(seg)!;
+    if (segRows.length < MIN_SEG_ROWS) continue;
+    const result = evaluateSegment(seg, group, segRows, next);
+    const { nextCalibration, ...publicResult } = result;
+    report.segments.push(publicResult);
+    if (result.accepted) {
+      next = { ...applyAcceptedSegment(next, result), version: ++version };
+      report.promotedSegments.push(seg);
+    }
+    const summary = result.accepted
+      ? `PROMOTED ${seg}: ${(result.challenger.hitRate * 100).toFixed(1)}% vs ${(result.champion.hitRate * 100).toFixed(1)}% (n ${result.challenger.coverage}/${result.champion.coverage}${result.nextMarketWeight != null ? `, marketWeight ${result.nextMarketWeight}` : ""})`
+      : `kept ${seg}: ${result.reason ?? "no improvement"}`;
+    try {
+      await saveExperiment(db, {
+        id: `${makeExperimentId("seg", at)}-${seg.replace(/[^a-z0-9]+/gi, "-").slice(0, 40)}`,
+        createdAt: at,
+        settingsVersion: version,
+        accepted: result.accepted,
+        summary,
+        detail: JSON.stringify({ segment: seg, group, reason: result.reason, champion: result.champion, challenger: result.challenger, nextMarketWeight: result.nextMarketWeight ?? null, train: result.train, validation: result.validation, total: result.total }),
+      });
+    } catch {
+      // Experiment logging is best-effort; the settings save below is what matters.
+    }
+  }
+  if (report.promoted.length || report.promotedSegments.length) {
     const saved = await saveSettings(db, next, at);
     report.version = saved.version;
     report.updatedAt = saved.updatedAt;

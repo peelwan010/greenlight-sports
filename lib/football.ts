@@ -9,7 +9,7 @@ import { clamp, poissonPmf } from "./math";
 import { pct, type Verdict } from "./format";
 import { powerNoVig } from "./odds";
 import {
-  DEFAULT_FOOTBALL_RULES, DEFAULT_SETTINGS, calibrateFootball,
+  DEFAULT_FOOTBALL_RULES, DEFAULT_SETTINGS, blendMarket, calibrateFootball, segmentSettings,
   type FootballRuleSettings, type ModelSettings,
 } from "./model-settings";
 
@@ -516,7 +516,7 @@ export function buildFixture(args: {
   const { sels: raw, home: ph, draw: pd, away: pa } = rawMarkets(lh, la, model.rho ?? 0);
   const sels: Selection[] = raw.map((s) => {
     const hist = histFromProfile(bucketProf, s.key);
-    const calibratedProb = calibrateFootball(s.prob, s.key, settings);
+    const calibratedProb = calibrateFootball(s.prob, s.key, settings, `football:${s.group}`);
     return {
       ...s, hist, verdict: footballVerdict(calibratedProb, hist, settings.football),
       odds: null, american: null, implied: null, edge: null, ev: null,
@@ -525,6 +525,24 @@ export function buildFixture(args: {
     };
   });
   attachOdds(sels, args.odds);
+  for (const s of sels) {
+    const seg = segmentSettings(settings, `football:${s.group}`);
+    if (seg?.marketWeight != null && s.implied != null && !MARKET_ANCHOR_KEYS.has(s.key)) {
+      s.calibratedProb = blendMarket(s.calibratedProb, s.implied, seg.marketWeight);
+      if (s.odds !== null) {
+        s.edge = s.calibratedProb - s.implied;
+        s.ev = s.calibratedProb * s.odds - 1;
+      }
+    }
+    if (seg?.greenProb != null || seg?.leanProb != null) {
+      const rules: FootballRuleSettings = {
+        ...settings.football,
+        greenProb: seg?.greenProb ?? settings.football.greenProb,
+        leanProb: seg?.leanProb ?? settings.football.leanProb,
+      };
+      s.verdict = footballVerdict(s.calibratedProb, s.hist, rules);
+    }
+  }
 
   const pickPool = sels.filter((s) => s.group !== "Correct score" && s.group !== "Half-time / Full-time");
   const greens = pickPool.filter((s) => s.verdict === "green").sort((a, b) => pickScore(b) - pickScore(a));

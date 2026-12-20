@@ -36,6 +36,14 @@ export interface CalibrationOverrides {
   basketballProp: PlattModel | null;
 }
 
+export interface SegmentSettings {
+  greenProb?: number;
+  leanProb?: number;
+  calibration?: PlattModel | null;
+  /** Weight on the model probability when blending with the market-implied probability (1 = model only). */
+  marketWeight?: number | null;
+}
+
 export interface ModelSettings {
   version: number;
   updatedAt: string | null;
@@ -43,6 +51,7 @@ export interface ModelSettings {
   prop: PropRuleSettings;
   basketballTeam: BasketballTeamSettings;
   calibration: CalibrationOverrides;
+  segments: Record<string, SegmentSettings>;
 }
 
 export const DEFAULT_FOOTBALL_RULES: FootballRuleSettings = {
@@ -67,9 +76,26 @@ export const DEFAULT_SETTINGS: ModelSettings = {
   prop: DEFAULT_PROP_RULES,
   basketballTeam: DEFAULT_BASKETBALL_TEAM_RULES,
   calibration: { football: null, basketballTeam: null, basketballProp: null },
+  segments: {},
 };
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+
+function cleanSegments(raw: any): Record<string, SegmentSettings> {
+  const out: Record<string, SegmentSettings> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const key of Object.keys(raw).slice(0, 60)) {
+    const s = raw[key];
+    if (!s || typeof s !== "object") continue;
+    const seg: SegmentSettings = {};
+    if (typeof s.greenProb === "number" && Number.isFinite(s.greenProb)) seg.greenProb = clamp(s.greenProb, 0.5, 0.85);
+    if (typeof s.leanProb === "number" && Number.isFinite(s.leanProb)) seg.leanProb = clamp(s.leanProb, 0.45, 0.75);
+    if (s.calibration) { const c = cleanPlatt(s.calibration); if (c) seg.calibration = c; }
+    if (typeof s.marketWeight === "number" && Number.isFinite(s.marketWeight)) seg.marketWeight = clamp(s.marketWeight, 0.4, 1);
+    if (Object.keys(seg).length) out[String(key).slice(0, 80)] = seg;
+  }
+  return out;
+}
 const num = (x: any, fallback: number, lo: number, hi: number) =>
   typeof x === "number" && Number.isFinite(x) ? clamp(x, lo, hi) : fallback;
 
@@ -123,12 +149,24 @@ export function normalizeSettings(raw: any): ModelSettings {
       basketballTeam: cleanPlatt(c.basketballTeam),
       basketballProp: cleanPlatt(c.basketballProp),
     },
+    segments: cleanSegments(raw?.segments),
   };
 }
 
+export function segmentSettings(settings: ModelSettings, segmentKey: string): SegmentSettings | undefined {
+  return settings.segments?.[segmentKey];
+}
+
+/** Blend a model probability with a market-implied probability; weight 1 keeps the model alone. */
+export function blendMarket(modelProb: number, marketProb: number | null | undefined, weight: number | null | undefined): number {
+  if (weight == null || marketProb == null || !Number.isFinite(marketProb) || weight >= 1) return modelProb;
+  return Math.max(0.01, Math.min(0.99, weight * modelProb + (1 - weight) * marketProb));
+}
+
 /** Calibrate a football raw probability under the active settings. */
-export function calibrateFootball(rawProb: number, selectionKey: string, settings: ModelSettings): number {
-  const override = settings.calibration.football;
+export function calibrateFootball(rawProb: number, selectionKey: string, settings: ModelSettings, segmentKey?: string): number {
+  const seg = segmentKey ? settings.segments?.[segmentKey] : undefined;
+  const override = seg?.calibration ?? settings.calibration.football;
   if (override) return applyPlatt(override, rawProb);
   // Default totals calibration is plattCalibrate(p, intercept=0.3, slope=0.4).
   if (selectionKey === "over25" || selectionKey === "under25") return applyPlatt({ a: 0.4, b: 0.3 }, rawProb);
@@ -136,8 +174,9 @@ export function calibrateFootball(rawProb: number, selectionKey: string, setting
 }
 
 /** Calibrate a basketball team-market raw probability under the active settings. */
-export function calibrateBasketballTeam(rawProb: number, settings: ModelSettings): number {
-  const override = settings.calibration.basketballTeam;
+export function calibrateBasketballTeam(rawProb: number, settings: ModelSettings, segmentKey?: string): number {
+  const seg = segmentKey ? settings.segments?.[segmentKey] : undefined;
+  const override = seg?.calibration ?? settings.calibration.basketballTeam;
   return override ? applyPlatt(override, rawProb) : rawProb;
 }
 
