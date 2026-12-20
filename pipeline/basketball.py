@@ -29,7 +29,7 @@ def _csv_names(season: str) -> list[str]:
         probe = f"{prefix}{day}.csv"
         try:
             r = SESSION.head(BASE + probe, timeout=20)
-            if r.status_code == 200:
+            if r.ok:
                 return [probe]
         except Exception:
             continue

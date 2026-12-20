@@ -66,7 +66,7 @@ function MomentumBar({ home, away, label, score }: { home: number; away: number;
 }
 
 function Sparkline({ points }: { points: { p: number }[] }) {
-  if (points.length < 2) return <p className="text-[10.5px] text-[var(--faint)]">Trend builds as the board refreshes (every 30s).</p>;
+  if (points.length < 2) return <p className="text-[10.5px] text-[var(--faint)]">Trend builds as the board refreshes (every 15s).</p>;
   const w = 160;
   const h = 34;
   const step = w / Math.max(1, points.length - 1);
@@ -661,7 +661,7 @@ export default function LiveBoardClient({ initial }: { initial: LiveBoard }) {
             <RefreshCw size={13} className={pending ? "animate-spin" : ""} aria-hidden="true" />
             {pending ? "Refreshing" : "Refresh now"}
           </button>
-          <span className="text-[10.5px] text-[var(--faint)]">Fetched {formatTimeIST(board.fetchedAt)} · auto-refresh 30s</span>
+          <span className="text-[10.5px] text-[var(--faint)]">Fetched {formatTimeIST(board.fetchedAt)} · auto-refresh 15s</span>
         </div>
       </div>
 
@@ -724,7 +724,7 @@ export default function LiveBoardClient({ initial }: { initial: LiveBoard }) {
             <span className="text-[10.5px] text-[var(--faint)]">{football.length} match{football.length === 1 ? "" : "es"}</span>
           </div>
           {football.length === 0 ? (
-            <p className="card-soft p-4 text-[12px] text-[var(--faint)]">No football matches live right now. The board checks every 30 seconds.</p>
+            <p className="card-soft p-4 text-[12px] text-[var(--faint)]">No football matches live right now. The board checks every 15 seconds.</p>
           ) : (
             <div className="space-y-4">
               {football.map((m) => (

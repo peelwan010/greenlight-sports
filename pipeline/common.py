@@ -63,7 +63,7 @@ def fetch_text(
     for attempt in range(retries):
         try:
             r = SESSION.get(url, timeout=timeout)
-            if r.status_code == 200:
+            if r.ok:
                 text = r.content.decode("utf-8-sig", errors="replace")
                 _atomic_write(path, text)
                 return text

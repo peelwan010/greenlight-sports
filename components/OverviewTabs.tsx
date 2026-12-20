@@ -138,7 +138,7 @@ function Dashboard({ opportunities, football, basketball, stale, models }: {
           <div>
             <div className="label !text-[10px]">Freshness</div>
             <div className="mt-1 text-[var(--ink)]">{stale ? "Serving last-good cached ESPN response" : "Live / recently cached ESPN data"}</div>
-            <div className="mt-0.5 text-[11px] text-[var(--faint)]">Cache 180 s · retry once · 8 s timeout per request</div>
+            <div className="mt-0.5 text-[11px] text-[var(--faint)]">Cache 20 s · auto-refresh 20 s · retry once · 8 s timeout per request</div>
           </div>
         </div>
       </details>
