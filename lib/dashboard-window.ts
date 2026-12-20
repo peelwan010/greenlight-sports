@@ -1,0 +1,251 @@
+import type { FootballBoard } from "./football";
+import type { BasketballBoard } from "./basketball";
+import type { D1Like } from "./ledger-store";
+import {
+  basketballArchiveRows,
+  dayDates,
+  footballArchiveRows,
+  queryArchivedRowsByRange,
+  refreshDayResults,
+  rowToFixture,
+  type DayFixture,
+  type DaySport,
+} from "./day-archive";
+import { getFootballBoard } from "./football";
+import { getBasketballBoard } from "./basketball";
+import { slimBasketballBoard, slimFootballBoard } from "./client-board";
+import { splitDashboardWindow, type SportKey } from "./tab-window";
+import { buildOpportunities } from "./opportunities";
+import type { Opportunity } from "./decision";
+import { anyEspnStale } from "./espn";
+import { BASKETBALL_MODEL_VERSION, FOOTBALL_MODEL_VERSION } from "./ledger";
+
+export interface DashboardCounts {
+  finished: number;
+  today: number;
+  upcoming: number;
+}
+
+export interface DashboardTabIds {
+  live: string[];
+  today: string[];
+  upcoming: string[];
+}
+
+export interface FootballDashboard {
+  sport: "football";
+  now: string;
+  finished: DayFixture[];
+  board: FootballBoard;
+  counts: DashboardCounts;
+  ids: DashboardTabIds;
+}
+
+export interface BasketballDashboard {
+  sport: "basketball";
+  now: string;
+  finished: DayFixture[];
+  board: BasketballBoard;
+  counts: DashboardCounts;
+  ids: DashboardTabIds;
+}
+
+export type SportDashboard = FootballDashboard | BasketballDashboard;
+
+const RANGE_BEHIND_MS = 36 * 3600 * 1000;
+const RANGE_AHEAD_MS = 30 * 3600 * 1000;
+
+function rangeFor(now: Date): { startIso: string; endIso: string } {
+  return {
+    startIso: new Date(now.getTime() - RANGE_BEHIND_MS).toISOString(),
+    endIso: new Date(now.getTime() + RANGE_AHEAD_MS).toISOString(),
+  };
+}
+
+async function refreshArchive(sport: DaySport, now: Date, db?: D1Like | null): Promise<void> {
+  const dates = dayDates(now);
+  await Promise.all([
+    refreshDayResults(dates.yesterday, { sport, db, now }),
+    refreshDayResults(dates.today, { sport, db, now }),
+  ]).catch((e) => console.error("refreshDayResults", sport, e));
+}
+
+function fallbackArchiveFixtures(sport: "football", board: FootballBoard, knownIds: Set<string>): DayFixture[];
+function fallbackArchiveFixtures(sport: "basketball", board: BasketballBoard, knownIds: Set<string>): DayFixture[];
+function fallbackArchiveFixtures(sport: DaySport, board: FootballBoard | BasketballBoard, knownIds: Set<string>): DayFixture[] {
+  if (sport === "football") {
+    const fb = board as FootballBoard;
+    const post = fb.fixtures.filter((f) => f.statusState === "post" && !knownIds.has(f.id));
+    if (!post.length) return [];
+    return footballArchiveRows({ ...fb, fixtures: post }).map(rowToFixture);
+  }
+  const bb = board as BasketballBoard;
+  const post = bb.games.filter((g) => g.statusState === "post" && !knownIds.has(g.id));
+  if (!post.length) return [];
+  return basketballArchiveRows({ ...bb, games: post }).map(rowToFixture);
+}
+
+export interface OverviewDashboard {
+  now: string;
+  finished: DayFixture[];
+  football: FootballDashboard | null;
+  basketball: BasketballDashboard | null;
+  opportunities: Opportunity[];
+  counts: DashboardCounts;
+  stale: boolean;
+  models: { football: string; basketball: string };
+}
+
+export async function buildFootballDashboard(board: FootballBoard, now: Date, db?: D1Like | null): Promise<FootballDashboard> {
+  await refreshArchive("football", now, db);
+  const { startIso, endIso } = rangeFor(now);
+  const { rows } = await queryArchivedRowsByRange(startIso, endIso, { sport: "football", db });
+  const archived = rows.map(rowToFixture);
+
+  const knownIds = new Set(archived.map((f) => f.id));
+  archived.push(...fallbackArchiveFixtures("football", board, knownIds));
+
+  const archiveSplit = splitDashboardWindow(
+    archived.map((f) => ({ ...f, completedAt: f.completedAt ?? null, sport: "football" as const })),
+    now,
+  );
+  const finished = archiveSplit.finished;
+  const finishedIds = new Set(finished.map((f) => f.id));
+
+  const boardSplit = splitDashboardWindow(
+    board.fixtures.map((fx) => ({
+      ...fx,
+      sport: "football" as const,
+      completedAt: fx.completedAt ?? null,
+    })),
+    now,
+  );
+  const live = boardSplit.live.map((f) => f.id).filter((id) => !finishedIds.has(id));
+  const today = boardSplit.today.map((f) => f.id).filter((id) => !finishedIds.has(id));
+  const upcoming = boardSplit.upcoming.map((f) => f.id).filter((id) => !finishedIds.has(id));
+
+  return {
+    sport: "football",
+    now: now.toISOString(),
+    finished,
+    board: slimFootballBoard(board),
+    counts: { finished: finished.length, today: live.length + today.length, upcoming: upcoming.length },
+    ids: { live, today, upcoming },
+  };
+}
+
+export async function getFootballDashboard(opts: { now?: Date; force?: boolean; db?: D1Like | null } = {}): Promise<FootballDashboard> {
+  const now = opts.now ?? new Date();
+  const board = await getFootballBoard({ force: opts.force, now });
+  return buildFootballDashboard(board, now, opts.db);
+}
+
+export async function buildBasketballDashboard(board: BasketballBoard, now: Date, db?: D1Like | null): Promise<BasketballDashboard> {
+  await refreshArchive("basketball", now, db);
+  const { startIso, endIso } = rangeFor(now);
+  const { rows } = await queryArchivedRowsByRange(startIso, endIso, { sport: "basketball", db });
+  const archived = rows.map(rowToFixture);
+
+  const knownIds = new Set(archived.map((f) => f.id));
+  archived.push(...fallbackArchiveFixtures("basketball", board, knownIds));
+
+  const archiveSplit = splitDashboardWindow(
+    archived.map((f) => ({ ...f, completedAt: f.completedAt ?? null, sport: "basketball" as const })),
+    now,
+  );
+  const finished = archiveSplit.finished;
+  const finishedIds = new Set(finished.map((f) => f.id));
+
+  const boardSplit = splitDashboardWindow(
+    board.games.map((g) => ({
+      ...g,
+      sport: "basketball" as const,
+      completedAt: g.completedAt ?? null,
+    })),
+    now,
+  );
+  const live = boardSplit.live.map((g) => g.id).filter((id) => !finishedIds.has(id));
+  const today = boardSplit.today.map((g) => g.id).filter((id) => !finishedIds.has(id));
+  const upcoming = boardSplit.upcoming.map((g) => g.id).filter((id) => !finishedIds.has(id));
+
+  return {
+    sport: "basketball",
+    now: now.toISOString(),
+    finished,
+    board: slimBasketballBoard(board),
+    counts: { finished: finished.length, today: live.length + today.length, upcoming: upcoming.length },
+    ids: { live, today, upcoming },
+  };
+}
+
+export async function getBasketballDashboard(opts: { now?: Date; force?: boolean; db?: D1Like | null } = {}): Promise<BasketballDashboard> {
+  const now = opts.now ?? new Date();
+  const board = await getBasketballBoard({ force: opts.force, now });
+  return buildBasketballDashboard(board, now, opts.db);
+}
+
+export async function getSportDashboard(
+  sport: SportKey,
+  opts: { now?: Date; force?: boolean; db?: D1Like | null } = {},
+): Promise<SportDashboard> {
+  return sport === "basketball" ? getBasketballDashboard(opts) : getFootballDashboard(opts);
+}
+
+/** Combine both sports' finished windows, newest completion first. */
+export function mergeFinished(football: FootballDashboard | null, basketball: BasketballDashboard | null): DayFixture[] {
+  const all = [...(football?.finished ?? []), ...(basketball?.finished ?? [])];
+  const seen = new Set<string>();
+  const unique = all.filter((fx) => {
+    const key = `${fx.sport}:${fx.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return unique.sort((a, b) => {
+    const doneA = Date.parse(a.completedAt ?? a.kickoff);
+    const doneB = Date.parse(b.completedAt ?? b.kickoff);
+    return doneB - doneA;
+  });
+}
+
+export interface OverviewWithBoards {
+  overview: OverviewDashboard;
+  footballBoard: FootballBoard | null;
+  basketballBoard: BasketballBoard | null;
+}
+
+export async function getOverviewDashboard(opts: { now?: Date; force?: boolean; db?: D1Like | null } = {}): Promise<OverviewDashboard> {
+  return (await getOverviewWithBoards(opts)).overview;
+}
+
+export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean; db?: D1Like | null } = {}): Promise<OverviewWithBoards> {
+  const now = opts.now ?? new Date();
+  const [footballBoard, basketballBoard] = await Promise.all([
+    getFootballBoard({ force: opts.force, now }).catch(() => null),
+    getBasketballBoard({ force: opts.force, now }).catch(() => null),
+  ]);
+  const [football, basketball] = await Promise.all([
+    footballBoard ? buildFootballDashboard(footballBoard, now, opts.db).catch(() => null) : null,
+    basketballBoard ? buildBasketballDashboard(basketballBoard, now, opts.db).catch(() => null) : null,
+  ]);
+  const opportunities = buildOpportunities({ football: footballBoard, basketball: basketballBoard, now, horizonDays: 2 });
+  const finished = mergeFinished(football, basketball);
+  return {
+    overview: {
+      now: now.toISOString(),
+      finished,
+      football,
+      basketball,
+      opportunities,
+      counts: {
+        finished: finished.length,
+        today: (football?.counts.today ?? 0) + (basketball?.counts.today ?? 0),
+        upcoming: (football?.counts.upcoming ?? 0) + (basketball?.counts.upcoming ?? 0),
+      },
+      stale: anyEspnStale(),
+      models: { football: FOOTBALL_MODEL_VERSION, basketball: BASKETBALL_MODEL_VERSION },
+    },
+    footballBoard,
+    basketballBoard,
+  };
+}

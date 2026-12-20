@@ -11,13 +11,13 @@ function CalibTable({ title, bins }: { title: string; bins: { label: string; n: 
   return (
     <div>
       <div className="label mb-2">{title}</div>
-      <div className="overflow-hidden rounded-lg border border-white/[0.07]">
+      <div className="overflow-hidden rounded-[4px] border border-white/[0.07]">
         <table className="w-full text-[12.5px]">
           <thead>
             <tr className="bg-white/[0.03] text-left">
-              <th className="px-3 py-2 font-medium text-[#7e8993]">Model said</th>
-              <th className="px-3 py-2 font-medium text-[#7e8993]">Happened</th>
-              <th className="px-3 py-2 text-right font-medium text-[#7e8993]">Lines</th>
+              <th className="px-3 py-2 font-medium text-[var(--faint)]">Model said</th>
+              <th className="px-3 py-2 font-medium text-[var(--faint)]">Happened</th>
+              <th className="px-3 py-2 text-right font-medium text-[var(--faint)]">Lines</th>
             </tr>
           </thead>
           <tbody>
@@ -25,16 +25,16 @@ function CalibTable({ title, bins }: { title: string; bins: { label: string; n: 
               const honest = Math.abs(b.pred - b.actual) <= 0.06;
               return (
                 <tr key={b.label} className="border-t border-white/[0.05]">
-                  <td className="mono px-3 py-2 text-[#c2ced6]">{pct(b.pred)}</td>
-                  <td className={`mono px-3 py-2 ${honest ? "text-[#4ade80]" : "text-[#f8c35b]"}`}>{pct(b.actual)}</td>
-                  <td className="mono px-3 py-2 text-right text-[#5c666f]">{b.n.toLocaleString("en-GB")}</td>
+                  <td className="mono px-3 py-2 text-[var(--ink)]">{pct(b.pred)}</td>
+                  <td className={`mono px-3 py-2 ${honest ? "text-[var(--accent)]" : "text-[var(--amber)]"}`}>{pct(b.actual)}</td>
+                  <td className="mono px-3 py-2 text-right text-[var(--faint)]">{b.n.toLocaleString("en-GB")}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-[11.5px] leading-relaxed text-[#5c666f]">Green means the model said it and it happened within 6 points — the definition of honest.</p>
+      <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--faint)]">Green means the model said it and it happened within 6 points — the definition of honest.</p>
     </div>
   );
 }
@@ -43,11 +43,11 @@ export default function RecordPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
       <div className="mb-8">
-        <div className="label mb-2">Accountability</div>
-        <h1 className="text-[26px] font-extrabold tracking-tight text-white sm:text-[34px]">
-          Does the bot <span className="text-[#4ade80]">actually get it right?</span>
+        <div className="label mb-2 text-[var(--accent)]">Accountability</div>
+        <h1 className="text-[26px] font-extrabold tracking-tight text-[var(--heading)] sm:text-[34px]">
+          Does the bot <span className="text-[var(--accent)]">actually get it right?</span>
         </h1>
-        <p className="mt-2 max-w-2xl text-[14px] leading-relaxed text-[#a9aeb5]">
+        <p className="mt-2 max-w-2xl text-[14px] leading-relaxed text-[var(--muted)]">
           Every number below comes from replaying this exact model against real past results — {fb.overall.matches.toLocaleString("en-GB")} football matches,{" "}
           {bb.teamElo.games.toLocaleString("en-GB")} NBA games and {bb.playerProps.pts.n.toLocaleString("en-GB")} player-prop lines. Where the model misses, it
           says so in its own numbers.
@@ -83,7 +83,7 @@ export default function RecordPage() {
         </div>
         <div className="card-soft mt-3 p-4">
           <div className="label mb-2">Honest read</div>
-          <p className="text-[13px] leading-relaxed text-[#9aa5b1]">
+          <p className="text-[13px] leading-relaxed text-[var(--muted)]">
             On 1X2 match results the market is slightly sharper than the model (Brier {fb.overall.marketBrier} vs {fb.overall.modelBrier}). That is why this site
             leads with hit rates and consistency instead of claiming to beat the book. The Over 2.5 ROI rests on {fb.valueByMarket.over25.bets} bets, which is too few to call an edge; track it, don&apos;t bank on it.
           </p>
@@ -124,7 +124,7 @@ export default function RecordPage() {
 
       <section className="card-soft p-4 sm:p-5">
         <div className="label mb-2">What this page is not</div>
-        <p className="text-[13px] leading-relaxed text-[#9aa5b1]">
+        <p className="text-[13px] leading-relaxed text-[var(--muted)]">
           This is a backtest of the model against history, not a ledger of yesterday&apos;s picks — history is the fair way to judge a tool before you trust it with
           anything. Past hit rates never guarantee the next bet. Where the numbers show the model roughly break-even against the market margin, that is stated above
           rather than hidden. 18+.

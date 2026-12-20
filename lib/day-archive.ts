@@ -2,7 +2,9 @@ import type { BasketballBoard, BballGame, BballPlayer, PropPick } from "./basket
 import type { Fixture, FootballBoard, Selection } from "./football";
 import { footballLine, gradePrediction, outcomeLabel, teamLine, type Grade, type MatchResult } from "./ledger";
 import { basketballResult, footballResult } from "./ledger-settle";
+import { statmuseMatchScore, statmusePlayerLine, statmusePlayerNameFromLabel } from "./statmuse";
 import { resolveLedgerDb, type D1Like } from "./ledger-store";
+import { completionMsOf, matchDurationMs } from "./tab-window";
 
 export const IST_TZ = "Asia/Kolkata";
 export type DayKey = "yesterday" | "today" | "tomorrow";
@@ -33,8 +35,24 @@ export function shiftDay(day: string, delta: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/**
+ * A sports day rolls over at 15:00 IST (09:30 UTC). NBA games tip off on US
+ * evenings, which are early morning IST the next calendar day; a 15:00 IST
+ * cutoff keeps a night's NBA with the previous day's European football so both
+ * sports land on the same Yesterday tab once every match is finished.
+ */
+export const SPORTS_DAY_CUTOFF_HOUR_IST = 15;
+const SPORTS_DAY_CUTOFF_UTC = "09:30";
+
+/** Sports-day label (YYYY-MM-DD) of an instant: the IST date it falls on after shifting back by the 15:00 IST cutoff. */
+export function sportsDayOf(value: string | Date): string {
+  const d = typeof value === "string" ? new Date(value) : value;
+  if (Number.isNaN(d.getTime())) return "";
+  return istDayOf(new Date(d.getTime() - SPORTS_DAY_CUTOFF_HOUR_IST * 3600 * 1000));
+}
+
 export function dayDates(now = new Date()): Record<DayKey, string> {
-  const today = istDayOf(now);
+  const today = sportsDayOf(now);
   return { yesterday: shiftDay(today, -1), today, tomorrow: shiftDay(today, 1) };
 }
 
@@ -81,6 +99,8 @@ export interface DayFixture {
   awayScore: number | null;
   homeHtScore: number | null;
   awayHtScore: number | null;
+  /** Official completion instant used for the rolling 24-hour Finished window. */
+  completedAt: string | null;
   tips: DayTip[];
   archivedAt: string;
 }
@@ -107,6 +127,7 @@ interface ArchivedRow {
   away_score: number | null;
   home_ht_score: number | null;
   away_ht_score: number | null;
+  completed_at?: string | null;
   tips_json: string;
   players_json: string | null;
   tips_captured_at: string;
@@ -179,12 +200,22 @@ export function basketballGameTips(g: BballGame, players: BballPlayer[]): Archiv
   return out;
 }
 
+function completionStamp(sport: DaySport, kickoff: string, statusState: string, completedAt: string | null | undefined, nowMs: number): string | null {
+  if (statusState !== "post" && statusState !== "final") return completedAt ?? null;
+  if (completedAt) return completedAt;
+  const kickoffMs = Date.parse(kickoff);
+  if (!Number.isFinite(kickoffMs)) return null;
+  return new Date(Math.min(nowMs, kickoffMs + matchDurationMs(sport))).toISOString();
+}
+
 export function footballArchiveRows(board: FootballBoard): ArchivedRow[] {
   const now = new Date().toISOString();
+  const nowMs = Date.parse(board.fetchedAt || now);
   return board.fixtures
     .map((fx): ArchivedRow | null => {
-      const day = istDayOf(fx.kickoff);
+      const day = sportsDayOf(fx.kickoff);
       if (!day) return null;
+      const status = fx.statusState || "pre";
       return {
         sport: "football",
         match_id: fx.id,
@@ -194,11 +225,12 @@ export function footballArchiveRows(board: FootballBoard): ArchivedRow[] {
         kickoff: fx.kickoff,
         home_team: fx.home.name,
         away_team: fx.away.name,
-        status_state: fx.statusState || "pre",
-        home_score: null,
-        away_score: null,
-        home_ht_score: null,
-        away_ht_score: null,
+        status_state: status,
+        home_score: status === "in" || status === "post" ? fx.homeScore ?? null : null,
+        away_score: status === "in" || status === "post" ? fx.awayScore ?? null : null,
+        home_ht_score: status === "post" ? fx.homeHtScore ?? null : null,
+        away_ht_score: status === "post" ? fx.awayHtScore ?? null : null,
+        completed_at: completionStamp("football", fx.kickoff, status, fx.completedAt, Number.isFinite(nowMs) ? nowMs : Date.now()),
         tips_json: JSON.stringify(footballFixtureTips(fx)),
         players_json: null,
         tips_captured_at: board.fetchedAt || now,
@@ -210,10 +242,12 @@ export function footballArchiveRows(board: FootballBoard): ArchivedRow[] {
 
 export function basketballArchiveRows(board: BasketballBoard): ArchivedRow[] {
   const now = new Date().toISOString();
+  const nowMs = Date.parse(board.fetchedAt || now);
   return board.games
     .map((g): ArchivedRow | null => {
-      const day = istDayOf(g.kickoff);
+      const day = sportsDayOf(g.kickoff);
       if (!day) return null;
+      const status = g.statusState || "pre";
       return {
         sport: "basketball",
         match_id: g.id,
@@ -223,11 +257,12 @@ export function basketballArchiveRows(board: BasketballBoard): ArchivedRow[] {
         kickoff: g.kickoff,
         home_team: g.home.name,
         away_team: g.away.name,
-        status_state: g.statusState || "pre",
-        home_score: null,
-        away_score: null,
-        home_ht_score: null,
-        away_ht_score: null,
+        status_state: status,
+        home_score: status === "in" || status === "post" ? g.homeScore ?? null : null,
+        away_score: status === "in" || status === "post" ? g.awayScore ?? null : null,
+        home_ht_score: status === "post" ? g.homeHtScore ?? null : null,
+        away_ht_score: status === "post" ? g.awayHtScore ?? null : null,
+        completed_at: completionStamp("basketball", g.kickoff, status, g.completedAt, Number.isFinite(nowMs) ? nowMs : Date.now()),
         tips_json: JSON.stringify(basketballGameTips(g, board.players)),
         players_json: null,
         tips_captured_at: board.fetchedAt || now,
@@ -239,35 +274,44 @@ export function basketballArchiveRows(board: BasketballBoard): ArchivedRow[] {
 
 const UPSERT_SQL = `INSERT INTO day_fixtures
   (sport, match_id, day_ist, league, league_short, kickoff, home_team, away_team, status_state,
+   home_score, away_score, home_ht_score, away_ht_score, completed_at,
    tips_json, tips_captured_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(sport, match_id, day_ist) DO UPDATE SET
   league = excluded.league,
   league_short = excluded.league_short,
   kickoff = excluded.kickoff,
   home_team = excluded.home_team,
   away_team = excluded.away_team,
+  status_state = CASE WHEN day_fixtures.status_state = 'post' THEN 'post' ELSE excluded.status_state END,
+  home_score = CASE WHEN day_fixtures.status_state = 'post' THEN day_fixtures.home_score ELSE COALESCE(excluded.home_score, day_fixtures.home_score) END,
+  away_score = CASE WHEN day_fixtures.status_state = 'post' THEN day_fixtures.away_score ELSE COALESCE(excluded.away_score, day_fixtures.away_score) END,
+  home_ht_score = CASE WHEN day_fixtures.status_state = 'post' THEN day_fixtures.home_ht_score ELSE COALESCE(excluded.home_ht_score, day_fixtures.home_ht_score) END,
+  away_ht_score = CASE WHEN day_fixtures.status_state = 'post' THEN day_fixtures.away_ht_score ELSE COALESCE(excluded.away_ht_score, day_fixtures.away_ht_score) END,
+  completed_at = COALESCE(day_fixtures.completed_at, excluded.completed_at),
   updated_at = excluded.updated_at`;
+
+function mergeArchiveRow(existing: ArchivedRow, row: ArchivedRow): ArchivedRow {
+  // Predictions are frozen forever; results and status advance until full time.
+  const frozenPost = existing.status_state === "post";
+  return {
+    ...row,
+    tips_json: existing.tips_json,
+    tips_captured_at: existing.tips_captured_at,
+    status_state: frozenPost ? "post" : row.status_state,
+    home_score: frozenPost ? existing.home_score : (row.home_score ?? existing.home_score),
+    away_score: frozenPost ? existing.away_score : (row.away_score ?? existing.away_score),
+    home_ht_score: frozenPost ? existing.home_ht_score : (row.home_ht_score ?? existing.home_ht_score),
+    away_ht_score: frozenPost ? existing.away_ht_score : (row.away_ht_score ?? existing.away_ht_score),
+    completed_at: existing.completed_at ?? row.completed_at,
+    players_json: existing.players_json ?? row.players_json,
+  };
+}
 
 function upsertMemory(row: ArchivedRow): void {
   const k = rowKey(row);
   const existing = memoryRows.get(k);
-  if (existing) {
-    // Predictions and results already captured for this match-day are frozen.
-    memoryRows.set(k, {
-      ...row,
-      tips_json: existing.tips_json,
-      tips_captured_at: existing.tips_captured_at,
-      status_state: existing.status_state === "post" ? "post" : row.status_state,
-      home_score: existing.home_score,
-      away_score: existing.away_score,
-      home_ht_score: existing.home_ht_score,
-      away_ht_score: existing.away_ht_score,
-      players_json: existing.players_json,
-    });
-  } else {
-    memoryRows.set(k, { ...row });
-  }
+  memoryRows.set(k, existing ? mergeArchiveRow(existing, row) : { ...row });
 }
 
 async function upsertRows(db: D1Like | null, rows: ArchivedRow[]): Promise<void> {
@@ -279,7 +323,8 @@ async function upsertRows(db: D1Like | null, rows: ArchivedRow[]): Promise<void>
   const stmts = rows.map((r) =>
     db.prepare(UPSERT_SQL).bind(
       r.sport, r.match_id, r.day_ist, r.league, r.league_short, r.kickoff, r.home_team, r.away_team,
-      r.status_state, r.tips_json, r.tips_captured_at, r.updated_at,
+      r.status_state, r.home_score, r.away_score, r.home_ht_score, r.away_ht_score, r.completed_at,
+      r.tips_json, r.tips_captured_at, r.updated_at,
     ),
   );
   await db.batch(stmts);
@@ -314,12 +359,37 @@ export async function queryArchivedRows(
   return { rows: res.results ?? [], storage: "d1" };
 }
 
+export async function queryArchivedRowsByRange(
+  startIso: string,
+  endIso: string,
+  opts: { sport?: DaySport | "all"; db?: D1Like | null } = {},
+): Promise<{ rows: ArchivedRow[]; storage: "d1" | "memory" }> {
+  const db = opts.db === undefined ? await resolveLedgerDb() : opts.db;
+  if (!db) {
+    const rows = [...memoryRows.values()]
+      .filter((r) =>
+        r.kickoff >= startIso && r.kickoff <= endIso &&
+        (!opts.sport || opts.sport === "all" || r.sport === opts.sport))
+      .sort((a, b) => a.kickoff.localeCompare(b.kickoff));
+    return { rows, storage: "memory" };
+  }
+  const sportFilter = opts.sport && opts.sport !== "all" ? " AND sport = ?" : "";
+  const sql = `SELECT * FROM day_fixtures WHERE kickoff >= ? AND kickoff <= ?${sportFilter} ORDER BY kickoff ASC`;
+  const stmt = opts.sport && opts.sport !== "all"
+    ? db.prepare(sql).bind(startIso, endIso, opts.sport)
+    : db.prepare(sql).bind(startIso, endIso);
+  const res = await stmt.all<ArchivedRow>();
+  return { rows: res.results ?? [], storage: "d1" };
+}
+
 const RESULT_UPDATE_SQL = `UPDATE day_fixtures SET
-  status_state = 'post', home_score = ?, away_score = ?, home_ht_score = ?, away_ht_score = ?,
+  status_state = 'post', home_score = ?, away_score = ?,
+  home_ht_score = COALESCE(?, home_ht_score), away_ht_score = COALESCE(?, away_ht_score),
+  completed_at = COALESCE(completed_at, ?),
   players_json = COALESCE(?, players_json), updated_at = ?
 WHERE sport = ? AND match_id = ? AND day_ist = ?`;
 
-async function updateResult(db: D1Like | null, row: ArchivedRow, r: MatchResult, now: string): Promise<void> {
+async function updateResult(db: D1Like | null, row: ArchivedRow, r: MatchResult, now: string, completedAt: string): Promise<void> {
   if (!db) {
     const k = rowKey(row);
     const cur = memoryRows.get(k);
@@ -329,9 +399,10 @@ async function updateResult(db: D1Like | null, row: ArchivedRow, r: MatchResult,
       status_state: "post",
       home_score: r.homeScore,
       away_score: r.awayScore,
-      home_ht_score: r.homeHtScore ?? null,
-      away_ht_score: r.awayHtScore ?? null,
-      players_json: r.players ? JSON.stringify(r.players) : cur.players_json,
+      home_ht_score: r.homeHtScore ?? cur.home_ht_score ?? null,
+      away_ht_score: r.awayHtScore ?? cur.away_ht_score ?? null,
+      completed_at: cur.completed_at ?? completedAt,
+      players_json: r.players && Object.keys(r.players).length ? JSON.stringify(r.players) : cur.players_json,
       updated_at: now,
     });
     return;
@@ -340,7 +411,7 @@ async function updateResult(db: D1Like | null, row: ArchivedRow, r: MatchResult,
     .prepare(RESULT_UPDATE_SQL)
     .bind(
       r.homeScore, r.awayScore, r.homeHtScore ?? null, r.awayHtScore ?? null,
-      r.players ? JSON.stringify(r.players) : null, now, row.sport, row.match_id, row.day_ist,
+      completedAt, r.players ? JSON.stringify(r.players) : null, now, row.sport, row.match_id, row.day_ist,
     )
     .run();
 }
@@ -351,22 +422,63 @@ async function updateResult(db: D1Like | null, row: ArchivedRow, r: MatchResult,
  */
 export async function refreshDayResults(
   dayIst: string,
-  opts: { sport?: DaySport | "all"; db?: D1Like | null } = {},
+  opts: { sport?: DaySport | "all"; db?: D1Like | null; now?: Date } = {},
 ): Promise<number> {
   const conn = opts.db === undefined ? await resolveLedgerDb() : opts.db;
   const { rows } = await queryArchivedRows(dayIst, { sport: opts.sport, db: conn });
   const cache = new Map<string, any>();
+  const now = opts.now ?? new Date();
+  const nowIso = now.toISOString();
   let updated = 0;
   for (const row of rows) {
-    if (row.status_state === "post" && row.home_score !== null && row.away_score !== null) continue;
     let tips: ArchivedTip[] = [];
     try { tips = JSON.parse(row.tips_json) as ArchivedTip[]; } catch { tips = []; }
+    let storedPlayers: Record<string, unknown> | null = null;
+    try { storedPlayers = row.players_json ? JSON.parse(row.players_json) : null; } catch { storedPlayers = null; }
+    const hasPlayers = Boolean(storedPlayers && Object.keys(storedPlayers).length);
     const needPlayers = tips.some((t) => Boolean(t.playerId));
-    const result = row.sport === "football"
+    const needBox = needPlayers && !hasPlayers;
+    const needHt = row.sport === "football"
+      && tips.some((t) => t.key.startsWith("ht_") || t.key.startsWith("htft_"))
+      && (row.home_ht_score === null || row.away_ht_score === null);
+    if (row.status_state === "post" && row.home_score !== null && row.away_score !== null && !needBox && !needHt) continue;
+    let result: MatchResult | null = row.sport === "football"
       ? await footballResult(row.league, row.match_id, row.kickoff, cache)
-      : await basketballResult(row.match_id, row.kickoff, needPlayers, cache);
+      : await basketballResult(row.match_id, row.kickoff, needBox, cache);
+    if (!result) {
+      const score = await statmuseMatchScore(row.sport, row.home_team, row.away_team, row.kickoff);
+      if (score) {
+        result = {
+          sport: row.sport,
+          matchId: row.match_id,
+          homeScore: score.homeScore,
+          awayScore: score.awayScore,
+          homeHtScore: row.home_ht_score,
+          awayHtScore: row.away_ht_score,
+        };
+      }
+    }
+    if (result && row.sport === "basketball" && needPlayers && (!result.players || Object.keys(result.players).length === 0)) {
+      const players: NonNullable<MatchResult["players"]> = {};
+      const filled = new Set<string>();
+      for (const t of tips) {
+        if (!t.playerId || filled.has(t.playerId)) continue;
+        filled.add(t.playerId);
+        const playerName = statmusePlayerNameFromLabel(t.label);
+        if (!playerName) continue;
+        const line = (await statmusePlayerLine(playerName, row.home_team, row.kickoff))
+          ?? (await statmusePlayerLine(playerName, row.away_team, row.kickoff));
+        if (!line) continue;
+        players[t.playerId] = { pts: line.pts, reb: line.reb, ast: line.ast, tpm: line.tpm ?? 0 };
+      }
+      if (Object.keys(players).length) result = { ...result, players };
+    }
     if (!result) continue;
-    await updateResult(conn, row, result, new Date().toISOString());
+    const kickoffMs = Date.parse(row.kickoff);
+    const completedAt = Number.isFinite(kickoffMs)
+      ? new Date(Math.min(now.getTime(), kickoffMs + matchDurationMs(row.sport))).toISOString()
+      : nowIso;
+    await updateResult(conn, row, result, nowIso, completedAt);
     updated++;
   }
   return updated;
@@ -413,6 +525,7 @@ export function rowToFixture(row: ArchivedRow): DayFixture {
             playerId: t.playerId ?? null,
             stat: (t.stat as any) ?? null,
             side: (t.side as any) ?? null,
+            selectionLabel: t.label,
           },
           result,
         );
@@ -420,11 +533,12 @@ export function rowToFixture(row: ArchivedRow): DayFixture {
         g = null;
       }
     }
+    const dnp = !g && Boolean(t.playerId) && Boolean(result?.players) && Object.keys(result?.players ?? {}).length > 0;
     return {
       ...t,
       outcome: g?.outcome ?? null,
-      outcomeLabel: g ? outcomeLabel(g.outcome) : null,
-      detail: g?.detail ?? null,
+      outcomeLabel: g ? outcomeLabel(g.outcome) : dnp ? "void" : null,
+      detail: g?.detail ?? (dnp ? "Did not play" : null),
       actualValue: g?.actualValue ?? null,
     };
   });
@@ -442,6 +556,7 @@ export function rowToFixture(row: ArchivedRow): DayFixture {
     awayScore: row.away_score,
     homeHtScore: row.home_ht_score,
     awayHtScore: row.away_ht_score,
+    completedAt: row.completed_at ?? null,
     tips: graded,
     archivedAt: row.updated_at,
   };
@@ -485,13 +600,21 @@ export async function backfillDayFromLedger(
 ): Promise<number> {
   const conn = opts.db === undefined ? await resolveLedgerDb() : opts.db;
   if (!conn) return 0;
+  if (!opts.sport || opts.sport === "all") {
+    // Check each sport on its own so one seeded archive cannot hide the other sport's backfill.
+    let seeded = 0;
+    for (const sport of ["football", "basketball"] as DaySport[]) {
+      seeded += await backfillDayFromLedger(dayIst, { sport, db: conn });
+    }
+    return seeded;
+  }
   const existing = await queryArchivedRows(dayIst, { sport: opts.sport, db: conn });
   if (existing.rows.length) return 0;
 
-  const start = `${shiftDay(dayIst, -1)}T18:30Z`; // 00:00 IST
-  const end = `${dayIst}T18:30Z`; // 24:00 IST
-  const sportSql = opts.sport && opts.sport !== "all" ? " AND sport = ?" : "";
-  const binds = opts.sport && opts.sport !== "all" ? [start, end, opts.sport] : [start, end];
+  const start = `${dayIst}T${SPORTS_DAY_CUTOFF_UTC}Z`; // 15:00 IST on dayIst
+  const end = `${shiftDay(dayIst, 1)}T${SPORTS_DAY_CUTOFF_UTC}Z`; // 15:00 IST the next day
+  const sportSql = " AND sport = ?";
+  const binds = [start, end, opts.sport];
   let rows: LedgerRow[] = [];
   try {
     const res = await conn
@@ -566,6 +689,7 @@ export async function backfillDayFromLedger(
       away_score: null,
       home_ht_score: null,
       away_ht_score: null,
+      completed_at: null,
       tips_json: JSON.stringify(tips),
       players_json: null,
       tips_captured_at: captured,

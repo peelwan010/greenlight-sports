@@ -16,8 +16,20 @@ import {
   type Prediction,
 } from "./ledger";
 import { listPredictions, pendingPredictions, recordPredictions, resetMemoryLedger, markSettled, type D1Like } from "./ledger-store";
-import { anyEspnStale, espnJson, resetEspnResilience } from "./espn";
-import { archiveFootballBoard, dayDates, footballFixtureTips, getArchivedDayBoard, istDayOf, rowToFixture, shiftDay } from "./day-archive";
+import { anyEspnStale, espnJson, istDateString, resetEspnResilience, utcDateString } from "./espn";
+import {
+  archiveFootballBoard,
+  dayDates,
+  footballArchiveRows,
+  footballFixtureTips,
+  getArchivedDayBoard,
+  istDayOf,
+  queryArchivedRowsByRange,
+  rowToFixture,
+  shiftDay,
+  sportsDayOf,
+} from "./day-archive";
+import { classifyMatch, splitDashboardWindow } from "./tab-window";
 
 const future = new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString();
 
@@ -147,6 +159,20 @@ describe("ledger grading", () => {
     expect(gradePrediction(row("basketball", "player:p1:tpm:over:2.5", { playerId: "p1", stat: "tpm", side: "over", line: 2.5 }), m)!.outcome).toBe(0);
     expect(gradePrediction(row("basketball", "player:p1:reb:under:8", { playerId: "p1", stat: "reb", side: "under", line: 8 }), m)!.outcome).toBe(0.5);
     expect(gradePrediction(row("basketball", "player:p2:pts:over:10.5", { playerId: "p2", stat: "pts", side: "over", line: 10.5 }), m)).toBeNull();
+    // Frozen board players use NBA.com ids while ESPN box scores use ESPN ids: fall back to the name in the label.
+    const byName = match("basketball", 110, 100, { players: { "name:nikola jokic": { pts: 26, reb: 8, ast: 6, tpm: 2 } } });
+    expect(
+      gradePrediction(
+        row("basketball", "player:nba-203999:pts:over:24.5", {
+          playerId: "nba-203999",
+          stat: "pts",
+          side: "over",
+          line: 24.5,
+          selectionLabel: "Nikola Jokić over 24.5 Points",
+        }),
+        byName,
+      )!.outcome,
+    ).toBe(1);
   });
 
   it("settles once: a settled row is never re-graded or overwritten", async () => {
@@ -524,15 +550,25 @@ describe("Rolling 3-day prediction archive", () => {
     }],
   }) as any;
 
-  it("uses IST calendar days for the rolling window", () => {
+  it("uses IST calendar days and a 15:00 IST sports-day cutoff for the rolling window", () => {
     // 18:29 UTC is 23:59 IST on the 19th; 18:30 UTC is 00:00 IST on the 20th.
     expect(istDayOf("2026-12-19T18:29:00Z")).toBe("2026-12-19");
     expect(istDayOf("2026-12-19T18:30:00Z")).toBe("2026-12-20");
     expect(shiftDay("2026-12-31", 1)).toBe("2027-01-01");
-    expect(dayDates(new Date("2026-12-19T18:30:00Z"))).toEqual({
+    // Sports day rolls over at 15:00 IST = 09:30 UTC, keeping NBA morning games with the previous day.
+    expect(sportsDayOf("2026-12-20T09:29:00Z")).toBe("2026-12-19"); // 14:59 IST
+    expect(sportsDayOf("2026-12-20T09:30:00Z")).toBe("2026-12-20"); // 15:00 IST
+    expect(sportsDayOf("2026-12-19T23:00:00Z")).toBe("2026-12-19"); // NBA 04:30 IST on the 20th -> 19th
+    expect(sportsDayOf("2026-12-19T20:00:00Z")).toBe("2026-12-19"); // football 01:30 IST on the 20th -> 19th
+    expect(dayDates(new Date("2026-12-20T12:00:00Z"))).toEqual({
       yesterday: "2026-12-19",
       today: "2026-12-20",
       tomorrow: "2026-12-21",
+    });
+    expect(dayDates(new Date("2026-12-20T09:29:00Z"))).toEqual({
+      yesterday: "2026-12-18",
+      today: "2026-12-19",
+      tomorrow: "2026-12-20",
     });
   });
 
@@ -544,17 +580,19 @@ describe("Rolling 3-day prediction archive", () => {
     // A later fetch for the same match must not replace the captured call.
     await archiveFootballBoard(boardWith("lean", kickoff), null);
 
-    const archived = await getArchivedDayBoard("yesterday", { db: null, now: new Date("2026-12-20T06:00:00Z") });
+    // 17:30 IST on the 20th: the sports day has rolled over to the 20th.
+    const afterCutoff = new Date("2026-12-20T12:00:00Z");
+    const archived = await getArchivedDayBoard("yesterday", { db: null, now: afterCutoff });
     expect(archived.dayIst).toBe("2026-12-19");
     expect(archived.fixtures).toHaveLength(1);
     expect(archived.fixtures[0].tips.map((t) => t.verdict)).toEqual(["green", "neutral"]);
     expect(archived.fixtures[0].statusState).toBe("pre");
 
     // After the date rolls to the 20th, the 20th's own today tab starts empty.
-    const rolledToday = await getArchivedDayBoard("today", { db: null, now: new Date("2026-12-20T06:00:00Z") });
+    const rolledToday = await getArchivedDayBoard("today", { db: null, now: afterCutoff });
     expect(rolledToday.fixtures).toHaveLength(0);
     // The 19th's row still comes back frozen as yesterday on the 20th.
-    const afterRoll = await getArchivedDayBoard("yesterday", { db: null, now: new Date("2026-12-20T06:00:00Z") });
+    const afterRoll = await getArchivedDayBoard("yesterday", { db: null, now: afterCutoff });
     expect(afterRoll.fixtures[0].tips.map((t) => t.key)).toEqual(["home", "over25"]);
   });
 
@@ -585,5 +623,179 @@ describe("Rolling 3-day prediction archive", () => {
     const fx = rowToFixture(row);
     expect(fx.tips.map((t) => t.outcome)).toEqual([1, 1, 1]);
     expect(fx.tips.map((t) => t.outcomeLabel)).toEqual(["win", "win", "win"]);
+  });
+});
+
+describe("Rolling IST dashboard windows", () => {
+  const now = new Date("2026-12-20T12:00:00Z"); // 17:30 IST
+  const nowMs = now.getTime();
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  it("formats ESPN scoreboard dates on the IST calendar day, not the UTC day", () => {
+    // 18:29 UTC is 23:59 IST on 19 Dec; 18:30 UTC is 00:00 IST on 20 Dec.
+    expect(istDateString(0, new Date("2026-12-19T18:29:00Z"))).toBe("20261219");
+    expect(istDateString(0, new Date("2026-12-19T18:30:00Z"))).toBe("20261220");
+    expect(istDateString(-1, new Date("2026-12-19T18:30:00Z"))).toBe("20261219");
+    expect(istDateString(1, new Date("2026-12-19T18:29:00Z"))).toBe("20261220");
+    expect(utcDateString(0, new Date("2026-12-19T18:30:00Z"))).toBe("20261219");
+  });
+
+  it("applies exact Finished, Today/Live and Upcoming boundaries", () => {
+    const match = (over: Record<string, unknown>) => ({
+      id: "m", sport: "football" as const, statusState: "pre", kickoff: iso(nowMs), ...over,
+    });
+    // Finished: completed within the previous 24h, inclusive of exactly 24h.
+    expect(classifyMatch(match({ statusState: "post", kickoff: iso(nowMs - 26 * 3600_000) }), now)).toBe("finished");
+    expect(classifyMatch(match({ statusState: "post", kickoff: iso(nowMs - 26 * 3600_000 - 1) }), now)).toBe("history");
+    expect(
+      classifyMatch(match({ statusState: "post", kickoff: iso(nowMs - 30 * 3600_000), completedAt: iso(nowMs - 24 * 3600_000) }), now),
+    ).toBe("finished");
+    expect(
+      classifyMatch(match({ statusState: "post", kickoff: iso(nowMs - 30 * 3600_000), completedAt: iso(nowMs - 24 * 3600_000 - 1) }), now),
+    ).toBe("history");
+    // Live: state in, or started inside the playing-time grace window.
+    expect(classifyMatch(match({ statusState: "in", kickoff: iso(nowMs - 3600_000) }), now)).toBe("live");
+    expect(classifyMatch(match({ statusState: "pre", kickoff: iso(nowMs) }), now)).toBe("live");
+    expect(classifyMatch(match({ statusState: "pre", kickoff: iso(nowMs - 3.5 * 3600_000) }), now)).toBe("stale");
+    // Today/Live upcoming: kickoff within the next 12 hours, inclusive at 12h.
+    expect(classifyMatch(match({ kickoff: iso(nowMs + 12 * 3600_000) }), now)).toBe("today");
+    expect(classifyMatch(match({ kickoff: iso(nowMs + 12 * 3600_000 + 1) }), now)).toBe("upcoming");
+    // Upcoming: more than 12h and up to exactly 24h.
+    expect(classifyMatch(match({ kickoff: iso(nowMs + 24 * 3600_000) }), now)).toBe("upcoming");
+    expect(classifyMatch(match({ kickoff: iso(nowMs + 24 * 3600_000 + 1) }), now)).toBe("future");
+  });
+
+  it("uses identical time windows for football and basketball", () => {
+    const post = (sport: "football" | "basketball", kickoffMs: number) => ({
+      id: "m", sport, statusState: "post", kickoff: iso(kickoffMs),
+    });
+    // Football lasts ~2h, basketball ~2.5h when no explicit completion time is stored.
+    expect(classifyMatch(post("basketball", nowMs - 26.5 * 3600_000), now)).toBe("finished");
+    expect(classifyMatch(post("football", nowMs - 26.5 * 3600_000), now)).toBe("history");
+    // Kickoff window is identical for both sports.
+    for (const sport of ["football", "basketball"] as const) {
+      expect(classifyMatch({ sport, statusState: "pre", kickoff: iso(nowMs + 11.9 * 3600_000) }, now)).toBe("today");
+      expect(classifyMatch({ sport, statusState: "pre", kickoff: iso(nowMs + 13 * 3600_000) }, now)).toBe("upcoming");
+      expect(classifyMatch({ sport, statusState: "post", kickoff: iso(nowMs - 20 * 3600_000) }, now)).toBe("finished");
+    }
+  });
+
+  it("splits into three tabs with live first and no duplicate matches", () => {
+    const items = [
+      { id: "later", sport: "football" as const, statusState: "pre", kickoff: iso(nowMs + 18 * 3600_000) },
+      { id: "soon-b", sport: "football" as const, statusState: "pre", kickoff: iso(nowMs + 5 * 3600_000) },
+      { id: "soon-a", sport: "football" as const, statusState: "pre", kickoff: iso(nowMs + 1 * 3600_000) },
+      { id: "live-1", sport: "football" as const, statusState: "in", kickoff: iso(nowMs - 30 * 60_000) },
+      { id: "dup", sport: "football" as const, statusState: "pre", kickoff: iso(nowMs + 2 * 3600_000) },
+      { id: "dup", sport: "football" as const, statusState: "post", kickoff: iso(nowMs - 3 * 3600_000), completedAt: iso(nowMs - 3600_000) },
+      { id: "done", sport: "football" as const, statusState: "post", kickoff: iso(nowMs - 5 * 3600_000), completedAt: iso(nowMs - 3 * 3600_000) },
+    ];
+    const split = splitDashboardWindow(items, now);
+    expect(split.finished.map((m) => m.id).sort()).toEqual(["done", "dup"]);
+    expect(split.live.map((m) => m.id)).toEqual(["live-1"]);
+    expect(split.today.map((m) => m.id)).toEqual(["soon-a", "soon-b"]);
+    expect(split.upcoming.map((m) => m.id)).toEqual(["later"]);
+    const placed = [...split.finished, ...split.live, ...split.today, ...split.upcoming].map((m) => m.id);
+    expect(new Set(placed).size).toBe(placed.length);
+    expect(split.counts).toEqual({ finished: 2, today: 3, upcoming: 1 });
+  });
+
+  it("moves a live match to Finished at full time, preserving the original prediction and older history", async () => {
+    const kickoff = "2026-12-20T10:00:00Z";
+    const baseFixture = (statusState: string, homeScore: number | null, awayScore: number | null) => ({
+      id: "win-live-finish",
+      league: "eng.1",
+      leagueShort: "Premier League",
+      kickoff,
+      statusState,
+      homeScore,
+      awayScore,
+      home: { name: "Arsenal" },
+      away: { name: "Chelsea" },
+      topPicks: [{ key: "home" }, { key: "over25" }],
+      marketGap: null,
+      markets: [
+        { key: "home", group: "Match result", label: "Arsenal to win", prob: 0.58, verdict: "green", odds: 2.1, american: "+110", bestOdds: 2.1 },
+        { key: "away", group: "Match result", label: "Chelsea to win", prob: 0.2, verdict: "avoid", odds: 3.8, american: "+280", bestOdds: 3.8 },
+        { key: "over25", group: "Totals", label: "Over 2.5 goals", prob: 0.52, verdict: "lean", odds: 1.95, american: "-105", bestOdds: 1.95 },
+      ],
+    });
+    await archiveFootballBoard({
+      fetchedAt: "2026-12-20T11:00:00Z",
+      fixtures: [baseFixture("in", 1, 0)],
+    } as any, null);
+
+    const liveNow = new Date("2026-12-20T11:30:00Z");
+    const liveRows = await queryArchivedRowsByRange("2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z", { sport: "football", db: null });
+    const liveRow = liveRows.rows.find((r) => r.match_id === "win-live-finish")!;
+    expect(liveRow.status_state).toBe("in");
+    const liveSplit = splitDashboardWindow(
+      liveRows.rows.map((r) => ({ ...rowToFixture(r), sport: "football" as const })),
+      liveNow,
+    );
+    expect(liveSplit.live.map((f) => f.id)).toContain("win-live-finish");
+    expect(liveSplit.finished.map((f) => f.id)).not.toContain("win-live-finish");
+
+    // Same match reaches full time; a later board fetch changes the call, but the archive must keep the original.
+    const postFixture = baseFixture("post", 2, 1);
+    postFixture.markets[0].prob = 0.44;
+    postFixture.markets[0].verdict = "trap";
+    await archiveFootballBoard({
+      fetchedAt: "2026-12-20T12:05:00Z",
+      fixtures: [postFixture],
+    } as any, null);
+
+    const postRows = await queryArchivedRowsByRange("2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z", { sport: "football", db: null });
+    const postRow = postRows.rows.find((r) => r.match_id === "win-live-finish")!;
+    expect(postRow.status_state).toBe("post");
+    expect(postRow.home_score).toBe(2);
+    expect(postRow.away_score).toBe(1);
+    expect(postRow.completed_at).toBe("2026-12-20T12:00:00.000Z");
+    const tips = JSON.parse(postRow.tips_json);
+    expect(tips.map((t: any) => t.verdict)).toEqual(["green", "lean"]);
+    expect(tips[0].prob).toBe(0.58);
+
+    const finishedNow = new Date("2026-12-20T12:05:00Z");
+    const finishedSplit = splitDashboardWindow(
+      postRows.rows.map((r) => ({ ...rowToFixture(r), sport: "football" as const })),
+      finishedNow,
+    );
+    const finishedFixture = finishedSplit.finished.find((f) => f.id === "win-live-finish")!;
+    expect(finishedFixture.tips.map((t) => t.outcomeLabel)).toEqual(["win", "win"]);
+    expect(finishedSplit.live.map((f) => f.id)).not.toContain("win-live-finish");
+    expect(finishedSplit.today.map((f) => f.id)).not.toContain("win-live-finish");
+    expect(finishedSplit.upcoming.map((f) => f.id)).not.toContain("win-live-finish");
+
+    // Exactly 24h after completion it is still Finished; one millisecond later it leaves the tab.
+    const at24h = splitDashboardWindow(
+      postRows.rows.map((r) => ({ ...rowToFixture(r), sport: "football" as const })),
+      new Date("2026-12-21T12:00:00Z"),
+    );
+    expect(at24h.finished.map((f) => f.id)).toContain("win-live-finish");
+    const past24h = splitDashboardWindow(
+      postRows.rows.map((r) => ({ ...rowToFixture(r), sport: "football" as const })),
+      new Date("2026-12-21T12:00:00.001Z"),
+    );
+    expect(past24h.finished.map((f) => f.id)).not.toContain("win-live-finish");
+
+    // History stays in the permanent archive after it leaves Finished.
+    const historical = await queryArchivedRowsByRange("2026-12-20T00:00:00Z", "2026-12-21T00:00:00Z", { sport: "football", db: null });
+    const kept = historical.rows.find((r) => r.match_id === "win-live-finish")!;
+    expect(JSON.parse(kept.tips_json).map((t: any) => t.verdict)).toEqual(["green", "lean"]);
+    expect(kept.home_score).toBe(2);
+  });
+
+  it("exports football archive rows with scores and completion time for finished matches", () => {
+    const rows = footballArchiveRows({
+      fetchedAt: "2026-12-20T12:05:00Z",
+      fixtures: [{
+        id: "row-1", league: "eng.1", leagueShort: "Premier League", kickoff: "2026-12-20T10:00:00Z",
+        statusState: "post", homeScore: 1, awayScore: 1, home: { name: "A" }, away: { name: "B" },
+        topPicks: [], marketGap: null, markets: [],
+      }],
+    } as any);
+    expect(rows[0].home_score).toBe(1);
+    expect(rows[0].away_score).toBe(1);
+    expect(rows[0].completed_at).toBe("2026-12-20T12:00:00.000Z");
   });
 });

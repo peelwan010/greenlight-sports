@@ -38,19 +38,18 @@ function LogoMark({ size = 36 }: { size?: number }) {
 
 function Logo() {
   return (
-    <Link href="/" prefetch={false} className="flex items-center gap-2.5 shrink-0 group">
+    <Link href="/" prefetch={false} aria-label="GreenLight home" className="flex items-center gap-2.5 shrink-0 group">
       <span className="relative flex items-center justify-center drop-shadow-[0_0_14px_rgba(74,222,128,0.28)] transition-transform duration-200 group-hover:-translate-y-px">
         <LogoMark />
       </span>
-      <span className="leading-none">
-        <span className="block font-mono text-[18px] font-extrabold tracking-[-0.02em] text-[#f4f7fa]">
-          Green<span className="text-[#4ade80]">Light</span>
+      <span className="flex flex-col gap-1.5 leading-none">
+        <span className="block font-mono text-[18px] font-extrabold leading-5 tracking-[-0.02em] text-[var(--heading)]">
+          Green<span className="text-[var(--accent)]">Light</span>
         </span>
-        <span className="mt-1 block text-[9px] font-bold uppercase tracking-[0.26em] text-[#8b96a1]">
+        <span className="block text-[9px] font-bold uppercase tracking-[0.26em] text-[var(--muted)]">
           Connect the dots
         </span>
       </span>
-      <span className="sr-only"> home</span>
     </Link>
   );
 }
@@ -59,7 +58,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   return (
     <div className="min-h-screen flex flex-col">
-      <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#0e1116]/85 backdrop-blur-xl">
+      <header className="relative z-40 border-b border-white/[0.07] bg-[var(--bg)]/85 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl flex-col gap-2.5 px-4 py-3 sm:px-6 md:flex-row md:items-center md:justify-between md:gap-4">
           <Logo />
           <nav aria-label="Main" className="grid w-full grid-cols-5 gap-0.5 md:flex md:w-auto md:flex-wrap md:items-center md:justify-end md:gap-1">
@@ -72,12 +71,12 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                   prefetch={false}
                   className={`inline-flex min-h-11 items-center justify-center rounded-[4px] px-0.5 py-2 text-center text-[11px] font-semibold leading-tight transition-colors sm:px-2 sm:text-[12px] md:min-h-9 md:px-3.5 md:text-[13px] ${
                     active
-                      ? "bg-[#4ade80] text-[#0c1210]"
-                      : "text-[#9aa5b1] hover:bg-white/[0.06] hover:text-white"
+                      ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                      : "text-[var(--muted)] hover:bg-white/[0.06] hover:text-[var(--heading)]"
                   }`}
                 >
                   {item.liveDot && (
-                    <span className={`live-dot mr-1.5 inline-block h-1.5 w-1.5 rounded-full ${active ? "bg-[#0c1210]" : "bg-[#ff4d5a]"}`} aria-hidden="true" />
+                    <span className={`live-dot mr-1.5 inline-block h-1.5 w-1.5 rounded-full ${active ? "bg-[var(--on-accent)]" : "bg-[var(--live)]"}`} aria-hidden="true" />
                   )}
                   {item.shortLabel ? (
                     <>
@@ -100,17 +99,17 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
             <div className="max-w-xl">
-              <p className="text-sm font-semibold text-white">GreenLight is an analytics tool, not a bookmaker or a tipster.</p>
-              <p className="mt-1.5 text-[13px] leading-relaxed text-[#9aa5b1]">
+              <p className="text-sm font-semibold text-[var(--heading)]">GreenLight is an analytics tool, not a bookmaker or a tipster.</p>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--muted)]">
                 &ldquo;Likely&rdquo; means the model gives it a higher probability based on data — it is never a guarantee. Odds move, lineups change, and variance is
                 real. Only stake what you can afford to lose. 18+.
               </p>
             </div>
-            <div className="text-[12px] leading-relaxed text-[#7e8993] md:text-right">
+            <div className="text-[12px] leading-relaxed text-[var(--faint)] md:text-right">
               <p>Live fixtures &amp; odds: ESPN public feed (DraftKings prices)</p>
               <p>History: openfootball · EPL closing-odds archive · FanDuel logs</p>
               <p>Team news: ESPN injury reports, roster flags &amp; confirmed lineups</p>
-              <p className="mt-1 text-[#9aa5b1]">Model outputs are probabilistic estimates, refreshed on demand.</p>
+              <p className="mt-1 text-[var(--muted)]">Model outputs are probabilistic estimates, refreshed on demand.</p>
             </div>
           </div>
         </div>

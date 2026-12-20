@@ -464,9 +464,28 @@ function gradeBasketballMarket(key: string, line: number | null, r: MatchResult)
   return null;
 }
 
-function gradeProp(p: Pick<Prediction, "playerId" | "stat" | "side" | "line">, r: MatchResult): Grade | null {
+/** Lowercase, unaccented letters/digits only, so board and box-score spellings match. */
+export function normalizePlayerName(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function propPlayerName(label: string | null | undefined): string {
+  const m = label?.match(/^(.+?) (?:over|under) /i);
+  return m ? normalizePlayerName(m[1]) : "";
+}
+
+function gradeProp(
+  p: Pick<Prediction, "playerId" | "stat" | "side" | "line"> & { selectionLabel?: string | null },
+  r: MatchResult,
+): Grade | null {
   if (!p.playerId || !p.stat || !p.side || p.line === null) return null;
-  const s = r.players?.[p.playerId];
+  const name = propPlayerName(p.selectionLabel);
+  const s = r.players?.[p.playerId] ?? (name ? r.players?.[`name:${name}`] : undefined);
   if (!s) return null;
   const value = p.stat === "pts" ? s.pts : p.stat === "reb" ? s.reb : p.stat === "ast" ? s.ast : p.stat === "tpm" ? s.tpm : s.pts + s.reb + s.ast;
   const outcome = settleOverUnder(value, p.line, p.side as "over" | "under");
@@ -477,7 +496,7 @@ function gradeProp(p: Pick<Prediction, "playerId" | "stat" | "side" | "line">, r
 }
 
 /** Grade one stored prediction against a finished match. Returns null when the data is not enough. */
-export function gradePrediction(p: Pick<Prediction, "sport" | "selectionKey" | "line" | "playerId" | "stat" | "side">, r: MatchResult): Grade | null {
+export function gradePrediction(p: Pick<Prediction, "sport" | "selectionKey" | "line" | "playerId" | "stat" | "side"> & { selectionLabel?: string | null }, r: MatchResult): Grade | null {
   if (p.sport === "football") return gradeFootballMarket(p.selectionKey, r);
   if (p.playerId) return gradeProp(p, r);
   return gradeBasketballMarket(p.selectionKey, p.line, r);

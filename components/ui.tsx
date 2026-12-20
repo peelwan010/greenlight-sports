@@ -8,8 +8,8 @@ const PALETTE = [
   ["#3a1e2a", "#ff9db0"],
   ["#2b2440", "#c9b3ff"],
   ["#1f3b3b", "#7de3d4"],
-  ["#37404e", "#c2ced6"],
-  ["#1a3324", "#9df0b8"],
+  ["#37404e", "var(--ink)"],
+  ["#1a3324", "var(--accent)"],
 ];
 
 function hashStr(s: string): number {
@@ -73,7 +73,7 @@ export function ConsistencyBar({ value, showValue = true }: { value: number; sho
       <div className="h-1.5 w-16 overflow-hidden rounded-full bg-white/[0.08]">
         <div className="h-full rounded-full" style={{ width: `${v}%`, background: color }} />
       </div>
-      {showValue && <span className="mono text-[11px] text-[#a9aeb5]">{Math.round(v)}</span>}
+      {showValue && <span className="mono text-[11px] text-[var(--muted)]">{Math.round(v)}</span>}
     </div>
   );
 }
@@ -90,14 +90,14 @@ export function Stat({
   accent?: "lime" | "blue" | "amber" | "red" | "none";
 }) {
   const color =
-    accent === "lime" ? "#4ade80" : accent === "blue" ? "#8fd0ff" : accent === "amber" ? "#f8c35b" : accent === "red" ? "#ff9da8" : undefined;
+    accent === "lime" ? "#4ade80" : accent === "blue" ? "#8fd0ff" : accent === "amber" ? "#f8c35b" : accent === "red" ? "var(--red)" : undefined;
   return (
     <div className="min-w-0">
       <div className="label">{label}</div>
       <div className="mono mt-1 text-[20px] font-semibold leading-none sm:text-[22px]" style={{ color }}>
         {value}
       </div>
-      {sub ? <div className="mt-1.5 text-[12px] leading-snug text-[#7e8993]">{sub}</div> : null}
+      {sub ? <div className="mt-1.5 text-[12px] leading-snug text-[var(--faint)]">{sub}</div> : null}
     </div>
   );
 }
@@ -121,7 +121,7 @@ export function Sparkbars({ values, line, height = 44 }: { values: number[]; lin
             y={height - h - 1}
             height={h}
             rx="1.2"
-            fill={v > line ? "#4ade80" : "#5c666f"}
+            fill={v > line ? "#4ade80" : "var(--faint)"}
             opacity={v > line ? 0.95 : 0.85}
           />
         );
@@ -145,8 +145,8 @@ export function SectionHead({
     <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
         {eyebrow ? <div className="label mb-1.5">{eyebrow}</div> : null}
-        <h2 className="text-[19px] font-bold tracking-tight text-white sm:text-[22px]">{title}</h2>
-        {sub ? <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-[#a9aeb5]">{sub}</p> : null}
+        <h2 className="text-[19px] font-bold tracking-tight text-[var(--heading)] sm:text-[22px]">{title}</h2>
+        {sub ? <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-[var(--muted)]">{sub}</p> : null}
       </div>
       {right}
     </div>
@@ -158,8 +158,8 @@ export function EdgePill({ edge }: { edge: number | null | undefined }) {
   const pts = edge * 100;
   return (
     <span
-      className="mono inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
-      style={{ color: "#b6bec9", background: "rgba(255,255,255,0.06)" }}
+      className="mono inline-flex items-center rounded-[4px] px-1.5 py-0.5 text-[11px] font-semibold"
+      style={{ color: "var(--ink)", background: "rgba(255,255,255,0.06)" }}
       title="Model probability minus the market-implied probability. Disagreement with the market is not a proven betting edge."
     >
       {pts >= 0 ? "+" : ""}
@@ -173,7 +173,7 @@ export function DotList({ items, tone = "lime" }: { items: string[]; tone?: "lim
   return (
     <ul className="space-y-2.5">
       {items.map((t, i) => (
-        <li key={i} className="flex gap-2.5 text-[13px] leading-relaxed text-[#c2ced6]">
+        <li key={i} className="flex gap-2.5 text-[13px] leading-relaxed text-[var(--ink)]">
           <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: c }} />
           <span>{t}</span>
         </li>

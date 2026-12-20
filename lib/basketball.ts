@@ -1,5 +1,6 @@
 import { basketballData } from "./data";
-import { ESPN_BASE, espnJson, parseCompetitors, parseEspnOdds, utcDateString, type ParsedOdds } from "./espn";
+import { ESPN_BASE, espnJson, istDateString, parseCompetitors, parseEspnOdds, type ParsedOdds } from "./espn";
+import { BBALL_DURATION_MS, FINISHED_WINDOW_MS } from "./tab-window";
 import { clamp, mean, phi, stdev, weightedMean } from "./math";
 import { pct, type Verdict } from "./format";
 import type { Selection } from "./football";
@@ -109,6 +110,11 @@ export interface BballGame {
   kickoff: string;
   status: string;
   statusState: string;
+  homeScore?: number | null;
+  awayScore?: number | null;
+  homeHtScore?: number | null;
+  awayHtScore?: number | null;
+  completedAt?: string | null;
   home: BballTeamSide;
   away: BballTeamSide;
   predHome: number;
@@ -420,14 +426,17 @@ function teamSide(abbrRaw: string, teamObj: any, data: any): BballTeamSide {
   return { abbr, name, short, elo: t.elo, off: t.off, def: t.def, pace: t.pace, season: t.season, last10: t.last10 ?? [] };
 }
 
-export async function getBasketballBoard(opts: { force?: boolean; days?: number } = {}): Promise<BasketballBoard> {
+export async function getBasketballBoard(opts: { force?: boolean; days?: number; now?: Date } = {}): Promise<BasketballBoard> {
   const data = basketballData();
   const days = opts.days ?? 3;
+  const now = opts.now ?? new Date();
+  const nowMs = now.getTime();
   const events: any[] = [];
   const seen = new Set<string>();
   let live = false;
-  for (let d = 0; d < days; d++) {
-    const day = await espnJson(`${ESPN_BASE}/basketball/nba/scoreboard?dates=${utcDateString(d)}`, opts.force);
+  // Start at yesterday's IST date so games finishing inside the previous 24 hours are picked up.
+  for (let d = -1; d < days; d++) {
+    const day = await espnJson(`${ESPN_BASE}/basketball/nba/scoreboard?dates=${istDateString(d, now)}`, opts.force);
     if (!day) continue;
     live = true;
     for (const ev of day.events ?? []) {
@@ -446,10 +455,16 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number 
     if (!comp) continue;
     const st = ev.status?.type ?? comp.status?.type ?? {};
     const state = String(st.state ?? "pre");
-    if (state === "post" || state === "in") continue;
     const kickoffMs = Date.parse(ev.date ?? "");
-    const nowMs = Date.now();
-    if (!Number.isFinite(kickoffMs) || kickoffMs <= nowMs || kickoffMs > nowMs + 2 * 24 * 3600 * 1000) continue;
+    if (!Number.isFinite(kickoffMs)) continue;
+    if (state === "post") {
+      if (kickoffMs + BBALL_DURATION_MS < nowMs - FINISHED_WINDOW_MS) continue;
+      if (kickoffMs > nowMs + 5 * 60 * 1000) continue;
+    } else if (state === "in") {
+      if (kickoffMs < nowMs - 8 * 3600 * 1000) continue;
+    } else if (kickoffMs <= nowMs || kickoffMs > nowMs + 2 * 24 * 3600 * 1000) {
+      continue;
+    }
     const { home: hc, away: ac } = parseCompetitors(comp);
     if (!hc || !ac) continue;
     const home = teamSide(hc.team?.abbreviation ?? "", hc.team, data);
@@ -461,7 +476,9 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number 
 
     const lg = data.league;
     const kickoff = ev.date ?? comp.date ?? new Date().toISOString();
-    const summary = await espnJson(`${ESPN_BASE}/basketball/nba/summary?event=${ev.id}`, opts.force).catch(() => null);
+    const summary = state === "pre"
+      ? await espnJson(`${ESPN_BASE}/basketball/nba/summary?event=${ev.id}`, opts.force).catch(() => null)
+      : null;
     const intel = buildBasketballIntel({
       summary,
       home: { abbr: home.abbr, teamId: hc.team?.id ? String(hc.team.id) : null },
@@ -594,9 +611,18 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number 
     risks.push("Injury adjustments are estimates: replacement-level scoring is credited from each team's recent rotation data, not a full lineup simulation.");
     if (home.missing || away.missing) risks.push("One team is missing from the ratings dataset; league-average defaults are used.");
 
+    const hs = Number(hc.score);
+    const as = Number(ac.score);
+    const hasScore = (state === "in" || state === "post") && hc.score !== undefined && ac.score !== undefined && Number.isFinite(hs) && Number.isFinite(as);
     games.push({
       id: String(ev.id), kickoff: ev.date ?? new Date().toISOString(),
-      status: String(state === "in" ? "LIVE" : (st.detail ?? "Scheduled")), statusState: state,
+      status: String(state === "in" ? (hasScore ? `LIVE ${hs}-${as}` : "LIVE") : state === "post" ? (hasScore ? `FT ${hs}-${as}` : "FT") : (st.detail ?? "Scheduled")),
+      statusState: state,
+      homeScore: hasScore ? hs : null,
+      awayScore: hasScore ? as : null,
+      homeHtScore: null,
+      awayHtScore: null,
+      completedAt: state === "post" ? new Date(Math.min(nowMs, kickoffMs + BBALL_DURATION_MS)).toISOString() : null,
       home, away, predHome, predAway, predTotal, predMargin, homeWin, odds, markets, topPicks, dots, risks, bestEdge, marketGap, intel,
       availabilityShift: {
         home: Math.round((rawPredHome - predHome) * 10) / 10,
@@ -719,7 +745,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number 
   connections.splice(6);
 
   const board: BasketballBoard = {
-    fetchedAt: new Date().toISOString(),
+    fetchedAt: now.toISOString(),
     ratingsThrough: data.ratingsThrough,
     games, players, topPicks, lottery, gapEdges, connections,
     live,

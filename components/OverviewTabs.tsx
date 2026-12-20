@@ -1,0 +1,541 @@
+"use client";
+
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import Link from "next/link";
+import { RefreshCw } from "lucide-react";
+import type { OverviewDashboard } from "@/lib/dashboard-window";
+import type { Fixture, FootballBoard } from "@/lib/football";
+import type { BasketballBoard, BballGame, PropPick } from "@/lib/basketball";
+import { formatKickoff, formatTimeIST, pct } from "@/lib/format";
+import { ProbBar, SectionHead, VerdictPill } from "@/components/ui";
+import type { Decision, Opportunity } from "@/lib/decision";
+import { FinishedPanel } from "./DashboardTabs";
+
+type TabKey = "finished" | "today" | "upcoming";
+
+const TABS: { key: TabKey; label: string; hint: string }[] = [
+  { key: "finished", label: "Finished", hint: "Completed in the last 24 hours (IST)" },
+  { key: "today", label: "Today / Live", hint: "Live first, then starting within 12 hours (IST)" },
+  { key: "upcoming", label: "Upcoming", hint: "Starting in 12–24 hours (IST)" },
+];
+
+const DECISION_CLASS: Record<Decision, string> = {
+  BET: "pill pill-green",
+  LEAN: "pill pill-lean",
+  "NO BET": "pill pill-neutral",
+};
+
+function DecisionPill({ d }: { d: Decision }) {
+  return <span className={DECISION_CLASS[d]}>{d}</span>;
+}
+
+function OpportunityCard({ o }: { o: Opportunity }) {
+  const when = o.kickoff ? formatKickoff(o.kickoff) : "Today";
+  return (
+    <div className="card p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="label">{o.sport === "football" ? "Football" : "Basketball"} · {o.league}</span>
+          <span className="mono text-[11px] text-[var(--muted)]">{when}</span>
+        </div>
+        <DecisionPill d={o.decision} />
+      </div>
+      <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <div className="text-[14.5px] font-semibold text-[var(--heading)]">
+          {o.player ? `${o.player} · ${o.match}` : o.match}
+        </div>
+        <div className="text-[12.5px] font-semibold text-[var(--ink)]">{o.market}: {o.selection}</div>
+      </div>
+      <div className="mt-4 grid grid-cols-2 gap-3 text-[12px] sm:grid-cols-4">
+        <div>
+          <div className="label !text-[10px]">Price (best)</div>
+          <div className="mono text-[var(--heading)]">{o.odds !== null ? o.odds.toFixed(2) : "No price"}{o.provider ? <span className="ml-1 text-[10px] text-[var(--faint)]">{o.provider}</span> : null}</div>
+        </div>
+        <div>
+          <div className="label !text-[10px]">Fair odds</div>
+          <div className="mono text-[var(--heading)]">{o.fairOdds !== null ? o.fairOdds.toFixed(2) : "—"}</div>
+        </div>
+        <div>
+          <div className="label !text-[10px]">Fair probability</div>
+          <div className="mono text-[var(--heading)]">{pct(o.fairProb)}</div>
+        </div>
+        <div>
+          <div className="label !text-[10px]">Reliability</div>
+          <div className="mono text-[var(--heading)]">{o.reliability.level}{o.reliability.n ? ` (n=${o.reliability.n})` : ""}</div>
+        </div>
+      </div>
+      {o.injuryStatus || o.gapLift ? (
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[var(--muted)]">
+          {o.injuryStatus ? <span>Injury: {o.injuryStatus}</span> : null}
+          {o.gapLift ? <span>Gap lift ×{o.gapLift.toFixed(2)} (not priced)</span> : null}
+        </div>
+      ) : null}
+      {o.reasons.length > 0 ? (
+        <ul className="mt-2 grid gap-0.5 text-[12px] leading-relaxed text-[var(--ink)]">
+          {o.reasons.slice(0, 3).map((r) => <li key={r}>· {r}</li>)}
+        </ul>
+      ) : null}
+      {o.risks.length > 0 ? (
+        <ul className="mt-1 grid gap-0.5 text-[12px] leading-relaxed text-[var(--amber)]">
+          {o.risks.slice(0, 3).map((r) => <li key={r}>! {r}</li>)}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+function Dashboard({ opportunities, football, basketball, stale, models }: {
+  opportunities: Opportunity[];
+  football: FootballBoard | null;
+  basketball: BasketballBoard | null;
+  stale: boolean;
+  models: { football: string; basketball: string };
+}) {
+  const bettable = opportunities.filter((o) => o.decision === "BET");
+  const leans = opportunities.filter((o) => o.decision === "LEAN");
+  const [statusOpen, setStatusOpen] = useState(false);
+
+  return (
+    <>
+      <section className="mt-2" aria-label="Top picks">
+        <SectionHead
+          eyebrow="Betting desk"
+          title="Top picks"
+          sub="The best value and highest-confidence selections, ranked by probability calibration, historical reliability and data quality."
+        />
+        {opportunities.length === 0 ? (
+          <p className="card-soft p-5 text-[13px] text-[var(--muted)]">No selections available yet. Live feeds may still be loading — refresh in a moment.</p>
+        ) : bettable.length + leans.length === 0 ? (
+          <p className="card-soft p-5 text-[13px] text-[var(--amber)]">No bet qualifies right now. The best price on every selection does not beat the fair probability by enough. That is a decision, not a failure.</p>
+        ) : (
+          <div className="grid gap-4">
+            {[...bettable, ...leans].slice(0, 6).map((o) => <OpportunityCard key={o.id} o={o} />)}
+          </div>
+        )}
+      </section>
+
+      <details className="mt-12 rounded-[4px] border border-white/[0.07] bg-white/[0.015]" aria-label="Data and model status">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ade80] sm:px-5">
+          <span className="label !text-[10px]">Data and model status</span>
+          <span className="mono text-[11px] text-[var(--faint)]">{stale ? "cached fallback" : "live"} · tap to view</span>
+        </summary>
+        <div className="grid gap-5 border-t border-white/[0.07] px-4 py-5 text-[12.5px] sm:grid-cols-2 sm:px-5 lg:grid-cols-4">
+          <div>
+            <div className="label !text-[10px]">Football feed</div>
+            <div className="mt-1 text-[var(--ink)]">{football ? `${football.fixtures.length} fixtures · ratings through ${football.ratingsThrough}` : "Unavailable — showing fallback or retry"}</div>
+            <div className="mt-0.5 text-[11px] text-[var(--faint)]">{football ? `Fetched ${formatTimeIST(football.fetchedAt)}` : "No cached response"}</div>
+          </div>
+          <div>
+            <div className="label !text-[10px]">Basketball feed</div>
+            <div className="mt-1 text-[var(--ink)]">{basketball ? `${basketball.games.length} games · ${basketball.topPicks.length} props over threshold` : "Unavailable — showing fallback or retry"}</div>
+            <div className="mt-0.5 text-[11px] text-[var(--faint)]">{basketball ? `Fetched ${formatTimeIST(basketball.fetchedAt)}` : "No cached response"}</div>
+          </div>
+          <div>
+            <div className="label !text-[10px]">Models and calibration</div>
+            <div className="mt-1 text-[var(--ink)]">{models.football} · {models.basketball}</div>
+            <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--faint)]">Football 1X2 and goals anchored to no-vig market fair odds; props Platt-calibrated; team basketball markets untested</div>
+          </div>
+          <div>
+            <div className="label !text-[10px]">Freshness</div>
+            <div className="mt-1 text-[var(--ink)]">{stale ? "Serving last-good cached ESPN response" : "Live / recently cached ESPN data"}</div>
+            <div className="mt-0.5 text-[11px] text-[var(--faint)]">Cache 180 s · retry once · 8 s timeout per request</div>
+          </div>
+        </div>
+      </details>
+    </>
+  );
+}
+
+function LeagueRows({ fixtures }: { fixtures: Fixture[] }) {
+  const grouped = new Map<string, Fixture[]>();
+  for (const fx of fixtures) {
+    const list = grouped.get(fx.leagueShort) ?? [];
+    if (list.length < 2) list.push(fx);
+    grouped.set(fx.leagueShort, list);
+  }
+  const rows = [...grouped.values()].flat().slice(0, 6);
+  if (rows.length === 0) {
+    return <p className="card-soft p-4 text-[13px] text-[var(--muted)]">No football fixtures in this window. Check back closer to kick-off.</p>;
+  }
+  return (
+    <div className="card divide-y divide-white/[0.06]">
+      {rows.map((fx) => {
+        const pick = fx.topPicks[0] ?? null;
+        const h = pick?.hist ?? null;
+        return (
+          <div key={fx.id} className="p-4 sm:p-5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="label">{fx.leagueShort}</span>
+              <span className="mono text-[11.5px] text-[var(--muted)]">{formatKickoff(fx.kickoff)}</span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <div className="text-[14.5px] font-semibold text-[var(--heading)]">
+                {fx.home.short} <span className="text-[var(--faint)]">vs</span> {fx.away.short}
+              </div>
+              {pick ? (
+                <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+                  <span className="font-semibold text-[var(--ink)]">{pick.label}</span>
+                  <span className="mono text-[#4ade80]">{pct(pick.prob)}</span>
+                  <VerdictPill verdict={pick.verdict} small />
+                </div>
+              ) : null}
+            </div>
+            <div className="mt-3">
+              <ProbBar
+                height={6}
+                parts={[
+                  { label: "Home", value: fx.headline.home, color: "#4ade80" },
+                  { label: "Draw", value: fx.headline.draw, color: "var(--slate)" },
+                  { label: "Away", value: fx.headline.away, color: "#6bb8ff" },
+                ]}
+              />
+            </div>
+            {pick && h ? (
+              <p className="mt-3 text-[12px] leading-relaxed text-[var(--ink)]">
+                <span className="mono text-[var(--heading)]">
+                  {h.hit}/{h.n} ({pct(h.rate)})
+                </span>{" "}
+                in this strength band across {h.seasons.length} season{h.seasons.length === 1 ? "" : "s"}.
+              </p>
+            ) : null}
+            {fx.dots[0] ? <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--muted)]">{fx.dots[0]}</p> : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function GameRows({ games }: { games: BballGame[] }) {
+  if (games.length === 0) {
+    return <p className="card-soft p-4 text-[13px] text-[var(--muted)]">No basketball games in this window. Check back closer to tip-off.</p>;
+  }
+  return (
+    <div className="card divide-y divide-white/[0.06]">
+      {games.slice(0, 6).map((g) => (
+        <div key={g.id} className="p-4 sm:p-5">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="label">NBA</span>
+            <span className="mono text-[11.5px] text-[var(--muted)]">{formatKickoff(g.kickoff)}</span>
+          </div>
+          <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <div className="text-[14.5px] font-semibold text-[var(--heading)]">
+              {g.away.short} <span className="text-[var(--faint)]">at</span> {g.home.short}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+              <span className="font-semibold text-[var(--ink)]">{g.home.short} win {pct(g.homeWin)}</span>
+              <span className="mono text-[var(--muted)]">proj {Math.round(g.predAway)}–{Math.round(g.predHome)}</span>
+            </div>
+          </div>
+          <div className="mt-3">
+            <ProbBar
+              height={6}
+              parts={[
+                { label: g.away.short, value: 1 - g.homeWin, color: "#6bb8ff" },
+                { label: g.home.short, value: g.homeWin, color: "#4ade80" },
+              ]}
+            />
+          </div>
+          {g.dots[0] ? <p className="mt-2 text-[12px] leading-relaxed text-[var(--muted)]">{g.dots[0]}</p> : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PropRows({ picks }: { picks: PropPick[] }) {
+  if (picks.length === 0) {
+    return <p className="card-soft p-5 text-[13px] text-[var(--muted)]">No player props clear the threshold for the games in this window. That happens on light slates — nothing is forced.</p>;
+  }
+  return (
+    <div className="card divide-y divide-white/[0.06]">
+      {picks.slice(0, 4).map((p, i) => (
+        <div key={`${p.key}-${p.playerId ?? i}-${i}`} className="p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+            <div className="text-[14.5px] font-semibold text-[var(--heading)]">
+              {p.playerName ?? "Player"}{" "}
+              <span className="text-[12px] font-normal text-[var(--muted)]">
+                {p.team ?? ""}
+                {p.opp ? ` vs ${p.opp}` : ""}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+              <span className="font-semibold text-[var(--ink)]">
+                {p.side === "over" ? "Over" : "Under"} {p.line} {p.statLabel}
+              </span>
+              <span className="mono text-[#4ade80]">{pct(p.prob)}</span>
+              <VerdictPill verdict={p.verdict} small />
+            </div>
+          </div>
+          <p className="mt-2.5 text-[12px] leading-relaxed text-[var(--ink)]">
+            Cleared the line in{" "}
+            <span className="mono text-[var(--heading)]">
+              {p.hitSeason.hits}/{p.hitSeason.n} ({pct(p.hitSeason.rate)})
+            </span>{" "}
+            this season
+            {p.hitPrev ? (
+              <>
+                {" "}
+                and{" "}
+                <span className="mono text-[var(--heading)]">
+                  {p.hitPrev.hits}/{p.hitPrev.n} ({pct(p.hitPrev.rate)})
+                </span>{" "}
+                last season
+              </>
+            ) : null}
+            .
+          </p>
+          {p.gapNote ? <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--muted)]">{p.gapNote}</p> : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function liveFirst<T extends { id: string; kickoff: string }>(items: T[], liveIds: Set<string>): T[] {
+  return [...items].sort((a, b) => {
+    const la = liveIds.has(a.id) ? 0 : 1;
+    const lb = liveIds.has(b.id) ? 0 : 1;
+    if (la !== lb) return la - lb;
+    return Date.parse(a.kickoff) - Date.parse(b.kickoff);
+  });
+}
+
+export default function OverviewTabs({ initial }: { initial: OverviewDashboard }) {
+  const baseId = useId().replace(/:/g, "");
+  const [data, setData] = useState<OverviewDashboard>(initial);
+  const [active, setActive] = useState<TabKey>("today");
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({ finished: null, today: null, upcoming: null });
+
+  const refresh = useCallback(async (force = false) => {
+    setRefreshing(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/overview${force ? "?force=1" : ""}`, { cache: "no-store" });
+      if (!res.ok) throw new Error("Could not update the overview");
+      const next = (await res.json()) as OverviewDashboard;
+      setData(next);
+      setAnnouncement(
+        `Updated. ${next.counts.finished} finished, ${next.counts.today} live or within 12 hours, ${next.counts.upcoming} in 12 to 24 hours.`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update the overview");
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void refresh(false);
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  function onTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, idx: number) {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    const next = TABS[(idx + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
+    setActive(next.key);
+    tabRefs.current[next.key]?.focus();
+  }
+
+  const footballBoard = data.football?.board ?? null;
+  const basketballBoard = data.basketball?.board ?? null;
+  const fIds = data.football?.ids ?? { live: [], today: [], upcoming: [] };
+  const bIds = data.basketball?.ids ?? { live: [], today: [], upcoming: [] };
+  const fLive = new Set(fIds.live);
+  const bLive = new Set(bIds.live);
+  const fTodaySet = new Set([...fIds.live, ...fIds.today]);
+  const bTodaySet = new Set([...bIds.live, ...bIds.today]);
+  const fToday = liveFirst((footballBoard?.fixtures ?? []).filter((fx) => fTodaySet.has(fx.id)), fLive);
+  const fUpcoming = [...(footballBoard?.fixtures ?? [])]
+    .filter((fx) => fIds.upcoming.includes(fx.id))
+    .sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
+  const bTodayGames = liveFirst((basketballBoard?.games ?? []).filter((g) => bTodaySet.has(g.id)), bLive);
+  const bUpcomingGames = [...(basketballBoard?.games ?? [])]
+    .filter((g) => bIds.upcoming.includes(g.id))
+    .sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
+  const playerGame = new Map((basketballBoard?.players ?? []).map((p) => [p.id, p.gameId]));
+  const todayProps = (basketballBoard?.topPicks ?? []).filter((p) => {
+    const gid = p.playerId ? playerGame.get(p.playerId) : undefined;
+    return gid ? bTodaySet.has(gid) : false;
+  });
+
+  return (
+    <div>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-[11px] uppercase tracking-[0.2em] text-[var(--accent)]/70">Rolling 24-hour board · Football &amp; Basketball</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[var(--heading)] sm:text-[28px]">
+            Finished, live and upcoming
+          </h1>
+          <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-[var(--muted)]">
+            Rolling 24-hour boards on IST for both sports. Finished shows every original prediction graded against the final result; Today / Live puts live matches first and then the next 12 hours; Upcoming covers 12–24 hours ahead. Status and placement update automatically.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void refresh(true)}
+          disabled={refreshing}
+          className="inline-flex items-center gap-2 rounded-[4px] border border-white/10 bg-white/[0.04] px-3 py-2 text-[12px] font-medium text-[var(--ink)] transition hover:border-white/20 hover:bg-white/[0.08] disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
+          {refreshing ? "Updating…" : "Refresh"}
+        </button>
+      </div>
+
+      <div
+        role="tablist"
+        aria-label="overview match windows"
+        className="mb-6 flex flex-wrap gap-2 rounded-[4px] border border-white/[0.07] bg-white/[0.015] p-1.5"
+      >
+        {TABS.map((tab, idx) => {
+          const selected = active === tab.key;
+          return (
+            <button
+              key={tab.key}
+              ref={(el) => {
+                tabRefs.current[tab.key] = el;
+              }}
+              id={`${baseId}-tab-${tab.key}`}
+              role="tab"
+              type="button"
+              aria-selected={selected}
+              aria-controls={`${baseId}-panel-${tab.key}`}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => setActive(tab.key)}
+              onKeyDown={(e) => onTabKeyDown(e, idx)}
+              title={tab.hint}
+              className={`flex min-w-[112px] flex-1 flex-col items-start gap-0.5 rounded-[4px] px-3 py-2 text-left transition sm:flex-none sm:px-4 ${
+                selected
+                  ? "border border-[var(--accent)]/40 bg-[var(--accent)]/[0.1] text-[var(--heading)]"
+                  : "border border-transparent text-[var(--muted)] hover:bg-white/[0.04] hover:text-[var(--ink)]"
+              }`}
+            >
+              <span className="flex items-center gap-2 text-[13px] font-semibold">
+                {tab.label}
+                <span className="rounded-full border border-white/10 bg-black/25 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--muted)]">
+                  {data.counts[tab.key]}
+                </span>
+              </span>
+              <span className="text-[10px] leading-tight text-[var(--faint)]">
+                {tab.key === "finished" ? "Last 24h" : tab.key === "today" ? "Live + next 12h" : "12–24h"}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {error && (
+        <div className="mb-5 rounded-[4px] border border-[#f8c35b]/30 bg-[#f8c35b]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">
+          {error}
+        </div>
+      )}
+      <div aria-live="polite" className="sr-only">{announcement}</div>
+
+      <div
+        id={`${baseId}-panel-${active}`}
+        role="tabpanel"
+        aria-labelledby={`${baseId}-tab-${active}`}
+        className="min-w-0"
+      >
+        {active === "finished" && (
+          <FinishedPanel sport="all" fixtures={data.finished} now={data.now} />
+        )}
+        {active === "today" && (
+          <>
+            <Dashboard
+              opportunities={data.opportunities}
+              football={footballBoard}
+              basketball={basketballBoard}
+              stale={data.stale}
+              models={data.models}
+            />
+
+            <section className="mt-14">
+              <SectionHead
+                eyebrow="Football · live + next 12h"
+                title="Today's fixtures and calls"
+                sub="Live now first, then kicks-off within the next 12 hours (IST), grouped by league."
+                right={
+                  <Link href="/football" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[#4ade80]">
+                    All football tips
+                  </Link>
+                }
+              />
+              {footballBoard ? (
+                <LeagueRows fixtures={fToday} />
+              ) : (
+                <p className="card-soft p-5 text-[13px] leading-relaxed text-[var(--amber)]">Live football data could not be loaded just now. Refresh this page to try again.</p>
+              )}
+            </section>
+
+            <section className="mt-14">
+              <SectionHead
+                eyebrow="Basketball · live + next 12h"
+                title="Player props worth a look"
+                sub="Props for games live now or tipping off within the next 12 hours (IST), checked against season hit rates."
+                right={
+                  <Link href="/basketball" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[#4ade80]">
+                    All basketball tips
+                  </Link>
+                }
+              />
+              {basketballBoard ? (
+                <PropRows picks={todayProps} />
+              ) : (
+                <p className="card-soft p-5 text-[13px] leading-relaxed text-[var(--amber)]">Live basketball data could not be loaded just now. Refresh this page to try again.</p>
+              )}
+              <div className="mt-6">
+                <GameRows games={bTodayGames} />
+              </div>
+            </section>
+          </>
+        )}
+        {active === "upcoming" && (
+          <>
+            <section>
+              <SectionHead
+                eyebrow="Football · 12–24h"
+                title="Upcoming fixtures"
+                sub="Kick-offs more than 12 hours from now, within the next 24 hours (IST)."
+                right={
+                  <Link href="/football" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[#4ade80]">
+                    All football tips
+                  </Link>
+                }
+              />
+              {footballBoard ? (
+                <LeagueRows fixtures={fUpcoming} />
+              ) : (
+                <p className="card-soft p-5 text-[13px] leading-relaxed text-[var(--amber)]">Live football data could not be loaded just now. Refresh this page to try again.</p>
+              )}
+            </section>
+            <section className="mt-14">
+              <SectionHead
+                eyebrow="Basketball · 12–24h"
+                title="Upcoming games"
+                sub="Tip-offs more than 12 hours from now, within the next 24 hours (IST)."
+                right={
+                  <Link href="/basketball" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[#4ade80]">
+                    All basketball tips
+                  </Link>
+                }
+              />
+              {basketballBoard ? (
+                <GameRows games={bUpcomingGames} />
+              ) : (
+                <p className="card-soft p-5 text-[13px] leading-relaxed text-[var(--amber)]">Live basketball data could not be loaded just now. Refresh this page to try again.</p>
+              )}
+            </section>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

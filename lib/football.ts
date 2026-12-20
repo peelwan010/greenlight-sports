@@ -1,5 +1,6 @@
 import { footballData } from "./data";
-import { ESPN_BASE, espnJson, parseCompetitors, parseEspnOdds, utcDateString, type ParsedOdds } from "./espn";
+import { ESPN_BASE, espnJson, istDateString, parseCompetitors, parseEspnOdds, type ParsedOdds } from "./espn";
+import { FINISHED_WINDOW_MS, FOOTBALL_DURATION_MS } from "./tab-window";
 import {
   availabilityWeight, buildSoccerIntel, emptyMatchIntel, parseRosterInjuries, summarizeAvailability,
   type AvailabilityPlayer, type MatchIntel, type TeamIntel,
@@ -62,6 +63,11 @@ export interface Fixture {
   kickoff: string;
   status: string;
   statusState: string;
+  homeScore?: number | null;
+  awayScore?: number | null;
+  homeHtScore?: number | null;
+  awayHtScore?: number | null;
+  completedAt?: string | null;
   venue: string | null;
   home: TeamLite;
   away: TeamLite;
@@ -599,9 +605,11 @@ async function fetchSoccerTeamInjuries(league: string, teamId: string, force?: b
   return players;
 }
 
-export async function getFootballBoard(opts: { force?: boolean; league?: string; days?: number } = {}): Promise<FootballBoard> {
+export async function getFootballBoard(opts: { force?: boolean; league?: string; days?: number; now?: Date } = {}): Promise<FootballBoard> {
   const data = footballData();
   const days = opts.days ?? 5;
+  const now = opts.now ?? new Date();
+  const nowMs = now.getTime();
   const leagues = (data.leagues as any[]).filter((l) => !opts.league || opts.league === "all" || l.espn === opts.league);
   const fixtures: Fixture[] = [];
   let anyOk = false;
@@ -609,8 +617,9 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
   await Promise.all(leagues.map(async (lg) => {
     const events: any[] = [];
     const seen = new Set<string>();
-    for (let d = 0; d < days; d++) {
-      const dateParam = utcDateString(d);
+    // Start at yesterday's IST date so matches finishing inside the previous 24 hours are picked up.
+    for (let d = -1; d < days; d++) {
+      const dateParam = istDateString(d, now);
       const json = await espnJson(`${ESPN_BASE}/soccer/${lg.espn}/scoreboard?dates=${dateParam}`, opts.force);
       if (!json) continue;
       anyOk = true;
@@ -629,10 +638,16 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
       if (!comp || !model) continue;
       const st = ev.status?.type ?? comp.status?.type ?? {};
       const state = String(st.state ?? "pre");
-      if (state === "post" || state === "in") continue;
       const kickoffMs = Date.parse(ev.date ?? "");
-      const nowMs = Date.now();
-      if (!Number.isFinite(kickoffMs) || kickoffMs <= nowMs || kickoffMs > nowMs + 2 * 24 * 3600 * 1000) continue;
+      if (!Number.isFinite(kickoffMs)) continue;
+      if (state === "post") {
+        if (kickoffMs + FOOTBALL_DURATION_MS < nowMs - FINISHED_WINDOW_MS) continue;
+        if (kickoffMs > nowMs + 5 * 60 * 1000) continue;
+      } else if (state === "in") {
+        if (kickoffMs < nowMs - 8 * 3600 * 1000) continue;
+      } else if (kickoffMs <= nowMs || kickoffMs > nowMs + 2 * 24 * 3600 * 1000) {
+        continue;
+      }
       const { home, away } = parseCompetitors(comp);
       if (!home || !away) continue;
       const hName: string = home.team?.displayName ?? "Home";
@@ -648,29 +663,42 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
       const kickoff = ev.date ?? new Date().toISOString();
       const hId = home.team?.id ? String(home.team.id) : null;
       const aId = away.team?.id ? String(away.team.id) : null;
-      const [summary, homeInjuries, awayInjuries] = await Promise.all([
-        espnJson(`${ESPN_BASE}/soccer/${lg.espn}/summary?event=${ev.id}`, opts.force).catch(() => null),
-        hId ? fetchSoccerTeamInjuries(lg.espn, hId, opts.force) : Promise.resolve([]),
-        aId ? fetchSoccerTeamInjuries(lg.espn, aId, opts.force) : Promise.resolve([]),
-      ]);
-      const intel = buildSoccerIntel({
-        summary,
-        home: { abbr: home.team?.abbreviation ?? hLite.abbr, teamId: hId },
-        away: { abbr: away.team?.abbreviation ?? aLite.abbr, teamId: aId },
-        kickoff,
-        homeDates: hLite.form.map((f) => f.date),
-        awayDates: aLite.form.map((f) => f.date),
-        homeInjuries,
-        awayInjuries,
-      });
+      let intel;
+      if (state === "pre") {
+        const [summary, homeInjuries, awayInjuries] = await Promise.all([
+          espnJson(`${ESPN_BASE}/soccer/${lg.espn}/summary?event=${ev.id}`, opts.force).catch(() => null),
+          hId ? fetchSoccerTeamInjuries(lg.espn, hId, opts.force) : Promise.resolve([]),
+          aId ? fetchSoccerTeamInjuries(lg.espn, aId, opts.force) : Promise.resolve([]),
+        ]);
+        intel = buildSoccerIntel({
+          summary,
+          home: { abbr: home.team?.abbreviation ?? hLite.abbr, teamId: hId },
+          away: { abbr: away.team?.abbreviation ?? aLite.abbr, teamId: aId },
+          kickoff,
+          homeDates: hLite.form.map((f) => f.date),
+          awayDates: aLite.form.map((f) => f.date),
+          homeInjuries,
+          awayInjuries,
+        });
+      } else {
+        intel = emptyMatchIntel(hLite.name, aLite.name);
+      }
       const fx = buildFixture({
         id: String(ev.id), league: lg.espn, leagueName: lg.name, leagueShort: lg.short,
         kickoff, status: String(st.detail ?? st.description ?? ""), statusState: state,
         venue, home: hLite, away: aLite, model, profiles, odds, live: state === "in", intel,
       });
-      if (state === "in") {
-        const hs = home.score, as = away.score;
-        if (hs !== undefined && as !== undefined) fx.status = `LIVE ${hs}-${as}`;
+      if (state === "in" || state === "post") {
+        const hs = Number(home.score);
+        const as = Number(away.score);
+        if (Number.isFinite(hs) && Number.isFinite(as) && home.score !== undefined && away.score !== undefined) {
+          fx.homeScore = hs;
+          fx.awayScore = as;
+          fx.status = state === "in" ? `LIVE ${hs}-${as}` : `FT ${hs}-${as}`;
+        }
+      }
+      if (state === "post") {
+        fx.completedAt = new Date(Math.min(nowMs, kickoffMs + FOOTBALL_DURATION_MS)).toISOString();
       }
       fixtures.push(fx);
     }
@@ -678,7 +706,7 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
 
   fixtures.sort((a, b) => +new Date(a.kickoff) - +new Date(b.kickoff));
   const board: FootballBoard = {
-    fetchedAt: new Date().toISOString(),
+    fetchedAt: now.toISOString(),
     ratingsThrough: data.ratingsThrough,
     leagues: (data.leagues as any[]).map((l) => ({ espn: l.espn, name: l.name, short: l.short, country: l.country })),
     fixtures,

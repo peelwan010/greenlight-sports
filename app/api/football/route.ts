@@ -1,6 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { getFootballBoard } from "@/lib/football";
 import { recordFootballBoard } from "@/lib/ledger-hook";
+import { slimFootballBoard } from "@/lib/client-board";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +13,7 @@ export async function GET(req: Request) {
   try {
     const board = await getFootballBoard({ league, force, days });
     after(() => recordFootballBoard(board).catch((e) => console.error("ledger football", e)));
-    return NextResponse.json(board, {
+    return NextResponse.json(slimFootballBoard(board), {
       headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" },
     });
   } catch (e) {

@@ -209,8 +209,15 @@ export async function espnJson(url: string, force = false): Promise<any | null> 
   return task;
 }
 
-export function utcDateString(offsetDays = 0): string {
-  const d = new Date();
+const IST_OFFSET_MS = 5.5 * 3600 * 1000;
+
+/** YYYYMMDD of the IST calendar day `offsetDays` away from `now`. */
+export function istDateString(offsetDays = 0, now = new Date()): string {
+  return utcDateString(offsetDays, new Date(now.getTime() + IST_OFFSET_MS));
+}
+
+export function utcDateString(offsetDays = 0, now = new Date()): string {
+  const d = new Date(now.getTime());
   d.setUTCDate(d.getUTCDate() + offsetDays);
   return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
 }

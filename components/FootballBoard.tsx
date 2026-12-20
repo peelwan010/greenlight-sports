@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { ChevronDown, RefreshCw, Wifi, WifiOff } from "lucide-react";
 import type { Fixture, FootballBoard, Selection } from "@/lib/football";
 import { formatKickoff, formatTimeIST, pct } from "@/lib/format";
+import { splitDashboardWindow } from "@/lib/tab-window";
 import { ConsistencyBar, DotList, EdgePill, ProbBar, SectionHead, TeamBadge, VerdictPill } from "@/components/ui";
 
 const KEY_GROUPS = ["Match result", "Double chance", "Draw no bet", "Handicap", "Total goals", "Both teams to score"];
@@ -36,37 +37,37 @@ function tabGroups(tab: MarketTab, s: Selection): boolean {
 function SelectionRow({ s }: { s: Selection }) {
   const hasOdds = s.odds !== null;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md px-3 py-2.5 odd:bg-white/[0.022] hover:bg-white/[0.04]">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[4px] px-3 py-2.5 odd:bg-white/[0.022] hover:bg-white/[0.04]">
       <div className="min-w-0 flex-1 basis-[46%] sm:basis-auto">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[13.5px] font-semibold text-white">{s.label}</span>
+          <span className="text-[13.5px] font-semibold text-[var(--heading)]">{s.label}</span>
           <VerdictPill verdict={s.verdict} small />
         </div>
         {s.hist ? (
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-[#81948a]">
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-[var(--faint)]">
             <span>
-              Hit <span className="mono text-[#c9d6ce]">{pct(s.hist.rate)}</span> of the time in similar matches <span className="text-[#687a6f]">({s.hist.n} tracked)</span>
+              Hit <span className="mono text-[var(--ink)]">{pct(s.hist.rate)}</span> of the time in similar matches <span className="text-[var(--faint)]">({s.hist.n} tracked)</span>
             </span>
             <ConsistencyBar value={s.hist.consistency} />
           </div>
         ) : (
-          <div className="mt-1 text-[11.5px] text-[#687a6f]">Not enough history yet to grade this one</div>
+          <div className="mt-1 text-[11.5px] text-[var(--faint)]">Not enough history yet to grade this one</div>
         )}
       </div>
       <div className="ml-auto flex items-center gap-3 sm:ml-0">
         <div className="text-right">
-          <div className="mono text-[16px] font-bold leading-none text-white">{pct(s.prob)}</div>
-          <div className="mt-1 text-[10px] uppercase tracking-wider text-[#687a6f]">chance</div>
+          <div className="mono text-[16px] font-bold leading-none text-[var(--heading)]">{pct(s.prob)}</div>
+          <div className="mt-1 text-[10px] uppercase tracking-wider text-[var(--faint)]">chance</div>
         </div>
         {hasOdds ? (
           <div className="text-right">
-            <div className="mono text-[13px] font-semibold leading-none text-[#c9d6ce]">{s.american}</div>
+            <div className="mono text-[13px] font-semibold leading-none text-[var(--ink)]">{s.american}</div>
             <div className="mt-1 flex items-center justify-end gap-1.5">
-              <span className="text-[10px] text-[#687a6f]">mkt {pct(s.implied)}</span>
+              <span className="text-[10px] text-[var(--faint)]">mkt {pct(s.implied)}</span>
             </div>
           </div>
         ) : (
-          <div className="w-[72px] text-right text-[11px] text-[#687a6f]">no price</div>
+          <div className="w-[72px] text-right text-[11px] text-[var(--faint)]">no price</div>
         )}
         {hasOdds ? <EdgePill edge={s.edge} /> : <span className="w-[72px]" />}
       </div>
@@ -98,28 +99,28 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
       <div className="mb-4">
         <div className="flex items-center justify-center gap-3">
           <div className="flex min-w-0 items-center justify-end gap-2">
-            <span className="truncate text-[14px] font-bold text-white">{fx.home.short}</span>
+            <span className="truncate text-[14px] font-bold text-[var(--heading)]">{fx.home.short}</span>
             <TeamBadge abbr={fx.home.abbr} name={fx.home.short} size={26} />
           </div>
-          <span className="mono shrink-0 text-[12px] text-[#687a6f]">vs</span>
+          <span className="mono shrink-0 text-[12px] text-[var(--faint)]">vs</span>
           <div className="flex min-w-0 items-center gap-2">
             <TeamBadge abbr={fx.away.abbr} name={fx.away.short} size={26} />
-            <span className="truncate text-[14px] font-bold text-white">{fx.away.short}</span>
+            <span className="truncate text-[14px] font-bold text-[var(--heading)]">{fx.away.short}</span>
           </div>
         </div>
         <div className="mx-auto mt-3 max-w-md">
           <ProbBar
             parts={[
               { label: `${fx.home.short} win`, value: fx.headline.home, color: "#4ade80" },
-              { label: "Draw", value: fx.headline.draw, color: "#71839a" },
+              { label: "Draw", value: fx.headline.draw, color: "var(--faint)" },
               { label: `${fx.away.short} win`, value: fx.headline.away, color: "#6bb8ff" },
             ]}
             height={8}
           />
-          <div className="mt-1.5 grid grid-cols-3 text-center text-[11.5px] text-[#81948a]">
-            <span><span className="mono font-semibold text-[#c9d6ce]">{pct(fx.headline.home)}</span> home</span>
-            <span><span className="mono font-semibold text-[#c9d6ce]">{pct(fx.headline.draw)}</span> draw</span>
-            <span><span className="mono font-semibold text-[#c9d6ce]">{pct(fx.headline.away)}</span> away</span>
+          <div className="mt-1.5 grid grid-cols-3 text-center text-[11.5px] text-[var(--faint)]">
+            <span><span className="mono font-semibold text-[var(--ink)]">{pct(fx.headline.home)}</span> home</span>
+            <span><span className="mono font-semibold text-[var(--ink)]">{pct(fx.headline.draw)}</span> draw</span>
+            <span><span className="mono font-semibold text-[var(--ink)]">{pct(fx.headline.away)}</span> away</span>
           </div>
         </div>
       </div>
@@ -132,15 +133,15 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
             <div className="mt-4 grid gap-2 border-t border-white/[0.07] pt-3 sm:grid-cols-2">
               {([["home", fx.intel.home], ["away", fx.intel.away]] as const).map(([side, t]) => (
                 <div key={side} className="text-[12px] leading-relaxed">
-                  <div className="mono text-[11px] uppercase tracking-wide text-[#5c666f]">{t.team} team news</div>
+                  <div className="mono text-[11px] uppercase tracking-wide text-[var(--faint)]">{t.team} team news</div>
                   {t.out.length ? (
-                    <div className="mt-0.5 text-[#ffd489]">Out: {t.out.map((p) => p.name).join(", ")}</div>
+                    <div className="mt-0.5 text-[var(--amber)]">Out: {t.out.map((p) => p.name).join(", ")}</div>
                   ) : (
-                    <div className="mt-0.5 text-[#b7f5c0]">Nobody flagged out or doubtful</div>
+                    <div className="mt-0.5 text-[var(--accent)]">Nobody flagged out or doubtful</div>
                   )}
-                  {t.doubtful.length > 0 && <div className="text-[#ffd489]">Doubtful: {t.doubtful.map((p) => p.name).join(", ")}</div>}
-                  <div className="text-[#8a95a0]">{t.restLabel}</div>
-                  <div className="text-[#8a95a0]">
+                  {t.doubtful.length > 0 && <div className="text-[var(--amber)]">Doubtful: {t.doubtful.map((p) => p.name).join(", ")}</div>}
+                  <div className="text-[var(--muted)]">{t.restLabel}</div>
+                  <div className="text-[var(--muted)]">
                     {t.lineupStatus === "confirmed" ? `XI confirmed (${t.lineup.length} starters)` : "XI not announced yet"}
                     {t.congestion === "very_busy" ? " · very busy schedule" : t.congestion === "busy" ? " · busy schedule" : ""}
                   </div>
@@ -155,15 +156,15 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
           <div className="mt-4 grid grid-cols-3 gap-2 border-t border-white/[0.07] pt-3 text-center">
             <div>
               <div className="label">Likely score</div>
-              <div className="mono mt-1 text-[14px] text-white">{fx.lambdaHome.toFixed(1)} – {fx.lambdaAway.toFixed(1)}</div>
+              <div className="mono mt-1 text-[14px] text-[var(--heading)]">{fx.lambdaHome.toFixed(1)} – {fx.lambdaAway.toFixed(1)}</div>
             </div>
             <div>
               <div className="label">Strength gap</div>
-              <div className="mono mt-1 text-[14px] text-white">{fx.eloDiff > 0 ? "+" : ""}{fx.eloDiff.toFixed(0)}</div>
+              <div className="mono mt-1 text-[14px] text-[var(--heading)]">{fx.eloDiff > 0 ? "+" : ""}{fx.eloDiff.toFixed(0)}</div>
             </div>
             <div>
               <div className="label">Similar matches</div>
-              <div className="mono mt-1 text-[14px] text-white">{fx.bucketN}</div>
+              <div className="mono mt-1 text-[14px] text-[var(--heading)]">{fx.bucketN}</div>
             </div>
           </div>
         </div>
@@ -184,9 +185,9 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
         {filtered.map(([group, items]) => (
           <div key={group}>
             <div className="mb-1.5 flex items-center gap-2 px-1">
-              <span className="text-[12px] font-bold uppercase tracking-wider text-[#81948a]">{group}</span>
+              <span className="text-[12px] font-bold uppercase tracking-wider text-[var(--faint)]">{group}</span>
               <span className="h-px flex-1 bg-white/[0.06]" />
-              <span className="text-[11px] text-[#687a6f]">{items.length}</span>
+              <span className="text-[11px] text-[var(--faint)]">{items.length}</span>
             </div>
             <div className="space-y-0.5">
               {items
@@ -196,7 +197,7 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
             </div>
           </div>
         ))}
-        {!filtered.length && <div className="p-4 text-sm text-[#81948a]">No tips in this group for this match.</div>}
+        {!filtered.length && <div className="p-4 text-sm text-[var(--faint)]">No tips in this group for this match.</div>}
       </div>
     </div>
   );
@@ -206,8 +207,8 @@ function TeamLine({ team, size = 22 }: { team: Fixture["home"]; size?: number })
   return (
     <div className={`flex min-w-0 items-center gap-2`}>
       <TeamBadge abbr={team.abbr} name={team.short} size={size} />
-      <span className="truncate text-[13.5px] font-semibold leading-tight text-white">{team.short}</span>
-      <span className="mono ml-auto hidden text-[11px] text-[#687a6f] md:inline">{team.elo.toFixed(0)}</span>
+      <span className="truncate text-[13.5px] font-semibold leading-tight text-[var(--heading)]">{team.short}</span>
+      <span className="mono ml-auto hidden text-[11px] text-[var(--faint)] md:inline">{team.elo.toFixed(0)}</span>
     </div>
   );
 }
@@ -215,12 +216,12 @@ function TeamLine({ team, size = 22 }: { team: Fixture["home"]; size?: number })
 function PickPill({ p }: { p: Fixture["topPicks"][number] }) {
   return (
     <span
-      className={`inline-flex max-w-full items-center gap-1.5 overflow-hidden rounded-lg border px-2 py-1 text-[11.5px] font-semibold ${
+      className={`inline-flex max-w-full items-center gap-1.5 overflow-hidden rounded-[4px] border px-2 py-1 text-[11.5px] font-semibold ${
         p.verdict === "green"
-          ? "border-[#4ade80]/35 bg-[#4ade80]/[0.1] text-[#b7f5c0]"
+          ? "border-[#4ade80]/35 bg-[#4ade80]/[0.1] text-[var(--accent)]"
           : p.verdict === "trap"
-            ? "border-[#f8c35b]/35 bg-[#f8c35b]/[0.09] text-[#ffd489]"
-            : "border-white/10 bg-white/[0.04] text-[#dbe6df]"
+            ? "border-[#f8c35b]/35 bg-[#f8c35b]/[0.09] text-[var(--amber)]"
+            : "border-white/10 bg-white/[0.04] text-[var(--ink)]"
       }`}
     >
       <span className="truncate">{p.label}</span>
@@ -241,12 +242,12 @@ function OneXTwo({ fx }: { fx: Fixture }) {
       {cells.map((c) => (
         <div
           key={c.k}
-          className={`rounded-lg border px-1 py-1 text-center ${
+          className={`rounded-[4px] border px-1 py-1 text-center ${
             c.v === best ? "border-[#4ade80]/35 bg-[#4ade80]/[0.09]" : "border-white/[0.07] bg-white/[0.03]"
           }`}
         >
-          <div className="text-[9.5px] font-bold uppercase tracking-wider text-[#687a6f]">{c.k}</div>
-          <div className={`mono text-[12px] font-semibold leading-tight ${c.v === best ? "text-[#b7f5c0]" : "text-[#c2ced6]"}`}>{pct(c.v)}</div>
+          <div className="text-[9.5px] font-bold uppercase tracking-wider text-[var(--faint)]">{c.k}</div>
+          <div className={`mono text-[12px] font-semibold leading-tight ${c.v === best ? "text-[var(--accent)]" : "text-[var(--ink)]"}`}>{pct(c.v)}</div>
         </div>
       ))}
     </div>
@@ -269,8 +270,8 @@ function FixtureCard({ fx, open, onToggle }: { fx: Fixture; open: boolean; onTog
               </span>
             ) : (
               <>
-                <span className="mono text-[12.5px] font-semibold text-[#c9d6ce] sm:hidden">{formatTimeIST(fx.kickoff)}</span>
-                <span className="mono hidden text-[12.5px] font-semibold leading-tight text-[#c9d6ce] sm:block">{formatKickoff(fx.kickoff)}</span>
+                <span className="mono text-[12.5px] font-semibold text-[var(--ink)] sm:hidden">{formatTimeIST(fx.kickoff)}</span>
+                <span className="mono hidden text-[12.5px] font-semibold leading-tight text-[var(--ink)] sm:block">{formatKickoff(fx.kickoff)}</span>
               </>
             )}
           </div>
@@ -285,11 +286,11 @@ function FixtureCard({ fx, open, onToggle }: { fx: Fixture; open: boolean; onTog
           </div>
 
           <div className="hidden flex-col items-end gap-1 sm:flex">
-            {top ? <PickPill p={top} /> : <span className="text-[11px] text-[#687a6f]">no pick</span>}
+            {top ? <PickPill p={top} /> : <span className="text-[11px] text-[var(--faint)]">no pick</span>}
             {edgeSel && edgeSel.odds !== null ? <EdgePill edge={edgeSel.edge} /> : null}
           </div>
 
-          <ChevronDown size={16} className={`hidden text-[#687a6f] transition-transform sm:block ${open ? "rotate-180" : ""}`} />
+          <ChevronDown size={16} className={`hidden text-[var(--faint)] transition-transform sm:block ${open ? "rotate-180" : ""}`} />
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-3 sm:hidden">
@@ -306,12 +307,36 @@ function FixtureCard({ fx, open, onToggle }: { fx: Fixture; open: boolean; onTog
   );
 }
 
-export default function FootballBoardClient({ initial }: { initial: FootballBoard }) {
+export default function FootballBoardClient({
+  initial,
+  tabMode = "all",
+  now,
+}: {
+  initial: FootballBoard;
+  tabMode?: "all" | "today" | "upcoming";
+  now?: number;
+}) {
   const [board, setBoard] = useState<FootballBoard>(initial);
   const [league, setLeague] = useState<string>("all");
   const [openId, setOpenId] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  const [mountedAt] = useState(() => Date.now());
+  const [prevInitial, setPrevInitial] = useState(initial);
+
+  if (prevInitial !== initial) {
+    setPrevInitial(initial);
+    setBoard(initial);
+  }
+
+  const clock = Math.max(now ?? 0, tick || mountedAt);
+
+  useEffect(() => {
+    if (tabMode === "all") return;
+    const timer = setInterval(() => setTick(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [tabMode]);
 
   const refresh = () => {
     setError(null);
@@ -327,15 +352,26 @@ export default function FootballBoardClient({ initial }: { initial: FootballBoar
     });
   };
 
+  const windowed = useMemo(() => {
+    if (tabMode === "all") return board.fixtures;
+    const split = splitDashboardWindow(
+      board.fixtures.map((fx) => ({ ...fx, sport: "football" as const, completedAt: fx.completedAt ?? null })),
+      clock,
+    );
+    const ordered = tabMode === "today" ? [...split.live, ...split.today] : split.upcoming;
+    const byId = new Map(board.fixtures.map((fx) => [fx.id, fx]));
+    return ordered.map((fx) => byId.get(fx.id)).filter((fx): fx is Fixture => Boolean(fx));
+  }, [board.fixtures, tabMode, clock]);
+
   const counts = useMemo(() => {
-    const m: Record<string, number> = { all: board.fixtures.length };
-    for (const fx of board.fixtures) m[fx.league] = (m[fx.league] ?? 0) + 1;
+    const m: Record<string, number> = { all: windowed.length };
+    for (const fx of windowed) m[fx.league] = (m[fx.league] ?? 0) + 1;
     return m;
-  }, [board.fixtures]);
+  }, [windowed]);
 
   const fixtures = useMemo(
-    () => board.fixtures.filter((f) => league === "all" || f.league === league),
-    [board.fixtures, league],
+    () => windowed.filter((f) => league === "all" || f.league === league),
+    [windowed, league],
   );
   const greenCount = useMemo(
     () => fixtures.reduce((n, f) => n + f.topPicks.filter((p) => p.verdict === "green").length, 0),
@@ -349,20 +385,20 @@ export default function FootballBoardClient({ initial }: { initial: FootballBoar
           {board.live ? <Wifi size={12} /> : <WifiOff size={12} />}
           {board.live ? "Live feed connected" : "Showing snapshot"}
         </span>
-        <span className="text-[12px] leading-relaxed text-[#81948a]">Fixtures &amp; DraftKings odds fetched {formatTimeIST(board.fetchedAt)} · ratings through {board.ratingsThrough}</span>
+        <span className="text-[12px] leading-relaxed text-[var(--faint)]">Fixtures &amp; DraftKings odds fetched {formatTimeIST(board.fetchedAt)} · ratings through {board.ratingsThrough}</span>
         <button type="button" className="btn ml-auto" onClick={refresh} disabled={pending}>
           <RefreshCw size={14} className={pending ? "animate-spin" : ""} />
           {pending ? "Fetching latest…" : "Refresh live data"}
         </button>
       </div>
-      {error && <div className="mb-5 rounded-[4px] border border-[#f8c35b]/30 bg-[#f8c35b]/[0.08] px-4 py-3 text-[13px] text-[#ffd489]">{error}</div>}
+      {error && <div className="mb-5 rounded-[4px] border border-[#f8c35b]/30 bg-[#f8c35b]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">{error}</div>}
 
       <div className="mb-7 flex flex-wrap items-center gap-3">
         <div className="hide-scroll-x flex gap-1.5">
           {[{ espn: "all", short: "All leagues" }, ...board.leagues].map((l) => (
             <button key={l.espn} type="button" onClick={() => setLeague(l.espn)} className={`chip ${league === l.espn ? "chip-active" : ""}`}>
               {l.short}
-              <span className={`mono text-[10.5px] ${league === l.espn ? "text-[#0a1308]/70" : "text-[#687a6f]"}`}>{counts[l.espn] ?? 0}</span>
+              <span className={`mono text-[10.5px] ${league === l.espn ? "text-[var(--on-accent)]/70" : "text-[var(--faint)]"}`}>{counts[l.espn] ?? 0}</span>
             </button>
           ))}
         </div>
@@ -370,11 +406,23 @@ export default function FootballBoardClient({ initial }: { initial: FootballBoar
 
       <SectionHead
         eyebrow="Football engine"
-        title={fixtures.length ? `${fixtures.length} upcoming match${fixtures.length === 1 ? "" : "es"}` : "No upcoming matches found"}
+        title={
+          fixtures.length
+            ? tabMode === "today"
+              ? `${fixtures.length} live or starting within 12 hours`
+              : tabMode === "upcoming"
+                ? `${fixtures.length} match${fixtures.length === 1 ? "" : "es"} in 12–24 hours`
+                : `${fixtures.length} upcoming match${fixtures.length === 1 ? "" : "es"}`
+            : tabMode === "today"
+              ? "No live or imminent matches"
+              : tabMode === "upcoming"
+                ? "No matches in 12–24 hours"
+                : "No upcoming matches found"
+        }
         sub={
           fixtures.length
             ? `${greenCount} strong tips where the simulation and three seasons of real results agree. Open any match to see every tip, how often it has landed, and the reasoning behind each call.`
-            : "The ESPN feed did not return fixtures for the next 2 days in this selection. Try Refresh, or pick another league."
+            : "The ESPN feed did not return fixtures for this window in this selection. Try Refresh, or pick another league."
         }
       />
 
@@ -382,8 +430,8 @@ export default function FootballBoardClient({ initial }: { initial: FootballBoar
         {leagueGroups(fixtures).map(([lg, list]) => (
           <section key={lg}>
             <div className="mb-3 flex items-center gap-2.5 px-1">
-              <span className="text-[12.5px] font-extrabold uppercase tracking-[0.08em] text-white">{lg}</span>
-              <span className="mono text-[11px] text-[#687a6f]">{list.length} matches</span>
+              <span className="text-[12.5px] font-extrabold uppercase tracking-[0.08em] text-[var(--heading)]">{lg}</span>
+              <span className="mono text-[11px] text-[var(--faint)]">{list.length} matches</span>
               <span className="h-px flex-1 bg-white/[0.08]" />
             </div>
             <div className="space-y-3">
@@ -397,8 +445,8 @@ export default function FootballBoardClient({ initial }: { initial: FootballBoar
 
       {!fixtures.length && (
         <div className="card p-8 text-center">
-          <p className="text-[15px] font-semibold text-white">Nothing scheduled in this window</p>
-          <p className="mx-auto mt-2 max-w-md text-[13px] leading-relaxed text-[#a9bbb0]">
+          <p className="text-[15px] font-semibold text-[var(--heading)]">Nothing scheduled in this window</p>
+          <p className="mx-auto mt-2 max-w-md text-[13px] leading-relaxed text-[var(--muted)]">
             Leagues pause for international breaks and cup weekends. Hit refresh later, or check the {league === "all" ? "other leagues" : "All leagues tab"}.
           </p>
         </div>
@@ -408,9 +456,9 @@ export default function FootballBoardClient({ initial }: { initial: FootballBoar
         <summary className="label cursor-pointer list-none py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ade80]">
           How to read this page
         </summary>
-        <div className="mt-3 grid gap-x-8 gap-y-2.5 border-t border-white/[0.07] pt-4 text-[12.5px] leading-relaxed text-[#a9bbb0] sm:grid-cols-2">
-          <p><span className="font-semibold text-white">Chance %</span> — how often this outcome comes out in thousands of simulated runs of the match.</p>
-          <p><span className="font-semibold text-white">&quot;Hit X% of the time&quot;</span> — how often the same kind of bet actually landed in real matches like this one, over the last three seasons.</p>
+        <div className="mt-3 grid gap-x-8 gap-y-2.5 border-t border-white/[0.07] pt-4 text-[12.5px] leading-relaxed text-[var(--muted)] sm:grid-cols-2">
+          <p><span className="font-semibold text-[var(--heading)]">Chance %</span> — how often this outcome comes out in thousands of simulated runs of the match.</p>
+          <p><span className="font-semibold text-[var(--heading)]">&quot;Hit X% of the time&quot;</span> — how often the same kind of bet actually landed in real matches like this one, over the last three seasons.</p>
           <p><span className="font-semibold text-[#4ade80]">Strong tip</span> — both the simulation and the real history agree it lands often, and it keeps landing season after season.</p>
           <p><span className="font-semibold text-[#f8c35b]">Risky</span> — looks tempting on paper, but real matches have punished it recently. Treat as a maybe, not a banker.</p>
         </div>

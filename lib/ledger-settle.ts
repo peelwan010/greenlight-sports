@@ -1,5 +1,6 @@
 import { ESPN_BASE, parseEspnOdds } from "./espn";
-import { applyResults, type MatchResult, type Prediction } from "./ledger";
+import { statmuseMatchScore, statmusePlayerLine } from "./statmuse";
+import { applyResults, normalizePlayerName, type MatchResult, type Prediction } from "./ledger";
 import { listPredictions, markSettled, pendingPredictions, type D1Like } from "./ledger-store";
 
 async function getJson(url: string): Promise<any | null> {
@@ -70,6 +71,7 @@ export async function footballResult(league: string, matchId: string, matchDate:
 
 function parseBoxScore(summary: any): MatchResult["players"] {
   const players: NonNullable<MatchResult["players"]> = {};
+  const named: Array<{ key: string; line: NonNullable<MatchResult["players"]>[string] }> = [];
   const groups: any[] = summary?.boxscore?.players ?? [];
   for (const group of groups) {
     for (const statBlock of group?.statistics ?? []) {
@@ -86,10 +88,19 @@ function parseBoxScore(summary: any): MatchResult["players"] {
         const three = iTpm >= 0 ? String(stats[iTpm] ?? "0-0") : "0-0";
         const tpm = Number(three.split("-")[0]);
         if (![pts, reb, ast, tpm].every(Number.isFinite)) continue;
-        players[id] = { pts, reb, ast, tpm };
+        const line = { pts, reb, ast, tpm };
+        players[id] = line;
+        // Board player IDs come from the frozen dataset (NBA.com ids) while ESPN
+        // box scores use ESPN ids, so also index by normalized name.
+        const name = normalizePlayerName(String(entry?.athlete?.displayName ?? entry?.athlete?.fullName ?? ""));
+        if (name) named.push({ key: `name:${name}`, line });
       }
     }
   }
+  const counts = new Map<string, number>();
+  for (const item of named) counts.set(item.key, (counts.get(item.key) ?? 0) + 1);
+  // Only unique names are indexed, so two players sharing a name cannot be confused.
+  for (const item of named) if (counts.get(item.key) === 1) players[item.key] = item.line;
   return players;
 }
 
@@ -211,9 +222,30 @@ export async function settleDuePredictions(db: D1Like | null, now = new Date()):
     const first = group[0];
     checked += group.length;
     const needPlayers = group.some((p) => p.playerId !== null);
-    const res = first.sport === "football"
+    let res: MatchResult | null = first.sport === "football"
       ? await footballResult(first.league, first.matchId, first.matchDate, cache)
       : await basketballResult(first.matchId, first.matchDate, needPlayers, cache);
+    if (!res) {
+      const score = await statmuseMatchScore(first.sport, first.homeTeam, first.awayTeam, first.matchDate);
+      if (score) {
+        res = { sport: first.sport, matchId: first.matchId, homeScore: score.homeScore, awayScore: score.awayScore };
+      }
+    }
+    if (res && first.sport === "basketball" && needPlayers && (!res.players || Object.keys(res.players).length === 0)) {
+      const players: NonNullable<MatchResult["players"]> = {};
+      const filled = new Set<string>();
+      for (const p of group) {
+        if (!p.playerId || filled.has(p.playerId)) continue;
+        filled.add(p.playerId);
+        const name = p.selectionLabel ? p.selectionLabel.replace(/^(.+?)\s+(?:over|under)\s+.*$/i, "$1").trim() : "";
+        if (!name) continue;
+        const line = (await statmusePlayerLine(name, first.homeTeam, first.matchDate))
+          ?? (await statmusePlayerLine(name, first.awayTeam, first.matchDate));
+        if (!line) continue;
+        players[p.playerId] = { pts: line.pts, reb: line.reb, ast: line.ast, tpm: line.tpm ?? 0 };
+      }
+      if (Object.keys(players).length) res = { ...res, players };
+    }
     if (res) results.set(`${res.sport}:${res.matchId}`, res);
   }
 

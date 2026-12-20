@@ -1,5 +1,5 @@
 import { basketballData, footballData } from "./data";
-import { ESPN_BASE, parseCompetitors, utcDateString } from "./espn";
+import { ESPN_BASE, istDateString, parseCompetitors } from "./espn";
 import { clamp } from "./math";
 
 export type LiveSport = "football" | "basketball";
@@ -377,7 +377,7 @@ export async function fetchEspnFootball(): Promise<NormalizedMatch[]> {
       const events: any[] = [];
       const seen = new Set<string>();
       for (const d of [-1, 0]) {
-        const json = await fetchJson(`${ESPN_BASE}/soccer/${lg.espn}/scoreboard?dates=${utcDateString(d)}`);
+        const json = await fetchJson(`${ESPN_BASE}/soccer/${lg.espn}/scoreboard?dates=${istDateString(d)}`);
         if (!json) continue;
         for (const ev of json.events ?? []) {
           if (ev?.status?.type?.state !== "in") continue;
@@ -626,7 +626,7 @@ export async function fetchEspnBasketball(): Promise<NormalizedMatch[]> {
   const events: any[] = [];
   const seen = new Set<string>();
   for (const d of [-1, 0]) {
-    const json = await fetchJson(`${ESPN_BASE}/basketball/nba/scoreboard?dates=${utcDateString(d)}`);
+    const json = await fetchJson(`${ESPN_BASE}/basketball/nba/scoreboard?dates=${istDateString(d)}`);
     if (!json) continue;
     for (const ev of json.events ?? []) {
       if (ev?.status?.type?.state !== "in") continue;

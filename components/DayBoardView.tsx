@@ -12,14 +12,14 @@ const TIER: Record<DayTip["verdict"], { label: string; pill: string; rank: numbe
 const OUTCOME: Record<number, { label: string; cls: string }> = {
   1: { label: "Won", cls: "text-[#4ade80]" },
   0.75: { label: "Half win", cls: "text-[#4ade80]" },
-  0.5: { label: "Push", cls: "text-[#e8edf2]" },
+  0.5: { label: "Push", cls: "text-[var(--ink)]" },
   0.25: { label: "Half loss", cls: "text-[#fb7d8a]" },
   0: { label: "Lost", cls: "text-[#fb7d8a]" },
 };
 
 function outcomeOf(tip: DayTip): { label: string; cls: string } | null {
   if (tip.outcome === null) return null;
-  return OUTCOME[tip.outcome] ?? { label: tip.outcomeLabel ?? "Settled", cls: "text-[#e8edf2]" };
+  return OUTCOME[tip.outcome] ?? { label: tip.outcomeLabel ?? "Settled", cls: "text-[var(--ink)]" };
 }
 
 export function tierLabel(v: DayTip["verdict"]): string {
@@ -39,7 +39,7 @@ function TipTable({ fixture, board }: { fixture: DayFixture; board: DayBoard }) 
   const showResults = board.day === "yesterday" || fixture.statusState === "post";
   const tips = [...fixture.tips].sort((a, b) => (TIER[a.verdict]?.rank ?? 9) - (TIER[b.verdict]?.rank ?? 9));
   if (!tips.length) {
-    return <p className="mt-3 text-[13px] text-[#9aa5b1]">No non-avoid predictions were captured for this match.</p>;
+    return <p className="mt-3 text-[13px] text-[var(--muted)]">No non-avoid predictions were captured for this match.</p>;
   }
   return (
     <div className="mt-4 overflow-x-auto">
@@ -48,7 +48,7 @@ function TipTable({ fixture, board }: { fixture: DayFixture; board: DayBoard }) 
           Predictions for {fixture.homeTeam} vs {fixture.awayTeam}
         </caption>
         <thead>
-          <tr className="text-[10px] uppercase tracking-[0.12em] text-[#7e8993]">
+          <tr className="text-[10px] uppercase tracking-[0.12em] text-[var(--faint)]">
             <th scope="col" className="border-b border-white/[0.08] py-2 pr-3 font-medium">Prediction</th>
             <th scope="col" className="border-b border-white/[0.08] py-2 pr-3 font-medium">Tier</th>
             <th scope="col" className="border-b border-white/[0.08] py-2 pr-3 text-right font-medium">Chance</th>
@@ -62,12 +62,12 @@ function TipTable({ fixture, board }: { fixture: DayFixture; board: DayBoard }) 
             return (
               <tr key={`${t.key}-${i}`} className="border-t border-white/[0.05] align-top first:border-t-0">
                 <td className="py-2.5 pr-3">
-                  <div className="text-[#e8edf2]">{t.label}</div>
-                  <div className="mt-0.5 text-[10px] text-[#7e8993]">{t.group}</div>
+                  <div className="text-[var(--ink)]">{t.label}</div>
+                  <div className="mt-0.5 text-[10px] text-[var(--faint)]">{t.group}</div>
                 </td>
                 <td className="py-2.5 pr-3 whitespace-nowrap">{tierPill(t)}</td>
-                <td className="tnum py-2.5 pr-3 text-right text-[#e8edf2]">{pct(t.prob)}</td>
-                <td className="tnum py-2.5 pr-3 text-right text-[#9aa5b1]">
+                <td className="tnum py-2.5 pr-3 text-right text-[var(--ink)]">{pct(t.prob)}</td>
+                <td className="tnum py-2.5 pr-3 text-right text-[var(--muted)]">
                   {t.odds !== null ? t.odds.toFixed(2) : "—"}
                 </td>
                 {showResults && (
@@ -76,11 +76,11 @@ function TipTable({ fixture, board }: { fixture: DayFixture; board: DayBoard }) 
                       <span className={o.cls} title={t.detail ?? undefined}>
                         {o.label}
                         {t.actualValue !== null && t.actualValue !== 0 && (
-                          <span className="ml-1 text-[10px] text-[#7e8993]">({t.actualValue})</span>
+                          <span className="ml-1 text-[10px] text-[var(--faint)]">({t.actualValue})</span>
                         )}
                       </span>
                     ) : (
-                      <span className="text-[#7e8993]">Pending</span>
+                      <span className="text-[var(--faint)]">Pending</span>
                     )}
                   </td>
                 )}
@@ -98,35 +98,35 @@ function FixtureCard({ fixture, board }: { fixture: DayFixture; board: DayBoard 
   const titleId = `match-${board.day}-${fixture.sport}-${fixture.id}`;
   const openByDefault = board.day === "yesterday";
   return (
-    <article className="card p-5" aria-labelledby={titleId}>
-      <div className="flex flex-wrap items-center gap-2 text-[10px] uppercase tracking-[0.12em] text-[#7e8993]">
+    <article className="card min-w-0 p-5" aria-labelledby={titleId}>
+      <div className="flex flex-wrap items-center gap-2 text-[10px] uppercase tracking-[0.12em] text-[var(--faint)]">
         <span className="pill pill-neutral" style={{ fontSize: 10, padding: "2px 7px" }}>{fixture.leagueShort || fixture.league}</span>
         <span>{formatKickoff(fixture.kickoff)}</span>
         <span aria-hidden="true">·</span>
         <span>{fixture.sport === "football" ? "Football" : "Basketball"}</span>
       </div>
 
-      <h4 id={titleId} className="mt-3 text-[15.5px] font-semibold leading-snug text-[#f4f7fa]">
+      <h4 id={titleId} className="mt-3 text-[15.5px] font-semibold leading-snug text-[var(--heading)]">
         <span>{fixture.homeTeam}</span>
-        <span className="mx-2 font-normal text-[#7e8993]">vs</span>
+        <span className="mx-2 font-normal text-[var(--faint)]">vs</span>
         <span>{fixture.awayTeam}</span>
       </h4>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px]">
         {post ? (
           <>
-            <span className="tnum rounded-[3px] bg-white/[0.06] px-2.5 py-1 font-semibold text-[#f4f7fa]">
+            <span className="tnum rounded-[4px] bg-white/[0.06] px-2.5 py-1 font-semibold text-[var(--heading)]">
               {fixture.homeTeam} {fixture.homeScore}–{fixture.awayScore} {fixture.awayTeam}
             </span>
             <span className="text-[#4ade80]">Full time</span>
             {fixture.homeHtScore !== null && fixture.awayHtScore !== null && fixture.sport === "football" && (
-              <span className="text-[11px] text-[#7e8993]">HT {fixture.homeHtScore}–{fixture.awayHtScore}</span>
+              <span className="text-[11px] text-[var(--faint)]">HT {fixture.homeHtScore}–{fixture.awayHtScore}</span>
             )}
           </>
         ) : (
-          <span className="text-[#9aa5b1]">Upcoming · result not in yet</span>
+          <span className="text-[var(--muted)]">Upcoming · result not in yet</span>
         )}
-        <span className="tnum text-[11px] text-[#7e8993]">{fixture.tips.length} predictions</span>
+        <span className="tnum text-[11px] text-[var(--faint)]">{fixture.tips.length} predictions</span>
       </div>
 
       {board.day === "yesterday" ? (
@@ -161,17 +161,17 @@ function TierSummary({ board }: { board: DayBoard }) {
   if (!keys.length) return null;
   return (
     <div className="card-soft mb-8 p-5" aria-label="Yesterday accuracy summary">
-      <div className="text-[10px] uppercase tracking-[0.14em] text-[#7e8993]">Bot accuracy · graded against final scores</div>
+      <div className="text-[10px] uppercase tracking-[0.14em] text-[var(--faint)]">Bot accuracy · graded against final scores</div>
       <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
         {keys.map((k) => {
           const b = buckets[k];
           return (
             <div key={k}>
-              <dt className="text-[11px] uppercase tracking-[0.1em] text-[#9aa5b1]">{k} tips</dt>
-              <dd className="tnum mt-1.5 text-[16px] font-semibold text-[#f4f7fa]">
+              <dt className="text-[11px] uppercase tracking-[0.1em] text-[var(--muted)]">{k} tips</dt>
+              <dd className="tnum mt-1.5 text-[16px] font-semibold text-[var(--heading)]">
                 {b.wins}W · {b.losses}L · {b.pushes}P
               </dd>
-              <dd className="mt-0.5 text-[10.5px] text-[#7e8993]">
+              <dd className="mt-0.5 text-[10.5px] text-[var(--faint)]">
                 {b.wins + b.losses + b.pushes} graded{b.pending ? ` · ${b.pending} pending` : ""}
               </dd>
             </div>
@@ -199,7 +199,7 @@ function SportSection({ sport, fixtures, board }: { sport: DaySport; fixtures: D
       <h3 className="text-[12.5px] font-bold uppercase tracking-[0.14em] text-[#4ade80]">{name}</h3>
       {groupByLeague(fixtures).map(([league, list]) => (
         <div key={league} className="mt-5">
-          <h4 className="mb-2.5 text-[11px] uppercase tracking-[0.12em] text-[#7e8993]">{league}</h4>
+          <h4 className="mb-2.5 text-[11px] uppercase tracking-[0.12em] text-[var(--faint)]">{league}</h4>
           <div className="grid gap-4 lg:grid-cols-2">
             {list.map((f) => <FixtureCard key={`${f.sport}-${f.id}-${f.dayIst}`} fixture={f} board={board} />)}
           </div>
@@ -223,8 +223,8 @@ export default function DayBoardView({
 
   if (!fixtures.length) {
     return (
-      <div className="card-soft p-5 text-[13px] text-[#9aa5b1]">
-        <p className="font-medium text-[#e8edf2]">No archived predictions for {emptyLabel} yet.</p>
+      <div className="card-soft p-5 text-[13px] text-[var(--muted)]">
+        <p className="font-medium text-[var(--ink)]">No archived predictions for {emptyLabel} yet.</p>
         <p className="mt-1">
           {board.day === "yesterday"
             ? "Predictions are saved automatically whenever a board loads. Once today's board has been opened, yesterday's calls and final scores stay here."
