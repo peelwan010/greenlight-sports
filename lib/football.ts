@@ -7,7 +7,11 @@ import {
 } from "./intel";
 import { clamp, poissonPmf } from "./math";
 import { pct, type Verdict } from "./format";
-import { plattCalibrate, powerNoVig } from "./odds";
+import { powerNoVig } from "./odds";
+import {
+  DEFAULT_FOOTBALL_RULES, DEFAULT_SETTINGS, calibrateFootball,
+  type FootballRuleSettings, type ModelSettings,
+} from "./model-settings";
 
 export interface HistStat {
   hit: number;
@@ -341,13 +345,13 @@ export function histFromProfile(profile: any, key: string): HistStat | null {
   };
 }
 
-export function footballVerdict(prob: number, hist: HistStat | null): Verdict {
-  if (prob <= 0.1) return "avoid";
+export function footballVerdict(prob: number, hist: HistStat | null, s: FootballRuleSettings = DEFAULT_FOOTBALL_RULES): Verdict {
+  if (prob <= s.avoidProb) return "avoid";
   if (hist && hist.n >= 40) {
-    if (prob >= 0.6 && hist.rate >= 0.58 && hist.consistency >= 55 && prob - hist.rate <= 0.12) return "green";
-    if (prob - hist.rate >= 0.16) return "trap";
+    if (prob >= s.greenProb && hist.rate >= s.greenHistRate && hist.consistency >= s.greenConsistency && prob - hist.rate <= s.greenGapMax) return "green";
+    if (prob - hist.rate >= s.trapGap) return "trap";
   }
-  if (prob >= 0.55) return "lean";
+  if (prob >= s.leanProb) return "lean";
   return "neutral";
 }
 
@@ -358,12 +362,10 @@ const TOTAL_KEY_FROM_LINE: Record<string, { over: string; under: string }> = {
 };
 
 const MARKET_ANCHOR_KEYS = new Set(["home", "draw", "away", "over25", "under25"]);
-const CALIBRATED_TOTALS = new Set(["over25", "under25"]);
 
 /** Calibration when no market price exists, fitted walk-forward on 2023-24/2024-25 and checked on 2025-26. */
-export function calibratedFootballProb(key: string, rawProb: number): number {
-  if (CALIBRATED_TOTALS.has(key)) return plattCalibrate(rawProb, 0.3, 0.4);
-  return rawProb;
+export function calibratedFootballProb(key: string, rawProb: number, settings: ModelSettings = DEFAULT_SETTINGS): number {
+  return calibrateFootball(rawProb, key, settings);
 }
 
 function setQuote(s: Selection, price: number | null, american: string | null, provider: string | null, fairProb: number | null, bookCount: number) {
@@ -493,8 +495,9 @@ export function restPenalty(intel: TeamIntel): number {
 export function buildFixture(args: {
   id: string; league: string; leagueName: string; leagueShort: string; kickoff: string; status: string; statusState: string;
   venue?: string | null; home: TeamLite; away: TeamLite; model: any; profiles: any; odds: ParsedOdds | null; live: boolean;
-  intel?: MatchIntel;
+  intel?: MatchIntel; settings?: ModelSettings;
 }): Fixture {
+  const settings = args.settings ?? DEFAULT_SETTINGS;
   const { home, away, model, profiles } = args;
   const intel = args.intel ?? emptyMatchIntel(home.abbr, away.abbr);
   const homeImp = footballAvailabilityImpact(intel.home);
@@ -513,9 +516,9 @@ export function buildFixture(args: {
   const { sels: raw, home: ph, draw: pd, away: pa } = rawMarkets(lh, la, model.rho ?? 0);
   const sels: Selection[] = raw.map((s) => {
     const hist = histFromProfile(bucketProf, s.key);
-    const calibratedProb = calibratedFootballProb(s.key, s.prob);
+    const calibratedProb = calibrateFootball(s.prob, s.key, settings);
     return {
-      ...s, hist, verdict: footballVerdict(calibratedProb, hist),
+      ...s, hist, verdict: footballVerdict(calibratedProb, hist, settings.football),
       odds: null, american: null, implied: null, edge: null, ev: null,
       calibratedProb, bestOdds: null, bestAmerican: null, bestProvider: null, bookCount: 0,
       openingOdds: null, closingOdds: null, movementDelta: null,
@@ -605,8 +608,9 @@ async function fetchSoccerTeamInjuries(league: string, teamId: string, force?: b
   return players;
 }
 
-export async function getFootballBoard(opts: { force?: boolean; league?: string; days?: number; now?: Date } = {}): Promise<FootballBoard> {
+export async function getFootballBoard(opts: { force?: boolean; league?: string; days?: number; now?: Date; settings?: ModelSettings } = {}): Promise<FootballBoard> {
   const data = footballData();
+  const settings = opts.settings ?? DEFAULT_SETTINGS;
   const days = opts.days ?? 5;
   const now = opts.now ?? new Date();
   const nowMs = now.getTime();
@@ -686,7 +690,7 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
       const fx = buildFixture({
         id: String(ev.id), league: lg.espn, leagueName: lg.name, leagueShort: lg.short,
         kickoff, status: String(st.detail ?? st.description ?? ""), statusState: state,
-        venue, home: hLite, away: aLite, model, profiles, odds, live: state === "in", intel,
+        venue, home: hLite, away: aLite, model, profiles, odds, live: state === "in", intel, settings,
       });
       if (state === "in" || state === "post") {
         const hs = Number(home.score);

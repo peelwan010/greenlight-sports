@@ -19,6 +19,7 @@ import { buildOpportunities } from "./opportunities";
 import type { Opportunity } from "./decision";
 import { anyEspnStale } from "./espn";
 import { BASKETBALL_MODEL_VERSION, FOOTBALL_MODEL_VERSION } from "./ledger";
+import { loadSettings, type ModelSettings } from "./model-settings";
 
 export interface DashboardCounts {
   finished: number;
@@ -136,7 +137,8 @@ export async function buildFootballDashboard(board: FootballBoard, now: Date, db
 
 export async function getFootballDashboard(opts: { now?: Date; force?: boolean; db?: D1Like | null } = {}): Promise<FootballDashboard> {
   const now = opts.now ?? new Date();
-  const board = await getFootballBoard({ force: opts.force, now });
+  const settings = await loadSettings(opts.db);
+  const board = await getFootballBoard({ force: opts.force, now, settings });
   return buildFootballDashboard(board, now, opts.db);
 }
 
@@ -180,7 +182,8 @@ export async function buildBasketballDashboard(board: BasketballBoard, now: Date
 
 export async function getBasketballDashboard(opts: { now?: Date; force?: boolean; db?: D1Like | null } = {}): Promise<BasketballDashboard> {
   const now = opts.now ?? new Date();
-  const board = await getBasketballBoard({ force: opts.force, now });
+  const settings = await loadSettings(opts.db);
+  const board = await getBasketballBoard({ force: opts.force, now, settings });
   return buildBasketballDashboard(board, now, opts.db);
 }
 
@@ -220,9 +223,10 @@ export async function getOverviewDashboard(opts: { now?: Date; force?: boolean; 
 
 export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean; db?: D1Like | null } = {}): Promise<OverviewWithBoards> {
   const now = opts.now ?? new Date();
+  const settings = await loadSettings(opts.db);
   const [footballBoard, basketballBoard] = await Promise.all([
-    getFootballBoard({ force: opts.force, now }).catch(() => null),
-    getBasketballBoard({ force: opts.force, now }).catch(() => null),
+    getFootballBoard({ force: opts.force, now, settings }).catch(() => null),
+    getBasketballBoard({ force: opts.force, now, settings }).catch(() => null),
   ]);
   const [football, basketball] = await Promise.all([
     footballBoard ? buildFootballDashboard(footballBoard, now, opts.db).catch(() => null) : null,

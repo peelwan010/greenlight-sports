@@ -11,6 +11,7 @@ Personal football and basketball prediction dashboard. Data comes from ESPN's pu
 - Data commits are pushed to `main` with `[skip ci]`; code pushes to `main` and manual dispatches rebuild and deploy straight away.
 - Build and deploy use the `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1, Account Settings read) and `CLOUDFLARE_ACCOUNT_ID` repository secrets.
 - Live data refreshes in the browser every 15 s on `/live` and every 20 s on Overview / Football / Basketball; API responses and ESPN fetches cache for at most 20 s.
+- `.github/workflows/learn.yml` runs daily (and on demand): it settles due predictions, then `POST /api/learn` compares the champion settings with a challenger fitted on settled predictions (chronological train/holdout split, Platt calibration + green-probability threshold). The challenger replaces the champion only when its holdout hit rate beats the champion by at least 1pt without dropping below 33% of the champion's tip count; every experiment is logged in D1 (`model_experiments`) and the active settings live in `model_settings` (`lib/model-settings.ts`, `lib/learn.ts`).
 
 ## Web
 

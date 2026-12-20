@@ -10,6 +10,11 @@ import {
 } from "./intel";
 import { computeGapProfile, gapNote as describeGap, logStat, type GapStat } from "./basketball-gap";
 import { plattCalibrate, powerNoVig } from "./odds";
+import { applyPlatt } from "./calibration";
+import {
+  DEFAULT_PROP_RULES, DEFAULT_SETTINGS, calibrateBasketballTeam,
+  type ModelSettings, type PropRuleSettings,
+} from "./model-settings";
 
 const ALIAS: Record<string, string> = { GS: "GSW", NO: "NOP", NY: "NYK", SA: "SAS", UTAH: "UTA", WSH: "WAS" };
 const normAbbr = (a: string) => ALIAS[a] ?? a;
@@ -175,16 +180,18 @@ const PROP_CALIBRATION: Record<BballStat, { a: number; b: number }> = {
   pra: { a: -0.18, b: 0.88 },
 };
 
-export function calibratedPropProb(stat: BballStat, prob: number): number {
+export function calibratedPropProb(stat: BballStat, prob: number, settings: ModelSettings = DEFAULT_SETTINGS): number {
+  const override = settings.calibration.basketballProp;
+  if (override) return applyPlatt(override, prob);
   const c = PROP_CALIBRATION[stat];
   return plattCalibrate(prob, c.a, c.b);
 }
 
-export function propVerdict(prob: number, blendedHit: number, consistency: number, kind: string): Verdict {
-  if (prob <= 0.1) return "avoid";
-  if (kind === "milestone") return prob >= 0.55 ? "lean" : "neutral";
-  if (prob >= 0.64 && blendedHit >= 0.58 && consistency >= 56) return "green";
-  if (prob >= 0.55) return "lean";
+export function propVerdict(prob: number, blendedHit: number, consistency: number, kind: string, s: PropRuleSettings = DEFAULT_PROP_RULES): Verdict {
+  if (prob <= s.avoidProb) return "avoid";
+  if (kind === "milestone") return prob >= s.milestoneLeanProb ? "lean" : "neutral";
+  if (prob >= s.greenProb && blendedHit >= s.greenHit && consistency >= s.greenConsistency) return "green";
+  if (prob >= s.leanProb) return "lean";
   return "neutral";
 }
 
@@ -200,9 +207,10 @@ function rateOf(arr: number[], line: number, side: "over" | "under") {
 export function evaluateProp(args: {
   stat: BballStat; line: number; mu: number; sd: number; series: number[]; prevSeries: number[];
   oppFactor: number; kind: PropPick["kind"];
-  baselineMu?: number; withoutSeries?: number[];
+  baselineMu?: number; withoutSeries?: number[]; settings?: ModelSettings;
 }): PropPick {
   const { stat, line, mu, sd, series, prevSeries, oppFactor, kind, baselineMu, withoutSeries } = args;
+  const settings = args.settings ?? DEFAULT_SETTINGS;
   const pOver = 1 - phi((line - mu) / sd);
   const side: "over" | "under" = pOver >= 0.5 ? "over" : "under";
   const prob = side === "over" ? pOver : 1 - pOver;
@@ -229,11 +237,11 @@ export function evaluateProp(args: {
   return {
     key: `${stat}:${line}:${side}`,
     stat, statLabel: STAT_LABEL[stat], line, side, prob,
-    calibratedProb: calibratedPropProb(stat, prob),
+    calibratedProb: calibratedPropProb(stat, prob, settings),
     uncertainty: Math.max(0.04, Math.sqrt((prob * (1 - prob)) / Math.max(10, series.length))),
     mu, sd,
     hitSeason, hitLast10, hitPrev, consistency,
-    verdict: propVerdict(prob, blendedHit, consistency, kind),
+    verdict: propVerdict(prob, blendedHit, consistency, kind, settings.prop),
     kind, oppFactor, blendedHit,
     baselineMu, baselineProb, gapLift: prob - baselineProb, hitWithout,
   };
@@ -270,9 +278,10 @@ export function availabilityImpact(intel: TeamIntel, rosterPlayers: any[]): { mi
  */
 export function recommendPlayerProp(args: {
   stat: BballStat; series: number[]; prevSeries: number[]; oppFactor: number; gapFactor: number;
-  minRatio: number; withoutSeries: number[]; floors: Record<BballStat, number>;
+  minRatio: number; withoutSeries: number[]; floors: Record<BballStat, number>; settings?: ModelSettings;
 }): { rec: PropPick; mu: number; sd: number; mainLine: number; baselineMu: number } {
   const { stat, series, prevSeries, oppFactor: factor, gapFactor, minRatio, withoutSeries, floors } = args;
+  const settings = args.settings ?? DEFAULT_SETTINGS;
   const recent = series.slice(-15);
   const ewma = weightedMean([...recent].reverse(), 0.88);
   const seasonMean = series.reduce((a, b) => a + b, 0) / series.length;
@@ -305,8 +314,8 @@ export function recommendPlayerProp(args: {
   const mainLine = Math.floor(mu) + 0.5;
   const k = Math.max(1, Math.round(0.55 * sd));
   // Recommended "likely to hit" thresholds: one step ~0.55 sd beyond the projection
-  const overPick = evaluateProp({ stat, line: Math.max(0.5, mainLine - k), mu, sd, series, prevSeries, oppFactor: factor, kind: "recommended", baselineMu, withoutSeries });
-  const underPick = evaluateProp({ stat, line: mainLine + k, mu, sd, series, prevSeries, oppFactor: factor, kind: "recommended", baselineMu, withoutSeries });
+  const overPick = evaluateProp({ stat, line: Math.max(0.5, mainLine - k), mu, sd, series, prevSeries, oppFactor: factor, kind: "recommended", baselineMu, withoutSeries, settings });
+  const underPick = evaluateProp({ stat, line: mainLine + k, mu, sd, series, prevSeries, oppFactor: factor, kind: "recommended", baselineMu, withoutSeries, settings });
   const score = (p: PropPick) => p.prob * 0.55 + p.blendedHit * 0.3 + (p.consistency / 100) * 0.15;
   const rec = score(overPick) >= score(underPick) ? overPick : underPick;
   return { rec, mu, sd, mainLine, baselineMu };
@@ -315,8 +324,9 @@ export function recommendPlayerProp(args: {
 function buildPlayerProps(args: {
   player: any; oppAbbr: string; oppName: string; teamName: string; gameId: string; data: any;
   teamIntel: TeamIntel; oppIntel: TeamIntel; missingPoints: number; missingMinutes: number; roster: any[];
+  settings?: ModelSettings;
 }): BballPlayer {
-  const { player, oppAbbr, oppName, teamName, gameId, data, teamIntel, roster } = args;
+  const { player, oppAbbr, oppName, teamName, gameId, data, teamIntel, roster, settings } = args;
   const logs: any[][] = player.logs26 ?? [];
   const prevLogs: any[][] = player.logs25 ?? [];
   const mins = logs.map((r) => Number(r[2]) || 0);
@@ -342,7 +352,7 @@ function buildPlayerProps(args: {
     const gapApplied = Math.abs(rawGapFactor - 1) > 1e-9;
     const gapConfidence = clamp(withoutSeries.length / 6, 0.35, 1);
     const gapFactor = 1 + clamp((rawGapFactor - 1) * gapConfidence, -0.18, 0.18);
-    const { rec, mu, sd, mainLine, baselineMu } = recommendPlayerProp({ stat, series, prevSeries, oppFactor: factor, gapFactor, minRatio, withoutSeries, floors });
+    const { rec, mu, sd, mainLine, baselineMu } = recommendPlayerProp({ stat, series, prevSeries, oppFactor: factor, gapFactor, minRatio, withoutSeries, floors, settings });
     rec.gapNote = describeGap(gap, stat as GapStat, player.name);
     rec.gapApplied = gapApplied;
     recommended.push(rec);
@@ -351,13 +361,13 @@ function buildPlayerProps(args: {
     for (let delta = -2; delta <= 2; delta++) {
       const line = mainLine + delta;
       if (line < 0.5) continue;
-      const p = evaluateProp({ stat, line, mu, sd, series, prevSeries, oppFactor: factor, kind: delta === 0 ? "alt" : "alt", baselineMu, withoutSeries });
+      const p = evaluateProp({ stat, line, mu, sd, series, prevSeries, oppFactor: factor, kind: delta === 0 ? "alt" : "alt", baselineMu, withoutSeries, settings });
       p.gapNote = rec.gapNote;
       allProps.push(p);
     }
     for (const line of MILESTONES[stat]) {
       if (line <= mainLine) continue;
-      const p = evaluateProp({ stat, line, mu, sd, series, prevSeries, oppFactor: factor, kind: "milestone", baselineMu, withoutSeries });
+      const p = evaluateProp({ stat, line, mu, sd, series, prevSeries, oppFactor: factor, kind: "milestone", baselineMu, withoutSeries, settings });
       p.gapNote = rec.gapNote;
       allProps.push(p);
     }
@@ -426,8 +436,9 @@ function teamSide(abbrRaw: string, teamObj: any, data: any): BballTeamSide {
   return { abbr, name, short, elo: t.elo, off: t.off, def: t.def, pace: t.pace, season: t.season, last10: t.last10 ?? [] };
 }
 
-export async function getBasketballBoard(opts: { force?: boolean; days?: number; now?: Date } = {}): Promise<BasketballBoard> {
+export async function getBasketballBoard(opts: { force?: boolean; days?: number; now?: Date; settings?: ModelSettings } = {}): Promise<BasketballBoard> {
   const data = basketballData();
+  const settings = opts.settings ?? DEFAULT_SETTINGS;
   const days = opts.days ?? 3;
   const now = opts.now ?? new Date();
   const nowMs = now.getTime();
@@ -538,8 +549,11 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     const mlAway = mkSel("ml_away", "Moneyline", `${away.short} to win`, 1 - homeWin, qa.dec, qa.am, odds?.away ? 1 / odds.away : null, qa.implied, qa.am, qa.prov, odds?.opening?.away ?? null, odds?.closing?.away ?? null);
     mlHome.hist = { hit: Math.round(hWinRate * home.last10.length), n: home.last10.length, rate: hWinRate, consistency: Math.round(hWinRate * 100 * 0.9), seasons: [] };
     mlAway.hist = { hit: Math.round(aWinRate * away.last10.length), n: away.last10.length, rate: aWinRate, consistency: Math.round(aWinRate * 100 * 0.9), seasons: [] };
-    mlHome.verdict = homeWin >= 0.62 && hWinRate >= 0.55 ? "green" : homeWin >= 0.55 ? "lean" : "neutral";
-    mlAway.verdict = 1 - homeWin >= 0.62 && aWinRate >= 0.55 ? "green" : 1 - homeWin >= 0.55 ? "lean" : "neutral";
+    const teamRule = settings.basketballTeam;
+    const calHomeWin = calibrateBasketballTeam(homeWin, settings);
+    const calAwayWin = calibrateBasketballTeam(1 - homeWin, settings);
+    mlHome.verdict = calHomeWin >= teamRule.greenProb && hWinRate >= teamRule.greenRate ? "green" : calHomeWin >= teamRule.leanProb ? "lean" : "neutral";
+    mlAway.verdict = calAwayWin >= teamRule.greenProb && aWinRate >= teamRule.greenRate ? "green" : calAwayWin >= teamRule.leanProb ? "lean" : "neutral";
     markets.push(mlHome, mlAway);
 
     // Spread
@@ -578,8 +592,10 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
       u.edge = u.calibratedProb - (qu.implied ?? iUnder / iSum); u.ev = u.odds ? u.calibratedProb * u.odds - 1 : null;
       o.hist = { hit: overHits, n: combined.length, rate: overRate, consistency: Math.round(overRate * 100 * 0.9), seasons: [] };
       u.hist = { hit: combined.length - overHits, n: combined.length, rate: 1 - overRate, consistency: Math.round((1 - overRate) * 100 * 0.9), seasons: [] };
-      o.verdict = pOver >= 0.6 && overRate >= 0.55 ? "green" : pOver >= 0.55 ? "lean" : "neutral";
-      u.verdict = 1 - pOver >= 0.6 && 1 - overRate >= 0.55 ? "green" : 1 - pOver >= 0.55 ? "lean" : "neutral";
+      const calOver = calibrateBasketballTeam(pOver, settings);
+      const calUnder = calibrateBasketballTeam(1 - pOver, settings);
+      o.verdict = calOver >= teamRule.totalGreenProb && overRate >= teamRule.totalGreenRate ? "green" : calOver >= teamRule.totalLeanProb ? "lean" : "neutral";
+      u.verdict = calUnder >= teamRule.totalGreenProb && 1 - overRate >= teamRule.totalGreenRate ? "green" : calUnder >= teamRule.totalLeanProb ? "lean" : "neutral";
       markets.push(o, u);
     }
 
@@ -656,7 +672,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
         if (outNow) continue;
         players.push(buildPlayerProps({
           player: p, oppAbbr: opp.abbr, oppName: opp.short, teamName: side.short, gameId: game.id, data,
-          teamIntel, oppIntel, missingMinutes, missingPoints, roster,
+          teamIntel, oppIntel, missingMinutes, missingPoints, roster, settings,
         }));
       }
     }

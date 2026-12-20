@@ -1,0 +1,35 @@
+name: Learn from results
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: learn
+  cancel-in-progress: false
+
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Settle due predictions
+        run: |
+          set -o pipefail
+          curl -fsS -X POST --max-time 120 https://greenlight-sports.pages.dev/api/ledger | head -c 2000
+          echo
+
+      - name: Compare champion vs challenger and promote only if better
+        run: |
+          set -o pipefail
+          curl -fsS -X POST --max-time 180 https://greenlight-sports.pages.dev/api/learn -o /tmp/learn.json
+          python3 -m json.tool /tmp/learn.json
+          python3 - /tmp/learn.json <<'EOF'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          if not report.get("ok"):
+              print("learning skipped:", report.get("skipped"))
+          for g in report.get("groups", []):
+              print(f"{g['group']}: {'PROMOTED' if g['accepted'] else 'kept'} (champion {g['champion']['hitRate']*100:.1f}% on {g['champion']['coverage']} vs challenger {g['challenger']['hitRate']*100:.1f}% on {g['challenger']['coverage']})")
+          print("version:", report.get("version"), "promoted:", report.get("promoted"))
+          EOF
