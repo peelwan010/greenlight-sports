@@ -41,10 +41,10 @@ function CalibTable({ title, bins }: { title: string; bins: { label: string; n: 
 
 export default function RecordPage() {
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
       <div className="mb-8">
         <div className="label mb-2 text-[var(--accent)]">Accountability</div>
-        <h1 className="text-[26px] font-extrabold tracking-tight text-[var(--heading)] sm:text-[34px]">
+        <h1 className="text-[24px] font-extrabold tracking-tight text-[var(--heading)] sm:text-[30px]">
           Does the bot <span className="text-[var(--accent)]">actually get it right?</span>
         </h1>
         <p className="mt-2 max-w-2xl text-[14px] leading-relaxed text-[var(--muted)]">

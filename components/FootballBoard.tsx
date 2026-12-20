@@ -111,9 +111,9 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
         <div className="mx-auto mt-3 max-w-md">
           <ProbBar
             parts={[
-              { label: `${fx.home.short} win`, value: fx.headline.home, color: "#4ade80" },
+              { label: `${fx.home.short} win`, value: fx.headline.home, color: "var(--accent)" },
               { label: "Draw", value: fx.headline.draw, color: "var(--faint)" },
-              { label: `${fx.away.short} win`, value: fx.headline.away, color: "#6bb8ff" },
+              { label: `${fx.away.short} win`, value: fx.headline.away, color: "var(--blue)" },
             ]}
             height={8}
           />
@@ -151,7 +151,7 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
           )}
         </div>
         <div className="card-soft p-4">
-          <div className="label mb-2.5 text-[#f8c35b]">What could ruin it</div>
+          <div className="label mb-2.5 text-[var(--amber)]">What could ruin it</div>
           <DotList items={fx.risks} tone="amber" />
           <div className="mt-4 grid grid-cols-3 gap-2 border-t border-white/[0.07] pt-3 text-center">
             <div>
@@ -218,9 +218,9 @@ function PickPill({ p }: { p: Fixture["topPicks"][number] }) {
     <span
       className={`inline-flex max-w-full items-center gap-1.5 overflow-hidden rounded-[4px] border px-2 py-1 text-[11.5px] font-semibold ${
         p.verdict === "green"
-          ? "border-[#4ade80]/35 bg-[#4ade80]/[0.1] text-[var(--accent)]"
+          ? "border-[var(--accent)]/35 bg-[var(--accent)]/[0.1] text-[var(--accent)]"
           : p.verdict === "trap"
-            ? "border-[#f8c35b]/35 bg-[#f8c35b]/[0.09] text-[var(--amber)]"
+            ? "border-[var(--amber)]/35 bg-[var(--amber)]/[0.09] text-[var(--amber)]"
             : "border-white/10 bg-white/[0.04] text-[var(--ink)]"
       }`}
     >
@@ -243,7 +243,7 @@ function OneXTwo({ fx }: { fx: Fixture }) {
         <div
           key={c.k}
           className={`rounded-[4px] border px-1 py-1 text-center ${
-            c.v === best ? "border-[#4ade80]/35 bg-[#4ade80]/[0.09]" : "border-white/[0.07] bg-white/[0.03]"
+            c.v === best ? "border-[var(--accent)]/35 bg-[var(--accent)]/[0.09]" : "border-white/[0.07] bg-white/[0.03]"
           }`}
         >
           <div className="text-[9.5px] font-bold uppercase tracking-wider text-[var(--faint)]">{c.k}</div>
@@ -259,13 +259,13 @@ function FixtureCard({ fx, open, onToggle }: { fx: Fixture; open: boolean; onTog
   const edgeSel = top && top.odds !== null ? top : fx.bestEdge;
   const anyLive = fx.statusState === "in";
   return (
-    <article className={`card overflow-hidden transition-colors ${open ? "border-[#4ade80]/30" : "hover:border-white/[0.16]"}`}>
+    <article className={`card overflow-hidden transition-colors ${open ? "border-[var(--accent)]/30" : "hover:border-white/[0.16]"}`}>
       <button type="button" onClick={onToggle} aria-expanded={open} className="block w-full text-left">
         <div className="grid grid-cols-[44px_1fr_auto] items-center gap-x-3 px-4 py-4 sm:grid-cols-[56px_1fr_150px_140px_18px] sm:px-5">
           <div className="text-center">
             {anyLive ? (
-              <span className="mono inline-flex items-center gap-1 text-[11px] font-bold text-[#fb7d8a]">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#fb7d8a]" />
+              <span className="mono inline-flex items-center gap-1 text-[11px] font-bold text-[var(--red)]">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--red)]" />
                 LIVE
               </span>
             ) : (
@@ -391,7 +391,7 @@ export default function FootballBoardClient({
           {pending ? "Fetching latest…" : "Refresh live data"}
         </button>
       </div>
-      {error && <div className="mb-5 rounded-[4px] border border-[#f8c35b]/30 bg-[#f8c35b]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">{error}</div>}
+      {error && <div className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">{error}</div>}
 
       <div className="mb-7 flex flex-wrap items-center gap-3">
         <div className="hide-scroll-x flex gap-1.5">
@@ -453,14 +453,14 @@ export default function FootballBoardClient({
       )}
 
       <details className="mt-12 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3 sm:px-5">
-        <summary className="label cursor-pointer list-none py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ade80]">
+        <summary className="label cursor-pointer list-none py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
           How to read this page
         </summary>
         <div className="mt-3 grid gap-x-8 gap-y-2.5 border-t border-white/[0.07] pt-4 text-[12.5px] leading-relaxed text-[var(--muted)] sm:grid-cols-2">
           <p><span className="font-semibold text-[var(--heading)]">Chance %</span> — how often this outcome comes out in thousands of simulated runs of the match.</p>
           <p><span className="font-semibold text-[var(--heading)]">&quot;Hit X% of the time&quot;</span> — how often the same kind of bet actually landed in real matches like this one, over the last three seasons.</p>
-          <p><span className="font-semibold text-[#4ade80]">Strong tip</span> — both the simulation and the real history agree it lands often, and it keeps landing season after season.</p>
-          <p><span className="font-semibold text-[#f8c35b]">Risky</span> — looks tempting on paper, but real matches have punished it recently. Treat as a maybe, not a banker.</p>
+          <p><span className="font-semibold text-[var(--accent)]">Strong tip</span> — both the simulation and the real history agree it lands often, and it keeps landing season after season.</p>
+          <p><span className="font-semibold text-[var(--amber)]">Risky</span> — looks tempting on paper, but real matches have punished it recently. Treat as a maybe, not a banker.</p>
         </div>
       </details>
     </>

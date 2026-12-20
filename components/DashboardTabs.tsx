@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { RefreshCw } from "lucide-react";
 import type { DayFixture, DayTip } from "@/lib/day-archive";
 import type { SportDashboard } from "@/lib/dashboard-window";
-import { formatKickoff, pct } from "@/lib/format";
+import { formatKickoff, formatTimeIST, pct } from "@/lib/format";
 import { isStrongTip } from "@/lib/tip-stats";
 import { fetchBoard } from "@/lib/fetch-board";
 import BoardPending from "./BoardPending";
@@ -277,7 +277,7 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
                 onClick={() => toggle(id)}
                 aria-expanded={open}
                 aria-controls={panelId}
-                className="flex min-h-11 w-full flex-wrap items-start justify-between gap-3 rounded-[4px] p-4 text-left transition hover:bg-white/[0.03] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ade80] sm:p-5"
+                className="flex min-h-11 w-full flex-wrap items-start justify-between gap-3 rounded-[4px] p-4 text-left transition hover:bg-white/[0.03] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] sm:p-5"
               >
                 <div className="min-w-0">
                   <p className="text-[11px] uppercase tracking-[0.16em] text-[var(--faint)]">
@@ -440,25 +440,30 @@ export default function DashboardTabs({
     <div>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.2em] text-[var(--accent)]/70">
+          <p className="label text-[var(--accent)]">
             {sport === "football" ? "Football" : "Basketball"} dashboard
           </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[var(--heading)] sm:text-[28px]">
+          <h1 className="mt-1 text-[24px] font-extrabold tracking-tight text-[var(--heading)] sm:text-[30px]">
             Finished, live and upcoming
           </h1>
           <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-[var(--muted)]">
             Rolling 24-hour boards on IST. Finished shows every original prediction graded against the final result; Today / Live puts live matches first and then the next 12 hours; Upcoming covers 12–24 hours ahead. Status and placement update automatically.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void refresh(true)}
-          disabled={refreshing}
-          className="inline-flex items-center gap-2 rounded-[4px] border border-white/10 bg-white/[0.04] px-3 py-2 text-[12px] font-medium text-[var(--ink)] transition hover:border-white/20 hover:bg-white/[0.08] disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
-          {refreshing ? "Updating…" : "Refresh"}
-        </button>
+        <div className="flex flex-col items-start gap-1.5 sm:items-end">
+          <button
+            type="button"
+            onClick={() => void refresh(true)}
+            disabled={refreshing}
+            className="btn !px-3 !py-1.5 text-[12px]"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
+            {refreshing ? "Updating…" : "Refresh"}
+          </button>
+          <span className="label !text-[10px] !tracking-[0.06em]" role="status" aria-live="polite">
+            {refreshing ? "Updating board…" : `Updated ${formatTimeIST(data.now)}`}
+          </span>
+        </div>
       </div>
 
       <div
@@ -491,7 +496,7 @@ export default function DashboardTabs({
             >
               <span className="flex items-center gap-2 text-[13px] font-semibold">
                 {tab.label}
-                <span className="rounded-full border border-white/10 bg-black/25 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--muted)]">
+                <span className="rounded-[4px] border border-white/10 bg-black/25 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--muted)]">
                   {counts[tab.key]}
                 </span>
               </span>
@@ -504,7 +509,7 @@ export default function DashboardTabs({
       </div>
 
       {error && (
-        <div className="mb-5 rounded-[4px] border border-[#f8c35b]/30 bg-[#f8c35b]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">
+        <div className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">
           {error}
         </div>
       )}

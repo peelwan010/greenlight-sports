@@ -2,9 +2,9 @@ import type { Verdict } from "@/lib/format";
 import { pct } from "@/lib/format";
 
 const PALETTE = [
-  ["#12291c", "#4ade80"],
+  ["#12291c", "var(--accent)"],
   ["#1e2f4a", "#8fd0ff"],
-  ["#3a2c14", "#f8c35b"],
+  ["#3a2c14", "var(--amber)"],
   ["#3a1e2a", "#ff9db0"],
   ["#2b2440", "#c9b3ff"],
   ["#1f3b3b", "#7de3d4"],
@@ -24,7 +24,7 @@ export function TeamBadge({ abbr, name, size = 34 }: { abbr?: string; name?: str
   return (
     <span
       aria-hidden="true"
-      className="inline-flex shrink-0 items-center justify-center rounded-full font-mono font-bold tracking-tight"
+      className="inline-flex shrink-0 items-center justify-center rounded-[4px] font-mono font-bold tracking-tight"
       style={{ width: size, height: size, background: bg, color: fg, fontSize: Math.max(9, size * 0.3), boxShadow: `inset 0 0 0 1px ${fg}33` }}
     >
       {label}
@@ -43,7 +43,7 @@ export function VerdictPill({ verdict, small = false }: { verdict: Verdict; smal
   const m = map[verdict];
   return (
     <span className={`pill ${m.cls}`} style={small ? { fontSize: 10, padding: "2px 7px" } : undefined}>
-      {verdict === "green" && <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#4ade80]" />}
+      {verdict === "green" && <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />}
       {m.label}
     </span>
   );
@@ -67,7 +67,7 @@ export function ProbBar({
 
 export function ConsistencyBar({ value, showValue = true }: { value: number; showValue?: boolean }) {
   const v = Math.max(0, Math.min(100, value));
-  const color = v >= 65 ? "#4ade80" : v >= 52 ? "#8fd0ff" : "#f8c35b";
+  const color = v >= 65 ? "var(--accent)" : v >= 52 ? "#8fd0ff" : "var(--amber)";
   return (
     <div className="flex items-center gap-2">
       <div className="h-1.5 w-16 overflow-hidden rounded-full bg-white/[0.08]">
@@ -90,7 +90,7 @@ export function Stat({
   accent?: "lime" | "blue" | "amber" | "red" | "none";
 }) {
   const color =
-    accent === "lime" ? "#4ade80" : accent === "blue" ? "#8fd0ff" : accent === "amber" ? "#f8c35b" : accent === "red" ? "var(--red)" : undefined;
+    accent === "lime" ? "var(--accent)" : accent === "blue" ? "#8fd0ff" : accent === "amber" ? "var(--amber)" : accent === "red" ? "var(--red)" : undefined;
   return (
     <div className="min-w-0">
       <div className="label">{label}</div>
@@ -110,7 +110,7 @@ export function Sparkbars({ values, line, height = 44 }: { values: number[]; lin
   const lineY = height - (line / max) * (height - 4) - 2;
   return (
     <svg viewBox={`0 0 ${w} ${height}`} className="w-full" style={{ height }} preserveAspectRatio="none" aria-label="Recent games versus line">
-      <line x1="0" x2={w} y1={lineY} y2={lineY} stroke="#f8c35b" strokeWidth="0.8" strokeDasharray="3 2.5" opacity="0.85" />
+      <line x1="0" x2={w} y1={lineY} y2={lineY} stroke="var(--amber)" strokeWidth="0.8" strokeDasharray="3 2.5" opacity="0.85" />
       {values.map((v, i) => {
         const h = Math.max(2, (v / max) * (height - 6));
         return (
@@ -121,7 +121,7 @@ export function Sparkbars({ values, line, height = 44 }: { values: number[]; lin
             y={height - h - 1}
             height={h}
             rx="1.2"
-            fill={v > line ? "#4ade80" : "var(--faint)"}
+            fill={v > line ? "var(--accent)" : "var(--faint)"}
             opacity={v > line ? 0.95 : 0.85}
           />
         );
@@ -169,7 +169,7 @@ export function EdgePill({ edge }: { edge: number | null | undefined }) {
 }
 
 export function DotList({ items, tone = "lime" }: { items: string[]; tone?: "lime" | "amber" }) {
-  const c = tone === "amber" ? "#f8c35b" : "#4ade80";
+  const c = tone === "amber" ? "var(--amber)" : "var(--accent)";
   return (
     <ul className="space-y-2.5">
       {items.map((t, i) => (

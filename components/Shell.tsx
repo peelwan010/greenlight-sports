@@ -21,12 +21,12 @@ function LogoMark({ size = 36 }: { size?: number }) {
         </linearGradient>
         <linearGradient id="gl-mark" x1="6" y1="6" x2="30" y2="30" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#d1fae5" />
-          <stop offset="45%" stopColor="#4ade80" />
+          <stop offset="45%" stopColor="var(--accent)" />
           <stop offset="100%" stopColor="#22c55e" />
         </linearGradient>
       </defs>
-      <rect x="0.75" y="0.75" width="34.5" height="34.5" rx="4" fill="url(#gl-tile)" stroke="#4ade80" strokeOpacity="0.45" strokeWidth="1.5" />
-      <path d="M11.5 7.5H25" stroke="#4ade80" strokeOpacity="0.22" strokeWidth="1" strokeDasharray="1.6 2.2" />
+      <rect x="0.75" y="0.75" width="34.5" height="34.5" rx="4" fill="url(#gl-tile)" stroke="var(--accent)" strokeOpacity="0.45" strokeWidth="1.5" />
+      <path d="M11.5 7.5H25" stroke="var(--accent)" strokeOpacity="0.22" strokeWidth="1" strokeDasharray="1.6 2.2" />
       <g transform="translate(6 6)">
         <path d="M17.7 7.55A7.25 7.25 0 1 0 17.7 16.45" stroke="url(#gl-mark)" strokeWidth="3.1" strokeLinecap="round" />
         <path d="M12.4 12H18.6" stroke="url(#gl-mark)" strokeWidth="3.1" strokeLinecap="round" />
@@ -93,7 +93,11 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <main className="flex-1">{children}</main>
+      {pathname === "/live" ? (
+        <div className="flex-1">{children}</div>
+      ) : (
+        <main className="flex-1">{children}</main>
+      )}
 
       <footer className="mt-16 border-t border-white/[0.07] bg-black/20">
         <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">

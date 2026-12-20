@@ -117,7 +117,7 @@ function Dashboard({ opportunities, football, basketball, stale, models }: {
       </section>
 
       <details className="group mt-12 rounded-[4px] border border-white/[0.07] bg-white/[0.015]" aria-label="Data and model status">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ade80] sm:px-5">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] sm:px-5">
           <span className="label !text-[10px]">Data and model status</span>
           <span className="mono text-[11px] text-[var(--faint)]">{stale ? "cached fallback" : "live"} · tap to view</span>
         </summary>
@@ -177,7 +177,7 @@ function LeagueRows({ fixtures }: { fixtures: Fixture[] }) {
               {pick ? (
                 <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                   <span className="font-semibold text-[var(--ink)]">{pick.label}</span>
-                  <span className="mono text-[#4ade80]">{pct(pick.prob)}</span>
+                  <span className="mono text-[var(--accent)]">{pct(pick.prob)}</span>
                   <VerdictPill verdict={pick.verdict} small />
                 </div>
               ) : null}
@@ -186,9 +186,9 @@ function LeagueRows({ fixtures }: { fixtures: Fixture[] }) {
               <ProbBar
                 height={6}
                 parts={[
-                  { label: "Home", value: fx.headline.home, color: "#4ade80" },
+                  { label: "Home", value: fx.headline.home, color: "var(--accent)" },
                   { label: "Draw", value: fx.headline.draw, color: "var(--slate)" },
-                  { label: "Away", value: fx.headline.away, color: "#6bb8ff" },
+                  { label: "Away", value: fx.headline.away, color: "var(--blue)" },
                 ]}
               />
             </div>
@@ -233,8 +233,8 @@ function GameRows({ games }: { games: BballGame[] }) {
             <ProbBar
               height={6}
               parts={[
-                { label: g.away.short, value: 1 - g.homeWin, color: "#6bb8ff" },
-                { label: g.home.short, value: g.homeWin, color: "#4ade80" },
+                { label: g.away.short, value: 1 - g.homeWin, color: "var(--blue)" },
+                { label: g.home.short, value: g.homeWin, color: "var(--accent)" },
               ]}
             />
           </div>
@@ -265,7 +265,7 @@ function PropRows({ picks }: { picks: PropPick[] }) {
               <span className="font-semibold text-[var(--ink)]">
                 {p.side === "over" ? "Over" : "Under"} {p.line} {p.statLabel}
               </span>
-              <span className="mono text-[#4ade80]">{pct(p.prob)}</span>
+              <span className="mono text-[var(--accent)]">{pct(p.prob)}</span>
               <VerdictPill verdict={p.verdict} small />
             </div>
           </div>
@@ -382,23 +382,28 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
     <div>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-[11px] uppercase tracking-[0.2em] text-[var(--accent)]/70">Rolling 24-hour board · Football &amp; Basketball</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[var(--heading)] sm:text-[28px]">
+          <p className="label text-[var(--accent)]">Rolling 24-hour board · Football &amp; Basketball</p>
+          <h1 className="mt-1 text-[24px] font-extrabold tracking-tight text-[var(--heading)] sm:text-[30px]">
             Finished, live and upcoming
           </h1>
           <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-[var(--muted)]">
             Rolling 24-hour boards on IST for both sports. Finished shows every original prediction graded against the final result; Today / Live puts live matches first and then the next 12 hours; Upcoming covers 12–24 hours ahead. Status and placement update automatically.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void refresh(true)}
-          disabled={refreshing}
-          className="inline-flex items-center gap-2 rounded-[4px] border border-white/10 bg-white/[0.04] px-3 py-2 text-[12px] font-medium text-[var(--ink)] transition hover:border-white/20 hover:bg-white/[0.08] disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
-          {refreshing ? "Updating…" : "Refresh"}
-        </button>
+        <div className="flex flex-col items-start gap-1.5 sm:items-end">
+          <button
+            type="button"
+            onClick={() => void refresh(true)}
+            disabled={refreshing}
+            className="btn !px-3 !py-1.5 text-[12px]"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
+            {refreshing ? "Updating…" : "Refresh"}
+          </button>
+          <span className="label !text-[10px] !tracking-[0.06em]" role="status" aria-live="polite">
+            {refreshing ? "Updating board…" : `Updated ${formatTimeIST(data.now)}`}
+          </span>
+        </div>
       </div>
 
       <div
@@ -431,7 +436,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
             >
               <span className="flex items-center gap-2 text-[13px] font-semibold">
                 {tab.label}
-                <span className="rounded-full border border-white/10 bg-black/25 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--muted)]">
+                <span className="rounded-[4px] border border-white/10 bg-black/25 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--muted)]">
                   {data.counts[tab.key]}
                 </span>
               </span>
@@ -444,7 +449,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
       </div>
 
       {error && (
-        <div className="mb-5 rounded-[4px] border border-[#f8c35b]/30 bg-[#f8c35b]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">
+        <div className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">
           {error}
         </div>
       )}
@@ -475,7 +480,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
                 title="Today's fixtures and calls"
                 sub="Live now first, then kicks-off within the next 12 hours (IST), grouped by league."
                 right={
-                  <Link href="/football" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[#4ade80]">
+                  <Link href="/football" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[var(--accent)]">
                     All football tips
                   </Link>
                 }
@@ -493,7 +498,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
                 title="Player props worth a look"
                 sub="Props for games live now or tipping off within the next 12 hours (IST), checked against season hit rates."
                 right={
-                  <Link href="/basketball" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[#4ade80]">
+                  <Link href="/basketball" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[var(--accent)]">
                     All basketball tips
                   </Link>
                 }
@@ -517,7 +522,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
                 title="Upcoming fixtures"
                 sub="Kick-offs more than 12 hours from now, within the next 24 hours (IST)."
                 right={
-                  <Link href="/football" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[#4ade80]">
+                  <Link href="/football" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[var(--accent)]">
                     All football tips
                   </Link>
                 }
@@ -534,7 +539,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
                 title="Upcoming games"
                 sub="Tip-offs more than 12 hours from now, within the next 24 hours (IST)."
                 right={
-                  <Link href="/basketball" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[#4ade80]">
+                  <Link href="/basketball" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[var(--accent)]">
                     All basketball tips
                   </Link>
                 }

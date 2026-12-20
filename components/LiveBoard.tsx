@@ -21,15 +21,15 @@ function fair(x: number): string {
 function Pill({ tone, children }: { tone: "live" | "green" | "blue" | "amber" | "red" | "neutral"; children: React.ReactNode }) {
   const cls =
     tone === "live"
-      ? "border-[#ff4d5a]/45 bg-[#ff4d5a]/12 text-[var(--red)]"
+      ? "border-[var(--live)]/45 bg-[var(--live)]/12 text-[var(--red)]"
       : tone === "green"
-        ? "border-[#4ade80]/40 bg-[#4ade80]/12 text-[var(--accent)]"
+        ? "border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--accent)]"
         : tone === "blue"
-          ? "border-[#6bb8ff]/35 bg-[#6bb8ff]/10 text-[var(--blue)]"
+          ? "border-[var(--blue)]/35 bg-[var(--blue)]/10 text-[var(--blue)]"
           : tone === "amber"
-            ? "border-[#f8c35b]/35 bg-[#f8c35b]/10 text-[var(--amber)]"
+            ? "border-[var(--amber)]/35 bg-[var(--amber)]/10 text-[var(--amber)]"
             : tone === "red"
-              ? "border-[#fb7d8a]/35 bg-[#fb7d8a]/10 text-[var(--red)]"
+              ? "border-[var(--red)]/35 bg-[var(--red)]/10 text-[var(--red)]"
               : "border-white/10 bg-white/[0.05] text-[var(--ink)]";
   return (
     <span className={`inline-flex shrink-0 items-center gap-1 rounded-[4px] border px-2 py-0.5 text-[10.5px] font-semibold tracking-wide ${cls}`}>
@@ -55,8 +55,8 @@ function MomentumBar({ home, away, label, score }: { home: number; away: number;
         <span className="mono text-[var(--ink)]">{label}</span>
       </div>
       <div className="mt-1.5 flex h-2 w-full overflow-hidden rounded-full bg-white/[0.06]" role="img" aria-label={`Momentum ${label}`}>
-        <div style={{ width: `${hp}%` }} className="h-full bg-[#4ade80] transition-[width] duration-500" />
-        <div style={{ width: `${100 - hp}%` }} className="h-full bg-[#6bb8ff] transition-[width] duration-500" />
+        <div style={{ width: `${hp}%` }} className="h-full bg-[var(--accent)] transition-[width] duration-500" />
+        <div style={{ width: `${100 - hp}%` }} className="h-full bg-[var(--blue)] transition-[width] duration-500" />
       </div>
       <div className="mt-1 flex justify-between text-[10.5px] text-[var(--faint)]">
         <span>Home {pctStr(home)}</span>
@@ -79,7 +79,7 @@ function Sparkline({ points }: { points: { p: number }[] }) {
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="h-9 w-full" role="img" aria-label={`Home win probability trend, now ${pctStr(last)}`}>
       <line x1="0" y1={h / 2} x2={w} y2={h / 2} stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
-      <path d={d} fill="none" stroke="#4ade80" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" />
+      <path d={d} fill="none" stroke="var(--accent)" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" />
     </svg>
   );
 }
@@ -103,8 +103,8 @@ function StatRow({
       <span className="min-w-[86px] text-center text-[10.5px] uppercase tracking-wide text-[var(--faint)]">{label}</span>
       <span className="mono text-left text-[var(--ink)]">{fmt(away)}</span>
       <div className="col-span-3 flex h-1 overflow-hidden rounded-full bg-white/[0.05]" aria-hidden="true">
-        <div style={{ width: `${hp}%` }} className="h-full bg-[#4ade80]/80" />
-        <div style={{ width: `${100 - hp}%` }} className="h-full bg-[#6bb8ff]/80" />
+        <div style={{ width: `${hp}%` }} className="h-full bg-[var(--accent)]/80" />
+        <div style={{ width: `${100 - hp}%` }} className="h-full bg-[var(--blue)]/80" />
       </div>
     </div>
   );
@@ -113,8 +113,8 @@ function StatRow({
 function EventIcon({ type }: { type: string }) {
   if (type === "goal" || type === "penalty") return <span aria-hidden="true">⚽</span>;
   if (type === "own_goal") return <span aria-hidden="true">🥅</span>;
-  if (type === "red") return <span className="inline-block h-2.5 w-2 rounded-[1px] bg-[#ff4d5a]" aria-hidden="true" />;
-  if (type === "yellow") return <span className="inline-block h-2.5 w-2 rounded-[1px] bg-[#f8c35b]" aria-hidden="true" />;
+  if (type === "red") return <span className="inline-block h-2.5 w-2 rounded-[1px] bg-[var(--live)]" aria-hidden="true" />;
+  if (type === "yellow") return <span className="inline-block h-2.5 w-2 rounded-[1px] bg-[var(--amber)]" aria-hidden="true" />;
   if (type === "sub") return <span aria-hidden="true">⇄</span>;
   return <span aria-hidden="true">•</span>;
 }
@@ -148,7 +148,7 @@ function ScoreHeader({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Pill tone="live">
-            <span className="live-dot inline-block h-1.5 w-1.5 rounded-full bg-[#ff4d5a]" aria-hidden="true" />
+            <span className="live-dot inline-block h-1.5 w-1.5 rounded-full bg-[var(--live)]" aria-hidden="true" />
             LIVE
           </Pill>
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">{league}</span>
@@ -169,11 +169,11 @@ function ScoreHeader({
         </div>
       </div>
       <div className="mt-3 flex h-2.5 w-full overflow-hidden rounded-full bg-white/[0.06]" role="img" aria-label={`Score share: ${home.short} ${home.score}, ${away.short} ${away.score}`}>
-        <div style={{ width: `${homeShare * 100}%` }} className="h-full bg-[#4ade80] transition-[width] duration-500" />
-        <div style={{ width: `${(1 - homeShare) * 100}%` }} className="h-full bg-[#6bb8ff] transition-[width] duration-500" />
+        <div style={{ width: `${homeShare * 100}%` }} className="h-full bg-[var(--accent)] transition-[width] duration-500" />
+        <div style={{ width: `${(1 - homeShare) * 100}%` }} className="h-full bg-[var(--blue)] transition-[width] duration-500" />
       </div>
       <div className="mt-2 flex h-1 w-full overflow-hidden rounded-full bg-white/[0.06]" aria-hidden="true">
-        <div style={{ width: `${p}%` }} className="h-full bg-[#ff4d5a]/80 transition-[width] duration-500" />
+        <div style={{ width: `${p}%` }} className="h-full bg-[var(--live)]/80 transition-[width] duration-500" />
       </div>
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[10.5px] uppercase tracking-wider text-[var(--faint)]">
         <span>{startLabel}</span>
@@ -501,7 +501,7 @@ function BasketballCard({ g, history }: { g: LiveBasketballGame; history: { p: n
                   <div key={b.label} className="grid grid-cols-[74px_1fr_42px] items-center gap-2 text-[10.5px]">
                     <span className="truncate text-[var(--muted)]">{b.label}</span>
                     <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.05]">
-                      <div style={{ width: `${Math.max(0, Math.min(1, b.v)) * 100}%` }} className={`h-full ${b.label.startsWith(g.home.abbr) ? "bg-[#4ade80]/80" : b.label === "OT" ? "bg-[#f8c35b]/80" : "bg-[#6bb8ff]/80"}`} />
+                      <div style={{ width: `${Math.max(0, Math.min(1, b.v)) * 100}%` }} className={`h-full ${b.label.startsWith(g.home.abbr) ? "bg-[var(--accent)]/80" : b.label === "OT" ? "bg-[var(--amber)]/80" : "bg-[var(--blue)]/80"}`} />
                     </div>
                     <span className="mono text-right text-[var(--ink)]">{pctStr(b.v)}</span>
                   </div>
@@ -646,7 +646,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
 
   if (!board) {
     return (
-      <main className="mx-auto w-full max-w-[1180px] px-4 pb-16 pt-6 sm:px-6">
+      <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
         <BoardPending loading={loading} error={error} onRetry={() => void refresh(false)} />
       </main>
     );
@@ -658,14 +658,15 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
   const okProviders = board.providers.filter((p) => p.ok);
 
   return (
-    <main className="mx-auto w-full max-w-[1180px] px-4 pb-16 pt-6 sm:px-6">
+    <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
+      <p className="label mb-1 text-[var(--accent)]">Live match engine</p>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
-            <Radio size={16} className="text-[#ff4d5a]" aria-hidden="true" />
-            <h1 className="text-[20px] font-extrabold tracking-tight text-[var(--heading)] sm:text-[24px]">Live intelligence</h1>
+            <Radio size={16} className="text-[var(--live)]" aria-hidden="true" />
+            <h1 className="text-[24px] font-extrabold tracking-tight text-[var(--heading)] sm:text-[30px]">Live intelligence</h1>
             <Pill tone="live">
-              <span className="live-dot inline-block h-1.5 w-1.5 rounded-full bg-[#ff4d5a]" aria-hidden="true" />
+              <span className="live-dot inline-block h-1.5 w-1.5 rounded-full bg-[var(--live)]" aria-hidden="true" />
               {totalLive} LIVE
             </Pill>
           </div>
@@ -697,7 +698,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
       </div>
 
       {error && (
-        <p className="mt-3 rounded-[4px] border border-[#fb7d8a]/30 bg-[#fb7d8a]/10 px-3 py-2 text-[12px] text-[var(--red)]">
+        <p className="mt-3 rounded-[4px] border border-[var(--red)]/30 bg-[var(--red)]/10 px-3 py-2 text-[12px] text-[var(--red)]">
           Refresh failed ({error}); showing the last good snapshot.
         </p>
       )}
@@ -709,7 +710,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
           </span>
           {board.providers.map((pr) => (
             <span key={`${pr.name}-${pr.sport}`} className="inline-flex items-center gap-1 text-[var(--muted)]">
-              <span className={`inline-block h-1.5 w-1.5 rounded-full ${pr.ok ? (pr.stale > 0 ? "bg-[#f8c35b]" : "bg-[#4ade80]") : "bg-[#fb7d8a]"}`} aria-hidden="true" />
+              <span className={`inline-block h-1.5 w-1.5 rounded-full ${pr.ok ? (pr.stale > 0 ? "bg-[var(--amber)]" : "bg-[var(--accent)]") : "bg-[var(--red)]"}`} aria-hidden="true" />
               <span className="mono">{pr.name}</span> {pr.sport} · {pr.ok ? `${pr.matches} live · ${pr.latencyMs}ms${pr.stale ? ` · ${pr.stale} stale` : ""}` : `failed${pr.error ? ` (${pr.error})` : ""}`}
             </span>
           ))}
