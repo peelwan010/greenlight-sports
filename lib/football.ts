@@ -640,9 +640,13 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
     const events: any[] = [];
     const seen = new Set<string>();
     // Start at yesterday's IST date so matches finishing inside the previous 24 hours are picked up.
-    for (let d = -1; d < days; d++) {
-      const dateParam = istDateString(d, now);
-      const json = await espnJson(`${ESPN_BASE}/soccer/${lg.espn}/scoreboard?dates=${dateParam}`, opts.force);
+    const dayOffsets = Array.from({ length: days + 1 }, (_, i) => i - 1);
+    const slates = await Promise.all(
+      dayOffsets.map((d) =>
+        espnJson(`${ESPN_BASE}/soccer/${lg.espn}/scoreboard?dates=${istDateString(d, now)}`, opts.force),
+      ),
+    );
+    for (const json of slates) {
       if (!json) continue;
       anyOk = true;
       for (const ev of json.events ?? []) {

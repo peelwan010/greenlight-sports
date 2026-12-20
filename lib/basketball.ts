@@ -462,8 +462,11 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
   const seen = new Set<string>();
   let live = false;
   // Start at yesterday's IST date so games finishing inside the previous 24 hours are picked up.
-  for (let d = -1; d < days; d++) {
-    const day = await espnJson(`${ESPN_BASE}/basketball/nba/scoreboard?dates=${istDateString(d, now)}`, opts.force);
+  const dayOffsets = Array.from({ length: days + 1 }, (_, i) => i - 1);
+  const slates = await Promise.all(
+    dayOffsets.map((d) => espnJson(`${ESPN_BASE}/basketball/nba/scoreboard?dates=${istDateString(d, now)}`, opts.force)),
+  );
+  for (const day of slates) {
     if (!day) continue;
     live = true;
     for (const ev of day.events ?? []) {
@@ -473,6 +476,19 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
       }
     }
   }
+  const summaries = new Map<string, any>();
+  await Promise.all(
+    events.map(async (ev) => {
+      const comp = ev.competitions?.[0];
+      if (!comp) return;
+      const st = ev.status?.type ?? comp.status?.type ?? {};
+      if (String(st.state ?? "pre") !== "pre") return;
+      const kickoffMs = Date.parse(ev.date ?? "");
+      if (!Number.isFinite(kickoffMs) || kickoffMs <= nowMs || kickoffMs > nowMs + 2 * 24 * 3600 * 1000) return;
+      const summary = await espnJson(`${ESPN_BASE}/basketball/nba/summary?event=${ev.id}`, opts.force).catch(() => null);
+      summaries.set(String(ev.id), summary);
+    }),
+  );
   const games: BballGame[] = [];
   const teamNames: Record<string, { name: string; short: string }> = {};
   const gameByTeam: Record<string, { gameId: string; opp: string; oppName: string }> = {};
@@ -503,9 +519,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
 
     const lg = data.league;
     const kickoff = ev.date ?? comp.date ?? new Date().toISOString();
-    const summary = state === "pre"
-      ? await espnJson(`${ESPN_BASE}/basketball/nba/summary?event=${ev.id}`, opts.force).catch(() => null)
-      : null;
+    const summary = state === "pre" ? summaries.get(String(ev.id)) ?? null : null;
     const intel = buildBasketballIntel({
       summary,
       home: { abbr: home.abbr, teamId: hc.team?.id ? String(hc.team.id) : null },

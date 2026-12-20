@@ -38,7 +38,7 @@ function LogoMark({ size = 36 }: { size?: number }) {
 
 function Logo() {
   return (
-    <Link href="/" prefetch={false} aria-label="GreenLight home" className="flex items-center gap-2.5 shrink-0 group">
+    <Link href="/" aria-label="GreenLight home" className="flex items-center gap-2.5 shrink-0 group">
       <span className="relative flex items-center justify-center drop-shadow-[0_0_14px_rgba(74,222,128,0.28)] transition-transform duration-200 group-hover:-translate-y-px">
         <LogoMark />
       </span>
@@ -68,7 +68,6 @@ export default function Shell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={item.href}
                   href={item.href}
-                  prefetch={false}
                   className={`inline-flex min-h-11 items-center justify-center rounded-[4px] px-0.5 py-2 text-center text-[11px] font-semibold leading-tight transition-colors sm:px-2 sm:text-[12px] md:min-h-9 md:px-3.5 md:text-[13px] ${
                     active
                       ? "bg-[var(--accent)] text-[var(--on-accent)]"

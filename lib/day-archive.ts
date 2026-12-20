@@ -430,7 +430,7 @@ export async function refreshDayResults(
   const now = opts.now ?? new Date();
   const nowIso = now.toISOString();
   let updated = 0;
-  for (const row of rows) {
+  await mapLimit(rows, 6, async (row) => {
     let tips: ArchivedTip[] = [];
     try { tips = JSON.parse(row.tips_json) as ArchivedTip[]; } catch { tips = []; }
     let storedPlayers: MatchResult["players"] = undefined;
@@ -441,12 +441,14 @@ export async function refreshDayResults(
     const needHt = row.sport === "football"
       && tips.some((t) => t.key.startsWith("ht_") || t.key.startsWith("htft_"))
       && (row.home_ht_score === null || row.away_ht_score === null);
-    if (row.status_state === "post" && row.home_score !== null && row.away_score !== null && !needBox && !needHt) continue;
+    if (row.status_state === "post" && row.home_score !== null && row.away_score !== null && !needBox && !needHt) return;
     let result: MatchResult | null = row.sport === "football"
       ? await footballResult(row.league, row.match_id, row.kickoff, cache)
       : await basketballResult(row.match_id, row.kickoff, needBox, cache);
     if (!result) {
-      const score = await statmuseMatchScore(row.sport, row.home_team, row.away_team, row.kickoff);
+      const kickoffAt = Date.parse(row.kickoff);
+      const shouldBeFinal = Number.isFinite(kickoffAt) && kickoffAt + matchDurationMs(row.sport) <= now.getTime();
+      const score = shouldBeFinal ? await statmuseMatchScore(row.sport, row.home_team, row.away_team, row.kickoff) : null;
       if (score) {
         result = {
           sport: row.sport,
@@ -485,14 +487,14 @@ export async function refreshDayResults(
       }
       if (Object.keys(merged).length) result = { ...result, players: merged };
     }
-    if (!result) continue;
+    if (!result) return;
     const kickoffMs = Date.parse(row.kickoff);
     const completedAt = Number.isFinite(kickoffMs)
       ? new Date(Math.min(now.getTime(), kickoffMs + matchDurationMs(row.sport))).toISOString()
       : nowIso;
     await updateResult(conn, row, result, nowIso, completedAt);
     updated++;
-  }
+  });
   return updated;
 }
 
