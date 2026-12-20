@@ -1,0 +1,35 @@
+const DEFAULT_RETRY_DELAYS_MS = [400, 1000, 2000, 3500];
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Fetch a JSON board from an API route, retrying transient failures (edge 503,
+ * origin 5xx, network errors) so the page recovers without a reload.
+ */
+export async function fetchBoard<T>(url: string, delays: number[] = DEFAULT_RETRY_DELAYS_MS): Promise<T> {
+  let lastError: unknown = new Error("Could not load the board");
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) {
+        let detail = "";
+        try {
+          const body = (await res.json()) as { error?: unknown };
+          if (body && typeof body.error === "string" && body.error) detail = body.error;
+        } catch {
+          // non-JSON error body (for example an edge 503 page)
+        }
+        throw new Error(detail || (res.status === 503 ? "The server is waking up. Retrying…" : `Request failed (${res.status})`));
+      }
+      const data = (await res.json()) as T & { error?: unknown };
+      if (data && typeof data === "object" && "error" in data && data.error) throw new Error(String(data.error));
+      return data;
+    } catch (e) {
+      lastError = e;
+      if (attempt < delays.length) await sleep(delays[attempt]);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Could not load the board");
+}

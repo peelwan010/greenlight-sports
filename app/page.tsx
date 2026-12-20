@@ -1,30 +1,11 @@
-import { Suspense } from "react";
 import Link from "next/link";
-import { getOverviewDashboard } from "@/lib/dashboard-window";
 import OverviewTabs from "@/components/OverviewTabs";
-
-export const dynamic = "force-dynamic";
 
 const PILLARS = [
   { n: "01", title: "League-grouped fixture rows with probability strips", body: "Every match is listed under its competition with a live probability strip, so you can read the shape of the model at a glance instead of hunting through a feed." },
   { n: "02", title: "Per-pick hit rate and three-season history", body: "Each selection carries the sample behind it — hit rate, sample size and prior seasons — so a confident call can be told apart from a lucky one." },
   { n: "03", title: "Plain-English reason for every selection", body: "Every pick explains itself in one line: price versus fair probability, form, injuries, tempo or line movement. No black box." },
 ];
-
-function SectionSkeleton() {
-  return (
-    <div className="grid gap-2" aria-hidden="true">
-      {[0, 1, 2].map((i) => (
-        <div key={i} className="h-[84px] animate-pulse rounded-[4px] border border-white/[0.06] bg-white/[0.03]" />
-      ))}
-    </div>
-  );
-}
-
-async function LiveSections() {
-  const overview = await getOverviewDashboard();
-  return <OverviewTabs initial={overview} />;
-}
 
 export default function Home() {
   return (
@@ -59,9 +40,9 @@ export default function Home() {
         ))}
       </section>
 
-      <Suspense fallback={<SectionSkeleton />}>
-        <LiveSections />
-      </Suspense>
+      <div className="mt-10">
+        <OverviewTabs />
+      </div>
     </div>
   );
 }

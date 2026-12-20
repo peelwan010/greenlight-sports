@@ -9,6 +9,8 @@ import type { BasketballBoard, BballGame, PropPick } from "@/lib/basketball";
 import { formatKickoff, formatTimeIST, pct } from "@/lib/format";
 import { ProbBar, SectionHead, VerdictPill } from "@/components/ui";
 import type { Decision, Opportunity } from "@/lib/decision";
+import { fetchBoard } from "@/lib/fetch-board";
+import BoardPending from "./BoardPending";
 import { FinishedPanel } from "./DashboardTabs";
 
 type TabKey = "finished" | "today" | "upcoming";
@@ -301,11 +303,12 @@ function liveFirst<T extends { id: string; kickoff: string }>(items: T[], liveId
   });
 }
 
-export default function OverviewTabs({ initial }: { initial: OverviewDashboard }) {
+export default function OverviewTabs({ initial = null }: { initial?: OverviewDashboard | null }) {
   const baseId = useId().replace(/:/g, "");
-  const [data, setData] = useState<OverviewDashboard>(initial);
+  const [data, setData] = useState<OverviewDashboard | null>(initial);
   const [active, setActive] = useState<TabKey>("today");
   const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({ finished: null, today: null, upcoming: null });
@@ -314,9 +317,7 @@ export default function OverviewTabs({ initial }: { initial: OverviewDashboard }
     setRefreshing(true);
     setError(null);
     try {
-      const res = await fetch(`/api/overview${force ? "?force=1" : ""}`, { cache: "no-store" });
-      if (!res.ok) throw new Error("Could not update the overview");
-      const next = (await res.json()) as OverviewDashboard;
+      const next = await fetchBoard<OverviewDashboard>(`/api/overview${force ? "?force=1" : ""}`);
       setData(next);
       setAnnouncement(
         `Updated. ${next.counts.finished} finished, ${next.counts.today} live or within 12 hours, ${next.counts.upcoming} in 12 to 24 hours.`,
@@ -324,9 +325,16 @@ export default function OverviewTabs({ initial }: { initial: OverviewDashboard }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not update the overview");
     } finally {
+      setLoading(false);
       setRefreshing(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (initial) return;
+    const start = setTimeout(() => void refresh(false), 0);
+    return () => clearTimeout(start);
+  }, [initial, refresh]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -335,6 +343,10 @@ export default function OverviewTabs({ initial }: { initial: OverviewDashboard }
     }, 20_000);
     return () => clearInterval(timer);
   }, [refresh]);
+
+  if (!data) {
+    return <BoardPending loading={loading} error={error} onRetry={() => void refresh(false)} />;
+  }
 
   function onTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, idx: number) {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;

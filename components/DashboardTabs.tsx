@@ -6,6 +6,8 @@ import type { DayFixture, DayTip } from "@/lib/day-archive";
 import type { SportDashboard } from "@/lib/dashboard-window";
 import { formatKickoff, pct } from "@/lib/format";
 import { isStrongTip } from "@/lib/tip-stats";
+import { fetchBoard } from "@/lib/fetch-board";
+import BoardPending from "./BoardPending";
 import FootballBoardClient from "./FootballBoard";
 import BasketballBoard from "./BasketballBoard";
 
@@ -368,15 +370,21 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
   );
 }
 
-export default function DashboardTabs({ initial }: { initial: SportDashboard }) {
+export default function DashboardTabs({
+  sport,
+  initial = null,
+}: {
+  sport: "football" | "basketball";
+  initial?: SportDashboard | null;
+}) {
   const baseId = useId().replace(/:/g, "");
-  const [data, setData] = useState<SportDashboard>(initial);
+  const [data, setData] = useState<SportDashboard | null>(initial);
   const [active, setActive] = useState<TabKey>("today");
   const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({ finished: null, today: null, upcoming: null });
-  const sport = initial.sport;
 
   const refresh = useCallback(
     async (force = false) => {
@@ -385,9 +393,7 @@ export default function DashboardTabs({ initial }: { initial: SportDashboard }) 
       try {
         const qs = new URLSearchParams({ sport });
         if (force) qs.set("force", "1");
-        const res = await fetch(`/api/dashboard?${qs.toString()}`, { cache: "no-store" });
-        if (!res.ok) throw new Error("Could not update the dashboard");
-        const next = (await res.json()) as SportDashboard;
+        const next = await fetchBoard<SportDashboard>(`/api/dashboard?${qs.toString()}`);
         setData(next);
         setAnnouncement(
           `Updated. ${next.counts.finished} finished, ${next.counts.today} live or within 12 hours, ${next.counts.upcoming} in 12 to 24 hours.`,
@@ -395,11 +401,18 @@ export default function DashboardTabs({ initial }: { initial: SportDashboard }) 
       } catch (e) {
         setError(e instanceof Error ? e.message : "Could not update the dashboard");
       } finally {
+        setLoading(false);
         setRefreshing(false);
       }
     },
     [sport],
   );
+
+  useEffect(() => {
+    if (initial) return;
+    const start = setTimeout(() => void refresh(false), 0);
+    return () => clearTimeout(start);
+  }, [initial, refresh]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -409,7 +422,11 @@ export default function DashboardTabs({ initial }: { initial: SportDashboard }) 
     return () => clearInterval(timer);
   }, [refresh]);
 
-  const counts = data.sport === initial.sport ? data.counts : { finished: 0, today: 0, upcoming: 0 };
+  if (!data) {
+    return <BoardPending loading={loading} error={error} onRetry={() => void refresh(false)} />;
+  }
+
+  const counts = data.counts;
 
   function onTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, idx: number) {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;

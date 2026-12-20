@@ -5,6 +5,8 @@ import { RefreshCw, ChevronDown, ChevronUp, Radio, ShieldCheck, AlertTriangle } 
 import type { LiveBoard, LiveBasketballGame, LiveFootballMatch } from "@/lib/live";
 import type { PlayerProjection } from "@/lib/live-player-projections";
 import { formatTimeIST } from "@/lib/format";
+import { fetchBoard } from "@/lib/fetch-board";
+import BoardPending from "./BoardPending";
 
 type SportFilter = "all" | "football" | "basketball";
 
@@ -584,15 +586,16 @@ function BasketballCard({ g, history }: { g: LiveBasketballGame; history: { p: n
   );
 }
 
-export default function LiveBoardClient({ initial }: { initial: LiveBoard }) {
-  const [board, setBoard] = useState<LiveBoard>(initial);
+export default function LiveBoardClient({ initial = null }: { initial?: LiveBoard | null }) {
+  const [board, setBoard] = useState<LiveBoard | null>(initial);
   const [filter, setFilter] = useState<SportFilter>("all");
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(!initial);
   const [pending, startTransition] = useTransition();
   const [history, setHistory] = useState<Record<string, { p: number }[]>>(() => {
     const seed: Record<string, { p: number }[]> = {};
-    for (const m of initial.football) seed[m.id] = [{ p: m.homeProb }];
-    for (const g of initial.basketball) seed[g.id] = [{ p: g.homeProb }];
+    for (const m of initial?.football ?? []) seed[m.id] = [{ p: m.homeProb }];
+    for (const g of initial?.basketball ?? []) seed[g.id] = [{ p: g.homeProb }];
     return seed;
   });
   const appendHistory = useCallback((next: LiveBoard) => {
@@ -607,19 +610,24 @@ export default function LiveBoardClient({ initial }: { initial: LiveBoard }) {
   const refresh = useCallback(
     async (force: boolean) => {
       try {
-        const res = await fetch(`/api/live${force ? "?force=1" : ""}`, { cache: "no-store" });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = (await res.json()) as LiveBoard & { error?: string };
-        if (data.error) throw new Error(String(data.error));
+        const data = await fetchBoard<LiveBoard>(`/api/live${force ? "?force=1" : ""}`);
         setBoard(data);
         appendHistory(data);
         setError(null);
       } catch (e) {
         setError(e instanceof Error ? e.message : "refresh failed");
+      } finally {
+        setLoading(false);
       }
     },
     [appendHistory],
   );
+
+  useEffect(() => {
+    if (initial) return;
+    const start = setTimeout(() => void refresh(false), 0);
+    return () => clearTimeout(start);
+  }, [initial, refresh]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -634,10 +642,19 @@ export default function LiveBoardClient({ initial }: { initial: LiveBoard }) {
     });
   };
 
+  const staleProviders = useMemo(() => (board?.providers ?? []).filter((p) => !p.ok || p.stale > 0), [board]);
+
+  if (!board) {
+    return (
+      <main className="mx-auto w-full max-w-[1180px] px-4 pb-16 pt-6 sm:px-6">
+        <BoardPending loading={loading} error={error} onRetry={() => void refresh(false)} />
+      </main>
+    );
+  }
+
   const football = filter === "all" || filter === "football" ? board.football : [];
   const basketball = filter === "all" || filter === "basketball" ? board.basketball : [];
   const totalLive = board.football.length + board.basketball.length;
-  const staleProviders = useMemo(() => board.providers.filter((p) => !p.ok || p.stale > 0), [board.providers]);
   const okProviders = board.providers.filter((p) => p.ok);
 
   return (

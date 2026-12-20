@@ -16,7 +16,9 @@ export async function GET(request: Request) {
     } else {
       after(() => recordBasketballBoard(dashboard.board).catch((e) => console.error("ledger basketball", e)));
     }
-    return NextResponse.json(dashboard);
+    return NextResponse.json(dashboard, {
+      headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=60" },
+    });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "dashboard failed" }, { status: 500 });
   }
