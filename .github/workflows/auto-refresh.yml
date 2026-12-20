@@ -127,8 +127,9 @@ jobs:
       - name: Settle due predictions
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          curl -fsS -X POST --max-time 120 https://greenlight-sports.pages.dev/api/ledger -o /tmp/settle.json || true
-          head -c 600 /tmp/settle.json || true
+          set -euo pipefail
+          curl -fsS -X POST --max-time 120 https://greenlight-sports.pages.dev/api/ledger -o /tmp/settle.json
+          head -c 600 /tmp/settle.json
 
       - name: Fail if pipeline reported an error
         if: steps.pipeline.outputs.exit_code != '' && steps.pipeline.outputs.exit_code != '0'

@@ -58,9 +58,9 @@ function storeResponse(res, cache, key, ttl, ctx) {
   store.set("cache-control", "public, max-age=1800");
   // Tee the stream: no buffering, so large responses cost almost no proxy CPU.
   const copy = res.clone();
-  const put = cache.put(key, new Response(copy.body, { status: 200, statusText: res.statusText, headers: store }));
+  const put = cache.put(key, new Response(copy.body, { status: res.status, statusText: res.statusText, headers: store }));
   if (ctx && ctx.waitUntil) ctx.waitUntil(put.catch(() => null));
-  return new Response(res.body, { status: 200, statusText: res.statusText, headers: out });
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
 }
 
 const worker = {
@@ -74,7 +74,7 @@ const worker = {
     const refresh = async () => {
       const r = await fetchOrigin(request, env);
       if (!r) return null;
-      if (cache && key && r.status === 200) {
+      if (cache && key && r.status >= 200 && r.status < 300) {
         try {
           return storeResponse(r, cache, key, ttl, ctx);
         } catch {
