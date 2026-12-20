@@ -116,12 +116,12 @@ function Dashboard({ opportunities, football, basketball, stale, models }: {
         )}
       </section>
 
-      <details className="mt-12 rounded-[4px] border border-white/[0.07] bg-white/[0.015]" aria-label="Data and model status">
+      <details className="group mt-12 rounded-[4px] border border-white/[0.07] bg-white/[0.015]" aria-label="Data and model status">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4ade80] sm:px-5">
           <span className="label !text-[10px]">Data and model status</span>
           <span className="mono text-[11px] text-[var(--faint)]">{stale ? "cached fallback" : "live"} · tap to view</span>
         </summary>
-        <div className="grid gap-5 border-t border-white/[0.07] px-4 py-5 text-[12.5px] sm:grid-cols-2 sm:px-5 lg:grid-cols-4">
+        <div className="hidden gap-5 border-t border-white/[0.07] px-4 py-5 text-[12.5px] sm:px-5 group-open:grid sm:group-open:grid-cols-2 lg:group-open:grid-cols-4">
           <div>
             <div className="label !text-[10px]">Football feed</div>
             <div className="mt-1 text-[var(--ink)]">{football ? `${football.fixtures.length} fixtures · ratings through ${football.ratingsThrough}` : "Unavailable — showing fallback or retry"}</div>

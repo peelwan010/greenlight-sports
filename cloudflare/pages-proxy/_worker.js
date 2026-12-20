@@ -4,7 +4,7 @@
 // responses at the edge (Workers Cache API), refreshes them in the background
 // (stale-while-revalidate), retries failed origin calls and serves a stale copy
 // whenever the origin keeps failing.
-const DEFAULT_TTL_S = 30;
+const DEFAULT_TTL_S = 300;
 const LIVE_TTL_S = 10;
 const API_TTL_S = 15;
 const STALE_MAX_MS = 24 * 60 * 60 * 1000;
