@@ -95,7 +95,7 @@ describe("pages proxy caching", () => {
     expect(afterForce.body).toEqual({ n: 2 });
   });
 
-  it("refreshes an expired API entry synchronously instead of returning stale data", async () => {
+  it("serves an expired API entry stale immediately and refreshes it in the background", async () => {
     const cache = new MemoryCache();
     vi.stubGlobal("caches", { default: cache });
     let n = 0;
@@ -110,10 +110,14 @@ describe("pages proxy caching", () => {
     await ctx.flush();
     cache.expire(url, 5_000);
 
-    const refreshed = await run(url, env, ctx);
+    const stale = await run(url, env, ctx);
+    expect(stale.res.headers.get("x-gl-cache")).toBe("STALE");
+    expect(stale.body).toEqual({ n: 1 });
     await ctx.flush();
-    expect(refreshed.res.headers.get("x-gl-cache")).toBe("REFRESH");
-    expect(refreshed.body).toEqual({ n: 2 });
+
+    const fresh = await run(url, env, ctx);
+    expect(fresh.res.headers.get("x-gl-cache")).toBe("HIT");
+    expect(fresh.body).toEqual({ n: 2 });
   });
 
   it("retries a failing origin only once and falls back to stale data", async () => {
@@ -138,6 +142,7 @@ describe("pages proxy caching", () => {
     const fallback = await run(url, env, ctx);
     expect(fallback.res.headers.get("x-gl-cache")).toBe("STALE");
     expect(fallback.body).toEqual({ n: 1 });
+    await ctx.flush();
     expect(calls.length - before).toBe(2);
 
     const forced = await run(`${url}&force=1`, env, ctx);

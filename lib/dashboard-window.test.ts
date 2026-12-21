@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mergeFinished } from "./dashboard-window";
+import { cachedResponse, resetRouteCache } from "./route-cache";
 import type { FootballDashboard } from "./dashboard-window";
 import type { BasketballDashboard } from "./dashboard-window";
 import type { DayFixture } from "./day-archive";
@@ -52,5 +53,47 @@ describe("Overview finished window", () => {
     } as unknown as FootballDashboard;
     expect(mergeFinished(football, null).map((fx) => fx.id)).toEqual(["1"]);
     expect(mergeFinished(null, null)).toEqual([]);
+  });
+});
+
+describe("route cache stale-while-revalidate", () => {
+  it("serves cached data immediately and refreshes stale entries in the background", async () => {
+    resetRouteCache();
+    let n = 0;
+    const load = vi.fn(async () => {
+      n += 1;
+      return { n };
+    });
+    const tasks: (() => Promise<void>)[] = [];
+    const schedule = (task: () => Promise<void>) => tasks.push(task);
+
+    const first = await cachedResponse("k", 1000, false, load, schedule);
+    expect(first).toEqual({ n: 1 });
+
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 5000);
+    const stale = await cachedResponse("k", 1000, false, load, schedule);
+    expect(stale).toEqual({ n: 1 });
+    expect(tasks.length).toBe(1);
+    await tasks[0]();
+    vi.useRealTimers();
+
+    const fresh = await cachedResponse("k", 1000, false, load, schedule);
+    expect(fresh).toEqual({ n: 2 });
+  });
+
+  it("falls back to the cached snapshot when a forced refresh fails", async () => {
+    resetRouteCache();
+    await cachedResponse("k2", 1000, false, async () => ({ ok: true }), () => {});
+    const fallback = await cachedResponse(
+      "k2",
+      1000,
+      true,
+      async () => {
+        throw new Error("origin down");
+      },
+      () => {},
+    );
+    expect(fallback).toEqual({ ok: true });
   });
 });

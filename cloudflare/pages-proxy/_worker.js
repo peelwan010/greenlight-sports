@@ -160,11 +160,6 @@ const worker = {
     if (!force && cached) {
       if (freshEnough(cached, ttl)) return present(cached, { "x-gl-cache": "HIT" });
       if (withinStaleWindow(cached)) {
-        if (url.pathname.startsWith("/api/")) {
-          const fresh = await refresh();
-          if (fresh) return present(fresh, { "x-gl-cache": "REFRESH" });
-          return present(cached, { "x-gl-cache": "STALE" });
-        }
         if (ctx && ctx.waitUntil) ctx.waitUntil(refresh().catch(() => null));
         else refresh().catch(() => null);
         return present(cached, { "x-gl-cache": "STALE" });

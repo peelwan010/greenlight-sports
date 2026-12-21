@@ -158,8 +158,8 @@ async function fetchEspn(url: string, force: boolean): Promise<any | null> {
       const res = await fetch(
         url,
         force
-          ? { cache: "no-store", signal: AbortSignal.timeout(8000) }
-          : { next: { revalidate: 20 }, signal: AbortSignal.timeout(8000) } as RequestInit,
+          ? { cache: "no-store", signal: AbortSignal.timeout(6000) }
+          : { next: { revalidate: 20 }, signal: AbortSignal.timeout(6000) } as RequestInit,
       );
       if (res.status === 429) {
         const retryAfter = Number(res.headers?.get?.("retry-after"));
@@ -177,8 +177,9 @@ async function fetchEspn(url: string, force: boolean): Promise<any | null> {
       breakers.delete(provider);
       await writeSnapshot(url, json, at);
       return json;
-    } catch {
-      if (attempt === 0) continue;
+    } catch (e) {
+      const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+      if (attempt === 0 && !timedOut) continue;
       recordFailure(provider);
     }
   }
