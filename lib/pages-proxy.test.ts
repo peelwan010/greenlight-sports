@@ -145,4 +145,50 @@ describe("pages proxy caching", () => {
     expect(forced.body).toEqual({ n: 1 });
     expect(calls.length - before).toBe(4);
   });
+
+  it("returns a self-refreshing HTML page instead of plain text when a page load fails with no cache", async () => {
+    const cache = new MemoryCache();
+    vi.stubGlobal("caches", { default: cache });
+    const { env, calls } = makeEnv(() => new Response("origin down", { status: 503 }));
+    const ctx = makeCtx();
+    const res = await worker.fetch(
+      new Request("https://greenlight-sports.pages.dev/live", { headers: { accept: "text/html" } }),
+      env,
+      ctx,
+    );
+    expect(res.status).toBe(503);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    const html = await res.text();
+    expect(html).toContain("The feed is retrying in the background");
+    expect(html).toContain("location.reload");
+    expect(calls.length).toBe(3);
+  });
+
+  it("serves an old cached page as a fallback when the origin is down", async () => {
+    const cache = new MemoryCache();
+    vi.stubGlobal("caches", { default: cache });
+    let fail = false;
+    const { env } = makeEnv(() =>
+      fail
+        ? new Response("origin down", { status: 503 })
+        : new Response("<html><body>live page</body></html>", {
+            status: 200,
+            headers: { "content-type": "text/html" },
+          }),
+    );
+    const ctx = makeCtx();
+    const url = "https://greenlight-sports.pages.dev/live";
+    const req = () => new Request(url, { headers: { accept: "text/html" } });
+
+    const first = await worker.fetch(req(), env, ctx);
+    await ctx.flush();
+    expect(first.status).toBe(200);
+
+    cache.expire(url, 3 * 24 * 60 * 60 * 1000);
+    fail = true;
+    const fallback = await worker.fetch(req(), env, ctx);
+    expect(fallback.status).toBe(200);
+    expect(fallback.headers.get("x-gl-cache")).toBe("FALLBACK");
+    expect(await fallback.text()).toContain("live page");
+  });
 });

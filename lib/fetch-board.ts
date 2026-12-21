@@ -1,4 +1,4 @@
-const DEFAULT_RETRY_DELAYS_MS = [500];
+const DEFAULT_RETRY_DELAYS_MS = [500, 1500, 3000];
 const REQUEST_TIMEOUT_MS = 20_000;
 
 function sleep(ms: number): Promise<void> {

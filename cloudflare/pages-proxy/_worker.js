@@ -14,8 +14,30 @@ const LIVE_TTL_S = 4;
 const API_TTL_S = 15;
 const STALE_MAX_MS = 24 * 60 * 60 * 1000;
 const ATTEMPTS = 2;
+const PAGE_ATTEMPTS = 3;
 const ORIGIN_TIMEOUT_MS = 8000;
+const PAGE_ORIGIN_TIMEOUT_MS = 12000;
 const RETRY_BACKOFF_MS = 400;
+
+function isPageRequest(request, pathname) {
+  if (pathname.startsWith("/api/")) return false;
+  const accept = request.headers.get("accept") || "";
+  return accept.includes("text/html") || request.headers.get("sec-fetch-mode") === "navigate";
+}
+
+function retryPage() {
+  return new Response(
+    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="3"><title>Retrying — GreenLight Sports</title><style>body{margin:0;background:#05070a;color:#e6edf3;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;display:grid;place-items:center;min-height:100vh;text-align:center;padding:24px}a{color:#3ddc84}</style></head><body><div><p style="letter-spacing:.12em;font-size:12px;color:#8b98a5">RETRYING</p><h1 style="font-size:20px;margin:12px 0">The feed is retrying in the background</h1><p style="font-size:13px;color:#8b98a5">This page reloads automatically in a few seconds.</p><p style="font-size:13px"><a href="">Reload now</a></p></div><script>setTimeout(function(){location.reload()},3000)</script></body></html>`,
+    {
+      status: 503,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "retry-after": "2",
+      },
+    },
+  );
+}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -36,26 +58,28 @@ function present(res, extra = {}) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-async function fetchOrigin(request, env) {
+async function fetchOrigin(request, env, page = false) {
   const headers = new Headers(request.headers);
   headers.delete("host");
   const retryable = request.method === "GET" || request.method === "HEAD";
+  const attempts = retryable ? (page ? PAGE_ATTEMPTS : ATTEMPTS) : 1;
+  const timeoutMs = page ? PAGE_ORIGIN_TIMEOUT_MS : ORIGIN_TIMEOUT_MS;
   const init = { method: request.method, headers, redirect: "manual" };
 
-  for (let i = 0; i < (retryable ? ATTEMPTS : 1); i++) {
+  for (let i = 0; i < attempts; i++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), ORIGIN_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       if (request.method !== "GET" && request.method !== "HEAD") init.body = request.body;
       const r = await env.GREENLIGHT.fetch(new Request(request.url, { ...init, signal: controller.signal }));
       if (r.status < 500) return r;
       try { await r.arrayBuffer(); } catch {}
     } catch {
-      // Timeout or network failure: retry once for idempotent requests.
+      // Timeout or network failure: retry for idempotent requests.
     } finally {
       clearTimeout(timer);
     }
-    if (i < (retryable ? ATTEMPTS : 1) - 1) await sleep(RETRY_BACKOFF_MS);
+    if (i < attempts - 1) await sleep(RETRY_BACKOFF_MS);
   }
   return null;
 }
@@ -96,6 +120,7 @@ const worker = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const force = url.searchParams.get("force") === "1";
+    const page = isPageRequest(request, url.pathname);
     const cacheable = request.method === "GET" && !url.pathname.startsWith("/_next/");
     const cache = cacheable && typeof caches !== "undefined" && caches.default ? caches.default : null;
 
@@ -107,7 +132,7 @@ const worker = {
     const ttl = ttlFor(url.pathname);
 
     const refresh = async () => {
-      const r = await fetchOrigin(request, env);
+      const r = await fetchOrigin(request, env, page);
       if (!r) return null;
       if (cache && key && r.status >= 200 && r.status < 300) {
         try {
@@ -120,9 +145,9 @@ const worker = {
     };
 
     if (!cacheable) {
-      const pass = await fetchOrigin(request, env);
+      const pass = await fetchOrigin(request, env, page);
       if (pass) return present(pass);
-      return new Response("Upstream temporarily unavailable", { status: 503, headers: { "retry-after": "2" } });
+      return page ? retryPage() : new Response("Upstream temporarily unavailable", { status: 503, headers: { "retry-after": "2" } });
     }
 
     let cached = null;
@@ -152,18 +177,19 @@ const worker = {
     // then the bare path) instead of failing the request with a 503.
     if (cache) {
       const fallbacks = [];
-      if (key && key.url !== url.href) fallbacks.push(key.url);
+      if (key && (page || key.url !== url.href)) fallbacks.push(key.url);
       const bare = `${url.origin}${url.pathname}`;
       if (bare !== url.href && bare !== keyUrl.href) fallbacks.push(bare);
       for (const href of fallbacks) {
         try {
           const alt = await cache.match(new Request(href, { method: "GET" }));
-          if (alt && withinStaleWindow(alt)) return present(alt, { "x-gl-cache": "FALLBACK" });
+          if (alt && (withinStaleWindow(alt) || page)) return present(alt, { "x-gl-cache": "FALLBACK" });
         } catch {
           // Ignore and try the next fallback.
         }
       }
     }
+    if (page) return retryPage();
     return new Response("Upstream temporarily unavailable", { status: 503, headers: { "retry-after": "2" } });
   },
 };
