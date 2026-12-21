@@ -197,6 +197,28 @@ describe("pages proxy caching", () => {
     expect(await fallback.text()).toContain("live page");
   });
 
+  it("serves the static page shell from ASSETS when the origin is down", async () => {
+    const cache = new MemoryCache();
+    vi.stubGlobal("caches", { default: cache });
+    const { env: base } = makeEnv(() => new Response("origin down", { status: 503 }));
+    const env = {
+      ...base,
+      ASSETS: {
+        fetch: vi.fn(async () => new Response("<html><body>static basketball shell</body></html>", { status: 200, headers: { "content-type": "text/html" } })),
+      },
+    };
+    const ctx = makeCtx();
+    const res = await worker.fetch(
+      new Request("https://greenlight-sports.pages.dev/basketball", { headers: { accept: "text/html" } }),
+      env,
+      ctx,
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-gl-cache")).toBe("ASSET");
+    expect(await res.text()).toContain("static basketball shell");
+    expect(env.ASSETS.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("shares one cache entry across different _cb polling keys", async () => {
     const cache = new MemoryCache();
     vi.stubGlobal("caches", { default: cache });

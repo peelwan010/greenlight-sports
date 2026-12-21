@@ -186,6 +186,17 @@ const worker = {
         }
       }
     }
+    // For static page shells, try the Pages assets binding before giving up: the
+    // prerendered HTML is identical to the origin shell and avoids the retry page.
+    if (page && env.ASSETS && request.method === "GET") {
+      try {
+        const assetUrl = new URL(url.origin + url.pathname);
+        const asset = await env.ASSETS.fetch(new Request(assetUrl.toString(), { method: "GET" }));
+        if (asset && asset.status === 200) return present(asset, { "x-gl-cache": "ASSET" });
+      } catch {
+        // Fall through to the retry page.
+      }
+    }
     if (page) return retryPage();
     return new Response("Upstream temporarily unavailable", { status: 503, headers: { "retry-after": "2" } });
   },
