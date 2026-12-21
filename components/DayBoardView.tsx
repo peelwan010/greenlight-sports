@@ -12,7 +12,7 @@ const TIER: Record<DayTip["verdict"], { label: string; pill: string; rank: numbe
 const OUTCOME: Record<number, { label: string; cls: string }> = {
   1: { label: "Won", cls: "text-[#4ade80]" },
   0.75: { label: "Half win", cls: "text-[#4ade80]" },
-  0.5: { label: "Push", cls: "text-[var(--ink)]" },
+  0.5: { label: "Tie", cls: "text-[var(--ink)]" },
   0.25: { label: "Half loss", cls: "text-[#fb7d8a]" },
   0: { label: "Lost", cls: "text-[#fb7d8a]" },
 };
@@ -39,7 +39,7 @@ function TipTable({ fixture, board }: { fixture: DayFixture; board: DayBoard }) 
   const showResults = board.day === "yesterday" || fixture.statusState === "post";
   const tips = [...fixture.tips].sort((a, b) => (TIER[a.verdict]?.rank ?? 9) - (TIER[b.verdict]?.rank ?? 9));
   if (!tips.length) {
-    return <p className="mt-3 text-[13px] text-[var(--muted)]">No non-avoid predictions were captured for this match.</p>;
+    return <p className="mt-3 text-[13px] text-[var(--muted)]">No usable predictions were captured for this match.</p>;
   }
   return (
     <div className="mt-4 overflow-x-auto">
@@ -50,9 +50,9 @@ function TipTable({ fixture, board }: { fixture: DayFixture; board: DayBoard }) 
         <thead>
           <tr className="text-[10px] uppercase tracking-[0.12em] text-[var(--faint)]">
             <th scope="col" className="border-b border-white/[0.08] py-2 pr-3 font-medium">Prediction</th>
-            <th scope="col" className="border-b border-white/[0.08] py-2 pr-3 font-medium">Tier</th>
-            <th scope="col" className="border-b border-white/[0.08] py-2 pr-3 text-right font-medium">Chance</th>
-            <th scope="col" className="border-b border-white/[0.08] py-2 pr-3 text-right font-medium">Price</th>
+            <th scope="col" className="border-b border-white/[0.08] py-2 pr-3 font-medium">Confidence</th>
+            <th scope="col" className="border-b border-white/[0.08] py-2 pr-3 text-right font-medium">Win chance</th>
+            <th scope="col" className="border-b border-white/[0.08] py-2 pr-3 text-right font-medium">Odds</th>
             {showResults && <th scope="col" className="border-b border-white/[0.08] py-2 font-medium">Result</th>}
           </tr>
         </thead>
@@ -161,13 +161,13 @@ function TierSummary({ board }: { board: DayBoard }) {
   if (!keys.length) return null;
   return (
     <div className="card-soft mb-8 p-5" aria-label="Yesterday accuracy summary">
-      <div className="text-[10px] uppercase tracking-[0.14em] text-[var(--faint)]">Bot accuracy · graded against final scores</div>
+      <div className="text-[10px] uppercase tracking-[0.14em] text-[var(--faint)]">Accuracy · checked against final scores</div>
       <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
         {keys.map((k) => {
           const b = buckets[k];
           return (
             <div key={k}>
-              <dt className="text-[11px] uppercase tracking-[0.1em] text-[var(--muted)]">{k} tips</dt>
+              <dt className="text-[11px] uppercase tracking-[0.1em] text-[var(--muted)]">{k} picks</dt>
               <dd className="tnum mt-1.5 text-[16px] font-semibold text-[var(--heading)]">
                 {b.wins}W · {b.losses}L · {b.pushes}P
               </dd>

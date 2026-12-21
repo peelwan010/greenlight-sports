@@ -108,7 +108,7 @@ export default function DayTabs({
     <section aria-labelledby={`${baseId}-heading`} className="mt-16 border-t border-white/[0.07] pt-10 sm:mt-20 sm:pt-12">
       <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
         <div>
-          <div className="text-[10px] uppercase tracking-[0.16em] text-[#4ade80]">Rolling 3-day ledger{scope}</div>
+          <div className="text-[10px] uppercase tracking-[0.16em] text-[#4ade80]">Last 3 days{scope}</div>
           <h2 id={`${baseId}-heading`} className="mt-2 text-[24px] font-bold tracking-tight text-[var(--heading)] sm:text-[28px]">
             Three-day board
           </h2>

@@ -102,7 +102,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
           <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
             <div className="max-w-xl">
-              <p className="text-sm font-semibold text-[var(--heading)]">GreenLight is an analytics tool, not a bookmaker or a tipster.</p>
+              <p className="text-sm font-semibold text-[var(--heading)]">GreenLight is a sports analytics tool, not a betting site or a tipster.</p>
               <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--muted)]">
                 &ldquo;Likely&rdquo; means the model gives it a higher probability based on data — it is never a guarantee. Odds move, lineups change, and variance is
                 real. Only stake what you can afford to lose. 18+.

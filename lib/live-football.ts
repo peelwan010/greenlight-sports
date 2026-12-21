@@ -172,7 +172,7 @@ export function predictFootballLive(input: FootballLiveInput): FootballLivePredi
 
   if (hRate.available && aRate.available) {
     drivers.push(
-      `Live shot-quality proxy ${hRate.xg.toFixed(2)}–${aRate.xg.toFixed(2)} (from shots on target, off-target shots and corners; provider does not publish xG)`,
+      `Live shot quality ${hRate.xg.toFixed(2)}–${aRate.xg.toFixed(2)} (from shots on target, shots off target and corners)`,
     );
   } else {
     drivers.push("Live team stats unavailable; rates revert to pre-match strength and game state");

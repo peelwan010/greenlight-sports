@@ -222,7 +222,7 @@ function buildFootballMatch(match: NormalizedMatch, fdata: any): LiveFootballMat
     k === "home" ? `${match.home.short} win` : k === "away" ? `${match.away.short} win` : "Draw";
   const tips = [liveTip(labelFor, { home: prediction.home, draw: prediction.draw, away: prediction.away }, { home: pre.home, draw: pre.draw, away: pre.away })];
   const left = Math.max(1, Math.round(90 - match.minute));
-  const note = `In-play model: ${match.home.score}–${match.away.score} at ${match.minute ? Math.round(match.minute) + "'" : "kickoff"} with ${left} minute${left === 1 ? "" : "s"} left, live shot quality, momentum, game state and ${match.redHome + match.redAway} red card${match.redHome + match.redAway === 1 ? "" : "s"}.`;
+  const note = `Live model: ${match.home.score}–${match.away.score} at ${match.minute ? Math.round(match.minute) + "'" : "kickoff"} with ${left} minute${left === 1 ? "" : "s"} left, using shot quality, momentum, game situation and ${match.redHome + match.redAway} red card${match.redHome + match.redAway === 1 ? "" : "s"}.`;
   return {
     sport: "football",
     id: match.id,
@@ -324,7 +324,7 @@ function buildBasketballGame(match: NormalizedMatch, bdata: any): LiveBasketball
     ),
   ];
   const periodLabel = match.period <= 4 ? `Q${match.period}` : `OT${match.period - 4}`;
-  const note = `In-play model: ${match.home.score}–${match.away.score} (${periodLabel}${match.clock ? " " + match.clock : ""}), live pace/efficiency, momentum, ${match.plays.length} plays and projects ${prediction.projectedHome.toFixed(0)}–${prediction.projectedAway.toFixed(0)}.`;
+  const note = `Live model: ${match.home.score}–${match.away.score} (${periodLabel}${match.clock ? " " + match.clock : ""}), using live pace, scoring efficiency, momentum and ${match.plays.length} plays; projects ${prediction.projectedHome.toFixed(0)}–${prediction.projectedAway.toFixed(0)}.`;
   return {
     sport: "basketball",
     id: match.id,

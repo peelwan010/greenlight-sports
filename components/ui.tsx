@@ -34,8 +34,8 @@ export function TeamBadge({ abbr, name, size = 34 }: { abbr?: string; name?: str
 
 export function VerdictPill({ verdict, small = false }: { verdict: Verdict; small?: boolean }) {
   const map: Record<Verdict, { cls: string; label: string }> = {
-    green: { cls: "pill-green", label: "Strong tip" },
-    lean: { cls: "pill-lean", label: "Good tip" },
+    green: { cls: "pill-green", label: "Strong pick" },
+    lean: { cls: "pill-lean", label: "Good pick" },
     trap: { cls: "pill-trap", label: "Risky" },
     avoid: { cls: "pill-avoid", label: "Unlikely" },
     neutral: { cls: "pill-neutral", label: "Maybe" },
@@ -160,10 +160,10 @@ export function EdgePill({ edge }: { edge: number | null | undefined }) {
     <span
       className="mono inline-flex items-center rounded-[4px] px-1.5 py-0.5 text-[11px] font-semibold"
       style={{ color: "var(--ink)", background: "rgba(255,255,255,0.06)" }}
-      title="Model probability minus the market-implied probability. Disagreement with the market is not a proven betting edge."
+      title="Our chance minus the chance implied by the odds. Disagreeing with the odds is not a proven advantage."
     >
       {pts >= 0 ? "+" : ""}
-      {pts.toFixed(1)} vs mkt
+      {pts.toFixed(1)} pts vs odds
     </span>
   );
 }

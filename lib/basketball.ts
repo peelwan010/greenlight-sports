@@ -409,23 +409,23 @@ function buildPlayerProps(args: {
   const dots: string[] = [];
   const risks: string[] = [];
   if (topRec) {
-    dots.push(`Projection: ${player.name} averages ${player.ppg} pts / ${player.rpg} reb / ${player.apg} ast this season; model projects ${topRec.mu.toFixed(1)} ${topRec.statLabel.toLowerCase()} vs ${oppName} (opponent allows ${((topRec.oppFactor - 1) * 100 >= 0 ? "+" : "")}${((topRec.oppFactor - 1) * 100).toFixed(1)}% vs league average).`);
-    dots.push(`Consistency: ${topRec.side === "over" ? "Over" : "Under"} ${topRec.line} ${topRec.statLabel} hit ${topRec.hitSeason.hits}/${topRec.hitSeason.n} this season (${pct(topRec.hitSeason.rate)}), ${topRec.hitLast10.hits}/${topRec.hitLast10.n} in the last 10${topRec.hitPrev ? `, ${pct(topRec.hitPrev.rate)} last season` : ""}.`);
-    dots.push(`Model probability ${pct(topRec.prob)} of clearing this model threshold (projection ± ${topRec.sd.toFixed(1)}); consistency score ${topRec.consistency}/100.`);
+    dots.push(`Projection: ${player.name} averages ${player.ppg} points / ${player.rpg} rebounds / ${player.apg} assists this season; we expect ${topRec.mu.toFixed(1)} ${topRec.statLabel.toLowerCase()} vs ${oppName} (this opponent allows ${((topRec.oppFactor - 1) * 100 >= 0 ? "+" : "")}${((topRec.oppFactor - 1) * 100).toFixed(1)}% compared with the league average).`);
+    dots.push(`Past results: ${topRec.side === "over" ? "Over" : "Under"} ${topRec.line} ${topRec.statLabel} landed ${topRec.hitSeason.hits}/${topRec.hitSeason.n} this season (${pct(topRec.hitSeason.rate)}), ${topRec.hitLast10.hits}/${topRec.hitLast10.n} in the last 10${topRec.hitPrev ? `, ${pct(topRec.hitPrev.rate)} last season` : ""}.`);
+    dots.push(`Our chance of clearing this mark: ${pct(topRec.prob)} (projection ± ${topRec.sd.toFixed(1)}); consistency score ${topRec.consistency}/100.`);
     if (Math.abs(minutesLast5 - seasonMin) >= 1.2 || gap.factors.pts > 1.015) {
-      const bits = [`Rotation: ${minutesLast5.toFixed(1)} minutes over the last 5 games vs ${seasonMin.toFixed(1)} on the season`];
-      if (gap.factors.pts > 1.015) bits.push(`scoring projection raised ${Math.round((gap.factors.pts - 1) * 100)}% for the ${gap.missing.map((m) => `${m.name} (${m.status})`).slice(0, 2).join(" / ")} gap`);
+      const bits = [`Playing time: ${minutesLast5.toFixed(1)} minutes over the last 5 games vs ${seasonMin.toFixed(1)} on the season`];
+      if (gap.factors.pts > 1.015) bits.push(`expected scoring raised ${Math.round((gap.factors.pts - 1) * 100)}% because of the gap left by ${gap.missing.map((m) => `${m.name} (${m.status})`).slice(0, 2).join(" / ")}`);
       dots.push(`${bits.join("; ")}.`);
     }
     if (topRec.gapNote) dots.push(topRec.gapNote);
     if (availability) {
       const label = availability.status === "probable" ? "Probable" : availability.status === "doubtful" ? "Doubtful" : "Questionable";
-      risks.push(`${label} on the official injury report — this projection assumes he plays; confirm he is active before acting.`);
+      risks.push(`${label} on the official injury report — this projection assumes he plays; check the final report before acting.`);
     }
-    if (player.min < 22) risks.push(`Minutes risk: ${player.name} averages only ${player.min} minutes — a rotation change can move a projection by 2–3 points.`);
-    if (topRec.hitSeason.n < 10) risks.push("Small 2026-27 sample (fewer than 10 games) — the prior-season rate carries more weight.");
-    risks.push("No player-prop odds are in the free feed, so this is a model projection and consistency read — not a bookmaker line, price or value bet.");
-    risks.push("One early foul-trouble night or blowout can cut minutes; player projections are higher variance than full-game markets.");
+    if (player.min < 22) risks.push(`Playing-time risk: ${player.name} averages only ${player.min} minutes — a change in rotation can move the projection by 2–3 points.`);
+    if (topRec.hitSeason.n < 10) risks.push("Small sample this season (fewer than 10 games) — last season's rate carries more weight.");
+    risks.push("No player odds are available in the free feed, so this is our projection and consistency check only.");
+    risks.push("Early foul trouble or a one-sided game can cut minutes; player picks are less predictable than full-game picks.");
   }
   return {
     id: player.id, name: player.name, team: player.team, teamName, opp: oppAbbr, oppName, pos: player.pos,
@@ -657,26 +657,26 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     const marketGap = bestEdge && (bestEdge.edge ?? 0) >= 0.04 && bestEdge.prob >= 0.4 ? bestEdge : null;
 
     const dots: string[] = [];
-    dots.push(`Model score: ${home.short} ${predHome.toFixed(1)} – ${predAway.toFixed(1)} ${away.short} (total ${predTotal.toFixed(1)}). Built from recency-weighted offence, defence and pace ratings.`);
-    dots.push(`Elo: ${home.short} ${home.elo.toFixed(0)} vs ${away.short} ${away.elo.toFixed(0)}; recent form ${home.short} ${home.season.w}-${home.season.l} (${home.season.ppg} ppg), ${away.short} ${away.season.w}-${away.season.l} (${away.season.ppg} ppg).`);
+    dots.push(`Our predicted score: ${home.short} ${predHome.toFixed(1)} – ${predAway.toFixed(1)} ${away.short} (total ${predTotal.toFixed(1)}). This comes from recent scoring, defence and pace, with recent games counting more.`);
+    dots.push(`Team strength: ${home.short} ${home.elo.toFixed(0)} vs ${away.short} ${away.elo.toFixed(0)}; recent record ${home.short} ${home.season.w}-${home.season.l} (${home.season.ppg} points per game), ${away.short} ${away.season.w}-${away.season.l} (${away.season.ppg} points per game).`);
     dots.push(`Availability: ${home.short} — ${summarizeAvailability(intel.home)}; ${away.short} — ${summarizeAvailability(intel.away)}.`);
-    dots.push(`Rotation & rest: ${home.short} ${intel.home.restLabel.toLowerCase()}; ${away.short} ${intel.away.restLabel.toLowerCase()}. Missing rotation minutes: ${home.short} ${homeImpact.missingMinutes.toFixed(0)}, ${away.short} ${awayImpact.missingMinutes.toFixed(0)}.`);
+    dots.push(`Rotation and rest: ${home.short} ${intel.home.restLabel.toLowerCase()}; ${away.short} ${intel.away.restLabel.toLowerCase()}. Missing rotation minutes: ${home.short} ${homeImpact.missingMinutes.toFixed(0)}, ${away.short} ${awayImpact.missingMinutes.toFixed(0)}.`);
     if (homeImpact.missingPoints > 0 || awayImpact.missingPoints > 0) {
-      dots.push(`Injury adjustment: model score moved from ${rawPredHome.toFixed(1)}–${rawPredAway.toFixed(1)} to ${predHome.toFixed(1)}–${predAway.toFixed(1)} for missing players (replacement-level scoring already credited).`);
+      dots.push(`Injury adjustment: predicted score moved from ${rawPredHome.toFixed(1)}–${rawPredAway.toFixed(1)} to ${predHome.toFixed(1)}–${predAway.toFixed(1)} because of missing players (their replacements' scoring is already counted).`);
     }
     if (topPicks[0]?.odds && topPicks[0].implied !== null) {
       const t = topPicks[0];
-      dots.push(`Price check: model ${pct(t.prob)} vs market-implied ${pct(t.implied)} on "${t.label}" → the model sits ${(t.edge ?? 0) >= 0 ? "+" : ""}${((t.edge ?? 0) * 100).toFixed(1)} points ${(t.edge ?? 0) >= 0 ? "above" : "below"} the market (a difference of opinion, not a proven edge).`);
+      dots.push(`Odds check: our chance ${pct(t.prob)} vs ${pct(t.implied)} implied by the odds on "${t.label}" → we are ${(t.edge ?? 0) >= 0 ? "+" : ""}${((t.edge ?? 0) * 100).toFixed(1)} points ${(t.edge ?? 0) >= 0 ? "above" : "below"} the odds (a difference of opinion, not a proven advantage).`);
     } else {
-      dots.push("No live price on the leading selection right now — judged on the model and recent form only.");
+      dots.push("No odds are listed for the leading pick right now — this is based on our model and recent form only.");
     }
     if (marketGap) {
-      dots.push(`Model vs market: our availability-adjusted model gives ${pct(marketGap.prob)} on "${marketGap.label}" while the no-vig market price implies ${pct(marketGap.implied)} — a ${((marketGap.edge ?? 0) * 100).toFixed(1)}-point disagreement (a difference of opinion, not a proven edge).`);
+      dots.push(`Us vs the odds: our adjusted model gives ${pct(marketGap.prob)} on "${marketGap.label}" while the odds (without the bookmaker's cut) imply ${pct(marketGap.implied)} — a ${((marketGap.edge ?? 0) * 100).toFixed(1)}-point disagreement (a difference of opinion, not a proven advantage).`);
     }
     const risks: string[] = [];
     if (odds) risks.push("Injury reports update until tip-off; a late scratch or minutes restriction can invalidate the adjustment. Confirm the final report before acting.");
-    risks.push("NBA totals and spreads swing with pace and garbage time; a blowout changes minutes and scoring distribution.");
-    risks.push("Injury adjustments are estimates: replacement-level scoring is credited from each team's recent rotation data, not a full lineup simulation.");
+    risks.push("Totals and score gaps swing with pace and late-game substitutions; a one-sided game changes minutes and who scores.");
+    risks.push("Injury adjustments are estimates: replacement scoring is based on each team's recent rotation, not a full simulation of every lineup.");
     if (home.missing || away.missing) risks.push("One team is missing from the ratings dataset; league-average defaults are used.");
 
     const hs = Number(hc.score);

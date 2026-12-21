@@ -11,12 +11,12 @@ function footballReliability(s: Selection): Reliability {
   const n = s.hist?.n ?? null;
   const rate = s.hist?.rate ?? null;
   if (FOOTBALL_VALIDATED.has(s.key)) {
-    return { level: "validated", label: "independent Elo/Poisson model, walk-forward validation", n, hitRate: rate };
+    return { level: "validated", label: "own rating model, checked on past matches", n, hitRate: rate };
   }
   if (FOOTBALL_WEAK.has(s.key)) {
-    return { level: "weak", label: "goals model, walk-forward Platt calibrated", n, hitRate: rate };
+    return { level: "weak", label: "goals model, checked on past matches", n, hitRate: rate };
   }
-  return { level: "untested", label: "no out-of-sample record for this market", n, hitRate: rate };
+  return { level: "untested", label: "no past-results record yet", n, hitRate: rate };
 }
 
 function footballOpp(board: FootballBoard, fixture: FootballBoard["fixtures"][number], s: Selection): Opportunity {
@@ -93,7 +93,7 @@ function propOpp(board: BasketballBoard, pick: PropPick, index: number): Opportu
     rawProb: pick.prob,
     calibratedProb: pick.calibratedProb,
     quote: null,
-    reliability: { level: "weak", label: "walk-forward prop backtest", n, hitRate: null },
+    reliability: { level: "weak", label: "checked on past player games", n, hitRate: null },
     dataQuality: 0.8,
     flags,
     injuryStatus: null,
@@ -125,7 +125,7 @@ export function buildOpportunities(args: { football: FootballBoard | null; baske
       if (Number.isFinite(t) && (t < now.getTime() - 2 * 3600 * 1000 || t > now.getTime() + horizon)) continue;
       for (const s of g.markets) {
         if ((s.group === "Moneyline" || s.group === "Spread" || s.group === "Total") && s.odds !== null) {
-          list.push(basketballMarketOpp(g, s, { level: "untested", label: "no out-of-sample team-market record", n: null, hitRate: null }, ["untested-market"]));
+          list.push(basketballMarketOpp(g, s, { level: "untested", label: "no past-results record yet", n: null, hitRate: null }, ["untested-market"]));
         }
       }
     }
@@ -135,7 +135,7 @@ export function buildOpportunities(args: { football: FootballBoard | null; baske
   return rankOpportunities(list);
 }
 
-export type WatchStatus = "Not currently bettable" | "Market available" | "Expired";
+export type WatchStatus = "Not currently available" | "Odds available" | "Expired";
 
 export interface WatchItem {
   id: string;
@@ -156,7 +156,7 @@ export interface WatchItem {
 function watchStatus(kickoff: string, hasPrice: boolean, now: Date): WatchStatus {
   const t = Date.parse(kickoff);
   if (Number.isFinite(t) && t < now.getTime()) return "Expired";
-  return hasPrice ? "Market available" : "Not currently bettable";
+  return hasPrice ? "Odds available" : "Not currently available";
 }
 
 /**
@@ -187,8 +187,8 @@ export function buildWatchlist(args: { football: FootballBoard | null; basketbal
               selection: s.label,
               modelProb: prob,
               fairOdds: fairOdds(prob),
-              reason: "Independent model leans this way; price is available for comparison",
-              suggestedLine: `Current price ${s.odds.toFixed(2)}`,
+              reason: "Our model leans this way, and the odds are available to compare",
+              suggestedLine: `Current odds ${s.odds.toFixed(2)}`,
               status: watchStatus(fx.kickoff, true, now),
             });
           }
@@ -206,7 +206,7 @@ export function buildWatchlist(args: { football: FootballBoard | null; basketbal
           selection: s.label,
           modelProb: prob,
           fairOdds: fairOdds(prob),
-          reason: "Model probability is high enough to monitor, but no bookmaker price is quoted yet",
+          reason: "Our model rates this likely enough to watch, but no odds are listed yet",
           suggestedLine: prob >= 0.5 ? `Fair line around ${fairOdds(prob)?.toFixed(2) ?? "—"}` : null,
           status: watchStatus(fx.kickoff, false, now),
         });
@@ -233,7 +233,7 @@ export function buildWatchlist(args: { football: FootballBoard | null; basketbal
           selection: s.label,
           modelProb: s.calibratedProb,
           fairOdds: fairOdds(s.calibratedProb),
-          reason: "Independent model call with no current bookmaker price",
+          reason: "Our model likes this pick, but no odds are listed yet",
           suggestedLine: null,
           status: watchStatus(g.kickoff, false, now),
         });
@@ -252,7 +252,7 @@ export function buildWatchlist(args: { football: FootballBoard | null; basketbal
         selection: `${playerName} ${p.side} ${p.line} ${p.statLabel}`,
         modelProb: p.calibratedProb,
         fairOdds: fairOdds(p.calibratedProb),
-        reason: p.gapLift ? "Rotation/usage model projects an edge; no bookmaker line attached" : "Player projection is above the listed line; no bookmaker price attached",
+        reason: p.gapLift ? "Our minutes model expects more from him than usual; no odds attached" : "Our player projection is above the listed line; no odds attached",
         suggestedLine: `Line ${p.line} ${p.side} ${p.statLabel}`,
         status: watchStatus("", false, now),
       });

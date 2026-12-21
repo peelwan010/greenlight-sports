@@ -110,42 +110,42 @@ export function evaluateOpportunity(input: OpportunityInput): Opportunity {
 
   let decision: Decision = "NO BET";
   if (odds === null) {
-    reasons.push("No real price for this selection, so value cannot be measured");
+    reasons.push("No real price for this selection, so value cannot be compared with our estimate");
   } else if (hard) {
-    risks.push("Model input for this market is untested or incomplete");
+    risks.push("This pick type has not been checked against past results yet, or some data is missing");
   } else if (!qualityOk) {
-    risks.push("Data quality below the threshold for a recommendation");
+    risks.push("The data behind this pick is not reliable enough to recommend it");
   } else if (input.reliability.level === "none" || input.reliability.level === "untested") {
-    risks.push("No validated historical track record for this market");
+    risks.push("This pick type has no proven track record yet");
   } else if (sufficientEdge && confidenceOk) {
     decision = "BET";
   } else if (ev !== null && ev > 0 && edge !== null && edge > uncertainty * 0.25 && !longshotOverconfident && !shortPriceLowValue) {
     decision = "LEAN";
   } else if (shortPriceLowValue) {
-    risks.push("Short price offers too little value for the risk");
+    risks.push("The odds are too low for the risk involved");
   } else if (longshotOverconfident) {
-    risks.push("Claimed edge on a low-probability outcome is implausibly large; not promoted");
+    risks.push("The estimated advantage looks too good to be true for such an unlikely outcome");
   } else if (sufficientEdge && !confidenceOk) {
-    risks.push("Data quality or uncertainty does not meet the recommendation threshold");
+    risks.push("There is too much uncertainty or missing data to recommend this pick");
   } else {
-    reasons.push("Best available price does not beat the fair probability by enough");
+    reasons.push("The best available odds do not make this pick worth taking");
   }
-  if (underdog) risks.push("Underdog pick: higher variance, keep stake conservative");
-  if (input.dataQuality < 0.65 && odds !== null) risks.push("Data quality below the 65% BET threshold");
+  if (underdog) risks.push("Outsider pick: less likely to land, so go carefully");
+  if (input.dataQuality < 0.65 && odds !== null) risks.push("The data behind this pick is not reliable enough for a firm recommendation");
 
   if (odds !== null && implied !== null) {
-    reasons.push(`Best price ${odds.toFixed(2)} implies ${(implied * 100).toFixed(1)}%; fair estimate ${(p * 100).toFixed(1)}%`);
-    if (ev !== null) reasons.push(`Priced at ${(ev * 100 >= 0 ? "better than" : "worse than")} the fair probability`);
+    reasons.push(`Best odds ${odds.toFixed(2)} suggest a ${(implied * 100).toFixed(1)}% chance; our estimate is ${(p * 100).toFixed(1)}%`);
+    if (ev !== null) reasons.push(`The odds are ${(ev * 100 >= 0 ? "more generous" : "less generous")} than our estimate`);
   }
   if (input.reliability.n !== null) {
-    reasons.push(`Historical ${input.reliability.label}: ${input.reliability.n} settled picks${input.reliability.hitRate !== null ? `, ${(input.reliability.hitRate * 100).toFixed(1)}% hit rate` : ""}`);
+    reasons.push(`Past results (${input.reliability.label}): ${input.reliability.n} graded picks${input.reliability.hitRate !== null ? `, ${(input.reliability.hitRate * 100).toFixed(1)}% won` : ""}`);
   }
-  if (input.reliability.level === "weak") risks.push("Market has only weak historical validation");
-  if (input.reliability.level === "untested") risks.push("Market is untested out of sample");
-  if (flags.includes("gap-unvalidated")) risks.push("Usage-gap lift is not validated out of sample and is excluded from value");
-  if (input.injuryStatus && input.injuryStatus !== "available") risks.push(`Player listed ${input.injuryStatus}`);
-  if (uncertainty >= 0.06) risks.push(`High estimation uncertainty (±${(uncertainty * 100).toFixed(1)}%)`);
-  if (!qualityOk) risks.push("Partial data");
+  if (input.reliability.level === "weak") risks.push("This pick type has only limited past evidence");
+  if (input.reliability.level === "untested") risks.push("This pick type has not been tested on new data yet");
+  if (flags.includes("gap-unvalidated")) risks.push("The boost for missing teammates is not proven yet and is not counted as an advantage");
+  if (input.injuryStatus && input.injuryStatus !== "available") risks.push(`Player is listed as ${input.injuryStatus}`);
+  if (uncertainty >= 0.06) risks.push(`Our estimate is uncertain by about ±${(uncertainty * 100).toFixed(1)}%`);
+  if (!qualityOk) risks.push("Some data is missing");
   for (const f of flags) if (!f.startsWith("gap-") && f.includes("-")) risks.push(f.replace(/-/g, " "));
 
   const kellyCap = underdog ? 0.02 : 0.05;

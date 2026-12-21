@@ -547,41 +547,41 @@ export function buildFixture(args: {
   const dots: string[] = [];
   const top = topPicks[0];
   const bucketShort = BUCKET_SHORT[bucket] ?? "similar matchups";
-  dots.push(`Model scoreline: ${home.short} ${lh.toFixed(2)} – ${la.toFixed(2)} ${away.short} expected goals, built from attack/defence ratings weighted to recent form.`);
-  dots.push(`Elo: ${home.short} ${home.elo.toFixed(0)} vs ${away.short} ${away.elo.toFixed(0)} — a ${Math.abs(eloDiff).toFixed(0)}-point gap after home advantage (${bucketShort}).`);
+  dots.push(`Our predicted score: ${home.short} ${lh.toFixed(2)} – ${la.toFixed(2)} ${away.short}. This comes from how well each team attacks and defends, with recent games counting more.`);
+  dots.push(`Team strength: ${home.short} ${home.elo.toFixed(0)} vs ${away.short} ${away.elo.toFixed(0)} — a ${Math.abs(eloDiff).toFixed(0)}-point gap after home advantage (${bucketShort}).`);
   if (top) {
     if (top.hist) {
       const seasonStr = top.hist.seasons.map((s) => `${s.season.replace("20", "'")}: ${pct(s.rate)}`).join(" · ");
-      dots.push(`History check: "${top.label}" landed ${pct(top.hist.rate)} of the time in ${bucketShort} over 3 seasons (${top.hist.n} matches; ${seasonStr}).`);
+      dots.push(`Past results: "${top.label}" happened ${pct(top.hist.rate)} of the time in ${bucketShort} over 3 seasons (${top.hist.n} matches; ${seasonStr}).`);
     }
     const over25Home = home.rates.over25, over25Away = away.rates.over25;
-    dots.push(`Form: ${home.short} went Over 2.5 in ${pct(over25Home)} of their last 10 and scored 2+ in ${pct(home.rates.scored2)}; ${away.short} went Over 2.5 in ${pct(over25Away)} and scored 2+ in ${pct(away.rates.scored2)}.`);
+    dots.push(`Recent form: ${home.short} had 3+ goals in ${pct(over25Home)} of their last 10 and scored 2+ in ${pct(home.rates.scored2)}; ${away.short} had 3+ goals in ${pct(over25Away)} and scored 2+ in ${pct(away.rates.scored2)}.`);
     if (top.odds && top.implied !== null) {
-      dots.push(`Price check: model gives ${pct(top.prob)} vs ${args.odds?.provider ?? "market"}-implied ${pct(top.implied)} → the model sits ${top.edge !== null && top.edge >= 0 ? "+" : ""}${((top.edge ?? 0) * 100).toFixed(1)} points ${(top.edge ?? 0) >= 0 ? "above" : "below"} the market price (a difference of opinion, not a proven edge; the market has been sharper on 1X2).`);
+      dots.push(`Odds check: our chance is ${pct(top.prob)} vs ${pct(top.implied)} implied by the ${args.odds?.provider ?? "market"} odds → we are ${top.edge !== null && top.edge >= 0 ? "+" : ""}${((top.edge ?? 0) * 100).toFixed(1)} points ${(top.edge ?? 0) >= 0 ? "above" : "below"} the odds (a difference of opinion, not a proven advantage; the odds are usually a bit sharper on match results).`);
     } else {
-      dots.push("No live bookmaker price on this selection right now — this call is based on the model and 3-season history only, with no value check.");
+      dots.push("No odds are listed for this pick right now — this call is based on our model and 3-season history only.");
     }
   }
   if (leagueOverall?.n) {
     const lgKey = ["over25", "btts", "home"].includes(top?.key ?? "") ? top?.key : "over25";
     const lgHist = lgKey ? histFromProfile(leagueOverall, lgKey) : null;
-    if (lgHist) dots.push(`League baseline: across all ${leagueOverall.n} matches in this league over 3 seasons, the same archetype (${lgKey}) hit ${pct(lgHist.rate)} of the time.`);
+    if (lgHist) dots.push(`League average: across all ${leagueOverall.n} matches in this league over 3 seasons, a pick like this landed ${pct(lgHist.rate)} of the time.`);
   }
   dots.push(`Availability: ${home.short} — ${summarizeAvailability(intel.home)}; ${away.short} — ${summarizeAvailability(intel.away)}.`);
   const lineups = (t: TeamIntel, short: string) => t.lineupStatus === "confirmed" ? `${short} XI confirmed (${t.lineup.length})` : `${short} XI not announced yet`;
   dots.push(`Lineups: ${lineups(intel.home, home.short)}; ${lineups(intel.away, away.short)}.`);
-  dots.push(`Rest & rotation: ${home.short} ${intel.home.restLabel.toLowerCase()}; ${away.short} ${intel.away.restLabel.toLowerCase()}.`);
+  dots.push(`Rest and rotation: ${home.short} ${intel.home.restLabel.toLowerCase()}; ${away.short} ${intel.away.restLabel.toLowerCase()}.`);
   if (Math.abs(lh - rawLh) > 0.01 || Math.abs(la - rawLa) > 0.01) {
-    dots.push(`Availability & rest adjustment: expected goals moved from ${rawLh.toFixed(2)}–${rawLa.toFixed(2)} to ${lh.toFixed(2)}–${la.toFixed(2)}.`);
+    dots.push(`Availability and rest adjustment: predicted goals changed from ${rawLh.toFixed(2)}–${rawLa.toFixed(2)} to ${lh.toFixed(2)}–${la.toFixed(2)}.`);
   }
   if (marketGap) {
-    dots.push(`Model vs market: our adjusted model gives ${pct(marketGap.prob)} on "${marketGap.label}" while the no-vig market price implies ${pct(marketGap.implied)} — a ${((marketGap.edge ?? 0) * 100).toFixed(1)}-point disagreement. Backtests show this disagreement has lost to closing prices, so treat it as a difference of opinion, not an edge.`);
+    dots.push(`Us vs the odds: our adjusted model gives ${pct(marketGap.prob)} on "${marketGap.label}" while the odds (without the bookmaker's cut) imply ${pct(marketGap.implied)} — a ${((marketGap.edge ?? 0) * 100).toFixed(1)}-point disagreement. Past tests show these disagreements have not beaten the closing odds, so treat it as a difference of opinion, not an advantage.`);
   }
 
   const risks: string[] = [];
-  if (top?.verdict === "trap") risks.push(`Model is ${((top.prob - (top.hist?.rate ?? 0)) * 100).toFixed(0)} points more optimistic than 3-season history — the market may be pricing that gap.`);
-  if (top?.hist && top.hist.n < 90) risks.push(`Only ${top.hist.n} similar matches in the Elo band — history is thin, so lean more on the model.`);
-  if (!args.odds) risks.push("No market price is attached to this fixture, so there is no odds/EV check and no live line to compare against.");
+  if (top?.verdict === "trap") risks.push(`Our model is ${((top.prob - (top.hist?.rate ?? 0)) * 100).toFixed(0)} points more hopeful than the last 3 seasons — the odds may already account for that.`);
+  if (top?.hist && top.hist.n < 90) risks.push(`Only ${top.hist.n} similar matches in this strength range — past results are thin, so trust the history less.`);
+  if (!args.odds) risks.push("No odds are listed for this match, so we cannot compare our pick with the odds.");
   if (intel.home.lineupStatus !== "confirmed" || intel.away.lineupStatus !== "confirmed") risks.push("Confirmed lineups are not published yet for at least one side; team news can move the model closer to kickoff.");
   risks.push("Injury and rest adjustments are estimates based on ESPN's published flags and recent match dates, not a full lineup simulation.");
   if (home.missing || away.missing) risks.push("One team has no rating history in the dataset (newly promoted or renamed) — ratings use league-average defaults.");

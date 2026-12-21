@@ -93,19 +93,19 @@ function PlayerCard({ player, open, onToggle }: { player: BballPlayer; open: boo
         <div className="border-t border-white/[0.07] p-4">
           <div className="grid gap-4 sm:grid-cols-3">
             <div>
-              <div className="label mb-2">Per-game</div>
+              <div className="label mb-2">Season average</div>
               <div className="flex gap-3">
-                <Stat label="Pts" value={player.ppg.toFixed(1)} />
-                <Stat label="Reb" value={player.rpg.toFixed(1)} />
-                <Stat label="Ast" value={player.apg.toFixed(1)} />
+                <Stat label="Points" value={player.ppg.toFixed(1)} />
+                <Stat label="Rebounds" value={player.rpg.toFixed(1)} />
+                <Stat label="Assists" value={player.apg.toFixed(1)} />
               </div>
               <div className="mt-3">
-                <div className="label mb-1">Season shape (pts/reb/ast)</div>
+                <div className="label mb-1">Recent games (points / rebounds / assists)</div>
                 <Sparkbars values={recent} line={Math.max(...recent) / 2} height={30} />
               </div>
             </div>
             <div>
-              <div className="label mb-2">Why the bot likes this line-up</div>
+              <div className="label mb-2">Why we like this pick</div>
               <DotList items={player.dots.length ? player.dots : ["No standout signals — the numbers look ordinary tonight."]} />
               {player.availability && (
                 <div className="mt-3 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-3 py-2 text-[12px] text-[var(--amber)]">
@@ -114,7 +114,7 @@ function PlayerCard({ player, open, onToggle }: { player: BballPlayer; open: boo
               )}
               {!player.availability && player.teammatesOut.length > 0 && (
                 <div className="mt-3 rounded-[4px] border border-[var(--accent)]/25 bg-[var(--accent)]/[0.07] px-3 py-2 text-[12px] text-[var(--accent)]">
-                  Usage gap: {player.teammatesOut.slice(0, 3).join(", ")} unavailable — his shots, minutes and lines are adjusted from how he actually played when they sat.
+                  Teammates out: {player.teammatesOut.slice(0, 3).join(", ")} unavailable — his shots, minutes and expected numbers are adjusted from how he actually played when they sat.
                 </div>
               )}
               {player.minutesLast5 > 0 && (
@@ -124,7 +124,7 @@ function PlayerCard({ player, open, onToggle }: { player: BballPlayer; open: boo
               )}
             </div>
             <div>
-              <div className="label mb-2">Watch out for</div>
+              <div className="label mb-2">What to watch</div>
               <DotList tone="amber" items={player.risks.length ? player.risks : ["Nothing flagged — minutes and matchup look normal."]} />
             </div>
           </div>
@@ -178,7 +178,7 @@ function GameCard({ game, open, onToggle }: { game: BballGame; open: boolean; on
         <div className="border-t border-white/[0.07] p-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <div className="label mb-2">Why the bot sees it this way</div>
+              <div className="label mb-2">Why we see it this way</div>
               <DotList items={game.dots.length ? game.dots : ["Even matchup — no strong signal either way."]} />
               {game.intel && (
                 <div className="mt-3 grid gap-2 border-t border-white/[0.07] pt-3 text-[12px] leading-relaxed">
@@ -196,12 +196,12 @@ function GameCard({ game, open, onToggle }: { game: BballGame; open: boolean; on
               )}
             </div>
             <div>
-              <div className="label mb-2">Watch out for</div>
+              <div className="label mb-2">What to watch</div>
               <DotList tone="amber" items={game.risks.length ? game.risks : ["Nothing flagged for this game."]} />
             </div>
           </div>
           <div className="mt-4">
-            <div className="label mb-1.5">Game tips</div>
+            <div className="label mb-1.5">Game predictions</div>
             <div className="rounded-[4px] border border-white/[0.07]">
               {tips.length ? (
                 tips.map((s: Selection) => (
@@ -213,7 +213,7 @@ function GameCard({ game, open, onToggle }: { game: BballGame; open: boolean; on
                   </div>
                 ))
               ) : (
-                <p className="px-3 py-3 text-[12.5px] text-[var(--faint)]">No game tips clear the consistency bar for this one.</p>
+                <p className="px-3 py-3 text-[12.5px] text-[var(--faint)]">No game picks meet the consistency bar for this one.</p>
               )}
             </div>
           </div>
@@ -323,7 +323,7 @@ export default function BasketballBoard({
       <div className="mb-7 flex flex-wrap items-center gap-3">
         <div className="flex gap-1.5">
           {([
-            ["props", "Player props", props.length],
+            ["props", "Player picks", props.length],
             ["games", "Games", windowedGames.length],
           ] as [Tab, string, number][]).map(([id, label, n]) => (
             <button key={id} type="button" onClick={() => setTab(id)} className={`chip ${tab === id ? "chip-active" : ""}`}>
@@ -340,19 +340,19 @@ export default function BasketballBoard({
       {tab === "props" ? (
         <>
           <SectionHead
-            eyebrow="Player engine"
-            title={props.length ? `${props.length} prop lines worth a look` : "No prop lines graded yet"}
+            eyebrow="Player picks"
+            title={props.length ? `${props.length} player picks worth a look` : "No player picks ready yet"}
             sub={
               props.length
-                ? `${strongCount} strong tips where the simulation and the player's real hit rates agree. Usage gaps show where a missing teammate changes who eats the shots. Open any player for every line and the reasoning.`
-                : "The NBA feed returned no graded lines for today. Hit refresh, or check back closer to tip-off."
+                ? `${strongCount} strong picks where the simulation and the player's real hit rates agree. Teammates-out picks show where a missing player changes who gets the shots. Open any player for every line and the reasoning.`
+                : "The NBA feed returned no player picks for today. Hit refresh, or check back closer to tip-off."
             }
           />
           {board.gapEdges?.filter((e) => tabMode === "all" || visibleGameIds.has(e.gameId)).length > 0 && (
             <div className="mb-7 rounded-[4px] border border-[var(--accent)]/30 bg-[var(--accent)]/[0.06] p-5">
-              <div className="mono mb-1.5 text-[11px] uppercase tracking-wider text-[var(--accent)]">Usage gaps · best lines after a teammate sits</div>
+              <div className="mono mb-1.5 text-[11px] uppercase tracking-wider text-[var(--accent)]">Teammates out · best picks when a key player sits</div>
               <p className="mb-4 text-[12px] leading-relaxed text-[var(--muted)]">
-                The model checks who is out, then measures how each teammate actually played in the games that player missed. These are the lines lifted most by those splits — not just a flat minutes bump.
+                The model checks who is out, then measures how each teammate actually played in the games that player missed. These are the picks boosted most by those splits — not just a flat minutes bump.
               </p>
               <div className="space-y-3">
                 {board.gapEdges.filter((e) => tabMode === "all" || visibleGameIds.has(e.gameId)).map((e) => (
@@ -365,7 +365,7 @@ export default function BasketballBoard({
                       <span className="mono ml-auto text-[12px] text-[var(--heading)]">{pct(e.prob)} <span className="text-[var(--faint)]">chance</span></span>
                     </div>
                     <div className="mono mt-1.5 text-[11px] leading-relaxed text-[var(--faint)]">
-                      {e.team} vs {e.opp} · projection {e.mu.toFixed(1)} (was {e.baselineMu.toFixed(1)} before the gap) · chance before gap {pct(e.baselineProb)}
+                      {e.team} vs {e.opp} · projection {e.mu.toFixed(1)} (was {e.baselineMu.toFixed(1)} before the gap) · chance before the boost {pct(e.baselineProb)}
                       {e.hitWithout ? ` · hit ${e.hitWithout.hits}/${e.hitWithout.n} in games the teammate sat` : ""}
                     </div>
                     <div className="mt-2 break-words text-[12.5px] leading-relaxed text-[var(--muted)]">{e.reason}</div>
@@ -397,9 +397,9 @@ export default function BasketballBoard({
           </div>
           {!props.length && (
             <div className="card p-8 text-center">
-              <p className="text-[15px] font-semibold text-[var(--heading)]">No props graded right now</p>
+              <p className="text-[15px] font-semibold text-[var(--heading)]">No player picks ready right now</p>
               <p className="mx-auto mt-2 max-w-md text-[13px] leading-relaxed text-[var(--muted)]">
-                Lines usually appear a few hours before tip-off. Try refresh, or switch to the Games tab for match-level reads.
+                Player picks usually appear a few hours before tip-off. Try refresh, or switch to the Games tab for game predictions.
               </p>
             </div>
           )}
@@ -407,7 +407,7 @@ export default function BasketballBoard({
       ) : (
         <>
           <SectionHead
-            eyebrow="Game engine"
+            eyebrow="Game predictions"
             title={
               windowedGames.length
                 ? tabMode === "today"
@@ -421,7 +421,7 @@ export default function BasketballBoard({
                     ? "No games in 12–24 hours"
                     : "No upcoming games found"
             }
-            sub="Elo-adjusted simulations with projected scores and win probability. Open a game for the tips and the reasoning."
+            sub="Simulated games using team strength, with predicted scores and win chances. Open a game to see the picks and the reasoning."
           />
           <div className="space-y-3">
             {windowedGames.map((g) => (
@@ -446,7 +446,7 @@ export default function BasketballBoard({
         <div className="mt-3 grid gap-x-8 gap-y-2.5 border-t border-white/[0.07] pt-4 text-[12.5px] leading-relaxed text-[var(--muted)] sm:grid-cols-2">
           <p><span className="font-semibold text-[var(--heading)]">Chance %</span> — how often the line comes out in thousands of simulated runs of the player&apos;s night.</p>
           <p><span className="font-semibold text-[var(--heading)]">Season hit</span> — how often this player actually cleared the same kind of line in real games this season.</p>
-          <p><span className="font-semibold text-[var(--accent)]">Strong tip</span> — the simulation and the real hit rates agree, and the line keeps landing game after game.</p>
+          <p><span className="font-semibold text-[var(--accent)]">Strong pick</span> — the simulation and the player&apos;s real hit rate agree, and the line keeps landing game after game.</p>
           <p><span className="font-semibold text-[var(--amber)]">Risky</span> — tempting on paper, but recent games have gone the other way. Treat as a maybe.</p>
         </div>
       </details>

@@ -150,7 +150,7 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
           {sortedFixtures.length} completed {sortedFixtures.length === 1 ? noun : plural}
         </h2>
         <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-[var(--muted)]">
-          Every original bot prediction is compared against the official final score and graded Won, Lost, Push or Void. Won/Lost totals and hit rate count only Strong (high-confidence) tips — medium, low and avoid calls stay in the table but are excluded from those figures. Open a {noun} to see its Market | Prediction | Confidence | Actual Result | Outcome rows, sorted by confidence.
+          Every prediction is compared against the official final score and marked Won, Lost, Tie or Cancelled. Win totals and win rate count only strong (high-confidence) picks — medium, low and avoid calls stay in the table but are not counted. Open a {noun} to see its pick type, prediction, confidence and result rows, sorted by confidence.
         </p>
       </div>
 
@@ -219,11 +219,11 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
         {sortedFixtures.length > 0 && (
           <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[4px] border border-white/[0.07] bg-white/[0.07] sm:grid-cols-4" aria-label={`${noun} grading readout`}>
             <div className="bg-[var(--panel)] px-4 py-3">
-              <p className="label">Strong tips</p>
+              <p className="label">Strong picks</p>
               <p className="mono mt-1.5 text-[20px] font-semibold leading-none text-[var(--heading)]">{tipsArchived}</p>
               <p className="mt-1.5 text-[11px] text-[var(--faint)]">
-                {graded.pending ? `${graded.pending} ungraded` : "All graded"}
-                {mediumOrLow ? ` · ${mediumOrLow} medium/low excluded` : ""}
+                {graded.pending ? `${graded.pending} waiting for a result` : "All checked"}
+                {mediumOrLow ? ` · ${mediumOrLow} weaker picks not counted` : ""}
               </p>
             </div>
             <div className="bg-[var(--panel)] px-4 py-3">
@@ -233,21 +233,21 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
                 <span className="mx-1.5 text-[var(--faint)]">/</span>
                 <span className="text-[var(--red)]">{graded.lost}</span>
               </p>
-              <p className="mt-1.5 text-[11px] text-[var(--faint)]">Strong tips only</p>
+              <p className="mt-1.5 text-[11px] text-[var(--faint)]">Strong picks only</p>
             </div>
             <div className="bg-[var(--panel)] px-4 py-3">
-              <p className="label">Hit rate</p>
+              <p className="label">Win rate</p>
               <p className="mono mt-1.5 text-[20px] font-semibold leading-none tabular-nums text-[var(--accent)]">{hitRate === null ? "—" : `${hitRate}%`}</p>
-              <p className="mt-1.5 text-[11px] text-[var(--faint)]">Strong tips · Won ÷ decided</p>
+              <p className="mt-1.5 text-[11px] text-[var(--faint)]">Strong picks · won ÷ settled</p>
             </div>
             <div className="bg-[var(--panel)] px-4 py-3">
-              <p className="label">Push / Void</p>
+              <p className="label">Tie / Cancelled</p>
               <p className="mono mt-1.5 text-[20px] font-semibold leading-none tabular-nums text-[var(--amber)]">
                 {graded.push}
                 <span className="mx-1.5 text-[var(--faint)]">/</span>
                 <span className="text-[var(--muted)]">{graded.void}</span>
               </p>
-              <p className="mt-1.5 text-[11px] text-[var(--faint)]">Excluded from hit rate</p>
+              <p className="mt-1.5 text-[11px] text-[var(--faint)]">Not counted in win rate</p>
             </div>
           </div>
         )}
@@ -296,17 +296,17 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
                       <>
                         <span className="text-[var(--accent)]">Won {counts.won}</span>
                         <span className="text-[var(--red)]">Lost {counts.lost}</span>
-                        <span className="text-[var(--amber)]">Push {counts.push}</span>
-                        {counts.void ? <span className="text-[var(--faint)]">Void {counts.void}</span> : null}
-                        {counts.pending ? <span className="text-[var(--faint)]">Ungraded {counts.pending}</span> : null}
+                        <span className="text-[var(--amber)]">Tie {counts.push}</span>
+                        {counts.void ? <span className="text-[var(--faint)]">Cancelled {counts.void}</span> : null}
+                        {counts.pending ? <span className="text-[var(--faint)]">Awaiting result {counts.pending}</span> : null}
                         {tips.length > strong.length ? (
-                          <span className="text-[var(--faint)]">· {tips.length - strong.length} medium/low not counted</span>
+                          <span className="text-[var(--faint)]">· {tips.length - strong.length} weaker picks not counted</span>
                         ) : null}
                       </>
                     ) : tips.length ? (
-                      <span className="text-[var(--faint)]">No strong tips · medium/low excluded from record</span>
+                      <span className="text-[var(--faint)]">No strong picks · weaker picks not counted</span>
                     ) : (
-                      <span className="text-[var(--faint)]">No predictions archived</span>
+                      <span className="text-[var(--faint)]">No predictions saved</span>
                     )}
                   </p>
                 </div>
@@ -331,11 +331,11 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
                       <table className="w-full min-w-[560px] border-collapse text-left text-[13px]">
                         <thead>
                           <tr className="border-b border-white/10 text-[11px] uppercase tracking-[0.12em] text-[var(--faint)]">
-                            <th className="py-2 pr-3 font-medium">Market</th>
+                            <th className="py-2 pr-3 font-medium">Pick type</th>
                             <th className="py-2 pr-3 font-medium">Prediction</th>
                             <th className="py-2 pr-3 font-medium">Confidence</th>
-                            <th className="py-2 pr-3 font-medium">Actual Result</th>
-                            <th className="py-2 font-medium">Outcome</th>
+                            <th className="py-2 pr-3 font-medium">Final result</th>
+                            <th className="py-2 font-medium">Result</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -358,7 +358,7 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
                       </table>
                     </div>
                   ) : (
-                    <p className="text-[13px] text-[var(--faint)]">No predictions were archived for this {noun}.</p>
+                    <p className="text-[13px] text-[var(--faint)]">No predictions were saved for this {noun}.</p>
                   )}
                 </div>
               )}

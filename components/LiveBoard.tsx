@@ -223,7 +223,7 @@ function FootballCard({ m, history }: { m: LiveFootballMatch; history: { p: numb
                 <div className="truncate text-[10.5px] uppercase tracking-wide text-[var(--faint)]">{x.label}</div>
                 <div className={`mono mt-1 text-[22px] font-extrabold leading-none ${x.tone}`}>{pctStr(x.prob)}</div>
                 <div className="mt-1.5 flex items-center justify-between text-[10.5px] text-[var(--faint)]">
-                  <span>fair {fair(x.odds)}</span>
+                  <span>our odds {fair(x.odds)}</span>
                   <span className={x.prob - x.pre >= 0 ? "text-[var(--accent)]" : "text-[var(--red)]"}>
                     {x.prob - x.pre >= 0 ? "▲" : "▼"} {(Math.abs(x.prob - x.pre) * 100).toFixed(0)}pp
                   </span>
@@ -234,7 +234,7 @@ function FootballCard({ m, history }: { m: LiveFootballMatch; history: { p: numb
 
           <div className="card-soft p-3">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Live win probability</span>
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Live win chance</span>
               <ConfidencePill c={p.confidence} />
             </div>
             <Sparkline points={history} />
@@ -335,7 +335,7 @@ function FootballCard({ m, history }: { m: LiveFootballMatch; history: { p: numb
 
       <details className="mt-3 rounded-[4px] border border-white/[0.07] bg-black/15 px-3 py-2">
         <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-          Model breakdown · completeness {pctStr(m.meta.completeness)} · {m.meta.conflicts.length ? `${m.meta.conflicts.length} source conflict(s)` : "sources agree"}
+          Why the model says this · data coverage {pctStr(m.meta.completeness)} · {m.meta.conflicts.length ? `${m.meta.conflicts.length} sources disagree` : "sources agree"}
         </summary>
         <ul className="mt-2 space-y-1 text-[11px] leading-relaxed text-[var(--muted)]">
           {p.drivers.map((d, i) => (
@@ -396,7 +396,7 @@ function PlayerRow({ pl }: { pl: PlayerProjection }) {
         <PropCell label="Points" proj={pl.projection.pts} line={pl.lines.pts.line} over={pl.lines.pts.over} interval={pl.interval80.pts} />
         <PropCell label="Rebounds" proj={pl.projection.reb} line={pl.lines.reb.line} over={pl.lines.reb.over} interval={pl.interval80.reb} />
         <PropCell label="Assists" proj={pl.projection.ast} line={pl.lines.ast.line} over={pl.lines.ast.over} interval={pl.interval80.ast} />
-        <PropCell label="PRA" proj={pl.projection.pra} line={pl.lines.pra.line} over={pl.lines.pra.over} interval={pl.interval80.pra} />
+        <PropCell label="Pts+Reb+Ast" proj={pl.projection.pra} line={pl.lines.pra.line} over={pl.lines.pra.over} interval={pl.interval80.pra} />
       </div>
       {open && (
         <ul className="mt-2 space-y-1 rounded-[4px] border border-white/[0.06] bg-black/20 p-2 text-[10.5px] leading-relaxed text-[var(--muted)]">
@@ -452,7 +452,7 @@ function BasketballCard({ g, history }: { g: LiveBasketballGame; history: { p: n
 
           <div className="card-soft p-3">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Live win probability</span>
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Live win chance</span>
               <ConfidencePill c={p.confidence} />
             </div>
             <Sparkline points={history} />
@@ -481,7 +481,7 @@ function BasketballCard({ g, history }: { g: LiveBasketballGame; history: { p: n
               <div className="text-[10.5px] text-[var(--faint)]">Expected points, {Math.floor(p.periodProjection.secondsLeft / 60)}:{String(p.periodProjection.secondsLeft % 60).padStart(2, "0")} left</div>
             </div>
             <div className="card-soft p-2.5">
-              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">Risk flags</div>
+              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">Things to watch</div>
               <div className="mt-1 text-[11.5px] text-[var(--ink)]">Blowout {pctStr(p.blowoutProb)}</div>
               <div className="text-[10.5px] text-[var(--faint)]">
                 {p.comeback.team ? `${p.comeback.team === "home" ? g.home.abbr : g.away.abbr} comeback ${pctStr(p.comeback.prob)}` : "Tied game"}
@@ -522,7 +522,7 @@ function BasketballCard({ g, history }: { g: LiveBasketballGame; history: { p: n
               <div className="mt-3 grid grid-cols-2 gap-x-4">
                 <StatRow label="FG%" home={p.efficiency.homeFgPct * 100} away={p.efficiency.awayFgPct * 100} fmt={(v) => `${v.toFixed(1)}%`} />
                 <StatRow label="3P%" home={p.efficiency.home3Pct * 100} away={p.efficiency.away3Pct * 100} fmt={(v) => `${v.toFixed(1)}%`} />
-                <StatRow label="PPP" home={p.efficiency.homePpp} away={p.efficiency.awayPpp} fmt={(v) => v.toFixed(2)} />
+                <StatRow label="Points per play" home={p.efficiency.homePpp} away={p.efficiency.awayPpp} fmt={(v) => v.toFixed(2)} />
                 <StatRow label="REB" home={hs.totalRebounds ?? 0} away={as.totalRebounds ?? 0} />
                 <StatRow label="AST" home={hs.assists ?? 0} away={as.assists ?? 0} />
                 <StatRow label="TO" home={hs.turnovers ?? 0} away={as.turnovers ?? 0} />
@@ -553,7 +553,7 @@ function BasketballCard({ g, history }: { g: LiveBasketballGame; history: { p: n
             ) : playersOpen ? (
               <>
                 <p className="mt-1 text-[10.5px] text-[var(--faint)]">
-                  Rotation-aware minutes, foul trouble, score script, teammate availability and Bayesian live rate updates. O/U is probability the final total finishes over the displayed half-point line.
+                  Expected minutes account for foul trouble, the score gap, which teammates are available and live performance blended with season averages. Over/under shows the chance the final total goes over the listed line.
                 </p>
                 <ul className="mt-2 space-y-2">
                   {players.map((pl) => (
@@ -573,7 +573,7 @@ function BasketballCard({ g, history }: { g: LiveBasketballGame; history: { p: n
 
       <details className="mt-3 rounded-[4px] border border-white/[0.07] bg-black/15 px-3 py-2">
         <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
-          Model breakdown · completeness {pctStr(g.meta.completeness)} · {g.meta.conflicts.length ? `${g.meta.conflicts.length} source conflict(s)` : "sources agree"}
+          Why the model says this · data coverage {pctStr(g.meta.completeness)} · {g.meta.conflicts.length ? `${g.meta.conflicts.length} sources disagree` : "sources agree"}
         </summary>
         <ul className="mt-2 space-y-1 text-[11px] leading-relaxed text-[var(--muted)]">
           {p.drivers.map((d, i) => (
@@ -696,19 +696,19 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
-      <p className="label mb-1 text-[var(--accent)]">Live match engine</p>
+      <p className="label mb-1 text-[var(--accent)]">Live updates</p>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
             <Radio size={16} className="text-[var(--live)]" aria-hidden="true" />
-            <h1 className="text-[24px] font-extrabold tracking-tight text-[var(--heading)] sm:text-[30px]">Live intelligence</h1>
+            <h1 className="text-[24px] font-extrabold tracking-tight text-[var(--heading)] sm:text-[30px]">Live matches</h1>
             <Pill tone="live">
               <span className="live-dot inline-block h-1.5 w-1.5 rounded-full bg-[var(--live)]" aria-hidden="true" />
               {totalLive} LIVE
             </Pill>
           </div>
           <p className="mt-1 max-w-[680px] text-[12px] leading-relaxed text-[var(--muted)]">
-            Real-time in-play engine for football and basketball: score-aware probabilities, momentum, pace and efficiency, plus rotation-aware player projections that re-price as the game moves.
+            Live win chances for football and basketball, updated as the score and clock change, plus player projections that adjust while the game is being played.
           </p>
         </div>
         <div className="flex flex-col items-end gap-1">
@@ -786,7 +786,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         )}
         {staleProviders.length > 0 && (
           <p className="mt-1 text-[10.5px] text-[var(--amber)]">
-            Stale or failed feeds are excluded from conflict resolution when a fresher source is available.
+            When two sources disagree, the fresher working one is trusted.
           </p>
         )}
       </div>
@@ -828,7 +828,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
       )}
 
       <p className="mt-6 text-[10.5px] leading-relaxed text-[var(--faint)]">
-        Live data: {okProviders.length ? okProviders.map((p) => `${p.name} (${p.sport})`).join(", ") : "no provider reachable"}. Probabilities are model estimates, not guarantees; player O/U lines are model-generated half-point lines unless your book shows the same number.
+        Live data: {okProviders.length ? okProviders.map((p) => `${p.name} (${p.sport})`).join(", ") : "no data source reachable"}. The win chances are estimates, not guarantees; player over/under marks are our own half-point lines unless your bookmaker shows the same number.
       </p>
     </main>
   );

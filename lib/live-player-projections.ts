@@ -427,11 +427,11 @@ export function projectGamePlayers(match: NormalizedMatch, ctx: PlayerProjection
     );
     const confidence = confScore >= 0.72 ? "high" : confScore >= 0.5 ? "medium" : "low";
     const adj: string[] = [];
-    adj.push(`${d.starter ? "Starter" : "Bench"} role: prior ${d.starter ? "starter" : "bench"} minutes blended with ${d.sampleGames} recent game log${d.sampleGames === 1 ? "" : "s"} → ${d.projectedMinutes.final.toFixed(1)} projected minutes (${current.min.toFixed(0)} played + ${remMin.toFixed(1)} remaining)`);
-    if (current.min > 0) adj.push(`Live rates updated with ${current.min.toFixed(0)} minutes of box-score data (Bayesian shrinkage, ${(PRIOR_STRENGTH_MIN.pts)}-minute prior strength)`);
+    adj.push(`${d.starter ? "Starter" : "Bench"} role: usual ${d.starter ? "starter" : "bench"} minutes blended with ${d.sampleGames} recent game${d.sampleGames === 1 ? "" : "s"} → ${d.projectedMinutes.final.toFixed(1)} expected minutes (${current.min.toFixed(0)} played + ${remMin.toFixed(1)} remaining)`);
+    if (current.min > 0) adj.push(`Live numbers updated with ${current.min.toFixed(0)} minutes played (blended with his season average, using ${(PRIOR_STRENGTH_MIN.pts)} minutes as the starting weight)`);
     if (d.__foulFactor < 1) adj.push(d.current.pf >= 6 ? "Fouled out: no further minutes projected" : `Foul trouble (${d.current.pf} PF): remaining minutes reduced to ${(d.__foulFactor * 100).toFixed(0)}%`);
-    if (d.__blowoutFactor !== 1) adj.push(`Score-margin script (projected margin ${ctx.projectedMargin >= 0 ? "+" : ""}${ctx.projectedMargin.toFixed(0)}): minutes scaled to ${(d.__blowoutFactor * 100).toFixed(0)}%`);
-    if (d.__usageBoost > 1.005) adj.push(`Teammate availability: usage boost ${(d.__usageBoost * 100).toFixed(0)}% after inactive teammates redistributed`);
+    if (d.__blowoutFactor !== 1) adj.push(`Score-margin (expected gap ${ctx.projectedMargin >= 0 ? "+" : ""}${ctx.projectedMargin.toFixed(0)}): playing time scaled to ${(d.__blowoutFactor * 100).toFixed(0)}%`);
+    if (d.__usageBoost > 1.005) adj.push(`Teammate availability: share of plays raised ${(d.__usageBoost * 100).toFixed(0)}% because inactive teammates' turns were shared out`);
     if (Math.abs(d.__paceFactor - 1) > 0.02) adj.push(`Game pace adjustment ${(d.__paceFactor * 100).toFixed(0)}% vs pre-match projection`);
     if (ctx.otProb > 0.04) adj.push(`Expected overtime adds ${(ctx.otProb * 5).toFixed(2)} minutes`);
     return {

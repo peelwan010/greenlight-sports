@@ -232,18 +232,18 @@ export function predictBasketballLive(input: BasketballLiveInput): BasketballLiv
   const periodLabel = periodLabelFor(period);
   drivers.push(`${input.homeScore}–${input.awayScore} (${diff === 0 ? "tied" : `${diff > 0 ? "home" : "away"} +${Math.abs(diff)}`}) in ${periodLabel}${secondsLeft ? `, ${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, "0")} left` : ""}`);
   if (observedPace != null && elapsedMin >= 6) {
-    drivers.push(`Live pace ${observedPace.toFixed(1)} possessions/48 (model uses ${(paceRatio * 100).toFixed(0)}% of pre-match pace)`);
+    drivers.push(`Live pace: ${observedPace.toFixed(1)} possessions per 48 minutes (the model is using ${(paceRatio * 100).toFixed(0)}% of the pre-game pace)`);
   } else {
     drivers.push("Not enough live possessions yet; pace stays close to pre-match projection");
   }
   if (elapsedMin >= 6) {
-    drivers.push(`Live scoring rate: ${liveHome.toFixed(0)} vs ${liveAway.toFixed(0)} pts/48 after blending with pre-match ${input.predHome.toFixed(0)}–${input.predAway.toFixed(0)}`);
+    drivers.push(`Live scoring rate: ${liveHome.toFixed(0)} vs ${liveAway.toFixed(0)} points per 48 minutes, blended with the pre-game prediction of ${input.predHome.toFixed(0)}–${input.predAway.toFixed(0)}`);
   }
   if (possH != null && possA != null && possH > 2 && possA > 2) {
-    drivers.push(`Efficiency: home ${homePpp.toFixed(2)} PPP, away ${awayPpp.toFixed(2)} PPP`);
+    drivers.push(`Scoring efficiency: home ${homePpp.toFixed(2)} points per play, away ${awayPpp.toFixed(2)} points per play`);
   }
   drivers.push(`Momentum: ${momentum.label} — ${momentum.runText}`);
-  if (blowoutProb >= 0.35) drivers.push(`Blowout risk elevated (${(blowoutProb * 100).toFixed(0)}% chance either side wins by 11+)`);
+  if (blowoutProb >= 0.35) drivers.push(`One-sided game possible (${(blowoutProb * 100).toFixed(0)}% chance either side wins by 11 or more)`);
 
   return {
     home: homeProb,

@@ -59,27 +59,27 @@ export default async function RecordPage() {
         </h1>
         <p className="mt-2 max-w-2xl text-[14px] leading-relaxed text-[var(--muted)]">
           Every number below comes from replaying this exact model against real past results — {fb.overall.matches.toLocaleString("en-GB")} football matches,{" "}
-          {bb.teamElo.games.toLocaleString("en-GB")} NBA games and {bb.playerProps.pts.n.toLocaleString("en-GB")} player-prop lines. Where the model misses, it
+          {bb.teamElo.games.toLocaleString("en-GB")} NBA games and {bb.playerProps.pts.n.toLocaleString("en-GB")} player picks. Where the model misses, it
           says so in its own numbers.
         </p>
       </div>
 
       <section className="mb-10">
         <SectionHead
-          eyebrow="Live tracking"
-          title="What the model has actually published"
-          sub="Settled predictions from the live ledger over the rolling last 30 days compared with the earlier baseline. Sample sizes are shown so a small run is never mistaken for proof."
+          eyebrow="Live record"
+          title="How the model's published picks have done"
+          sub="Picks from the past 30 days after results came in, compared with the earlier record. The number of picks is shown so a small run is never mistaken for proof."
         />
         {tracking && tracking.overall.n > 0 ? (
           <div className="card-soft p-4 sm:p-5">
             <div className="grid gap-3 sm:grid-cols-4">
-              <Stat label="Settled predictions" value={tracking.overall.n.toLocaleString("en-GB")} sub={`${tracking.recent.n} in last 30 days · ${tracking.baseline.n} baseline`} />
-              <Stat label="Brier score" value={tracking.overall.brier === null ? "—" : tracking.overall.brier.toFixed(4)} sub="lower is better" />
-              <Stat label="Log loss" value={tracking.overall.logLoss === null ? "—" : tracking.overall.logLoss.toFixed(4)} sub="lower is better" />
-              <Stat label="Calibration error (ECE)" value={tracking.overall.ece === null ? "—" : (tracking.overall.ece * 100).toFixed(2) + "%"} sub="predicted vs actual" />
+              <Stat label="Graded picks" value={tracking.overall.n.toLocaleString("en-GB")} sub={`${tracking.recent.n} in last 30 days · ${tracking.baseline.n} earlier`} />
+              <Stat label="Prediction error (Brier)" value={tracking.overall.brier === null ? "—" : tracking.overall.brier.toFixed(4)} sub="lower is better — how close the chances were" />
+              <Stat label="Confidence error (log loss)" value={tracking.overall.logLoss === null ? "—" : tracking.overall.logLoss.toFixed(4)} sub="lower is better — punishes overconfidence" />
+              <Stat label="Probability accuracy" value={tracking.overall.ece === null ? "—" : (tracking.overall.ece * 100).toFixed(2) + "%"} sub="gap between predicted and actual rates" />
             </div>
             <div className="mt-4 border-t border-white/[0.06] pt-3 text-[12.5px]">
-              <span className="label mr-2 !text-[10px]">Drift check</span>
+              <span className="label mr-2 !text-[10px]">By model version</span>
               <span className={`mono uppercase ${driftTone}`}>{tracking.drift.status}</span>
               <span className="text-[var(--muted)]"> — {tracking.drift.message}</span>
             </div>
@@ -88,10 +88,10 @@ export default async function RecordPage() {
                 <table className="w-full text-[12px]">
                   <thead>
                     <tr className="bg-white/[0.03] text-left">
-                      <th className="px-3 py-2 font-medium text-[var(--faint)]">Model version</th>
+                      <th className="px-3 py-2 font-medium text-[var(--faint)]">Version</th>
                       <th className="px-3 py-2 text-right font-medium text-[var(--faint)]">Settled</th>
-                      <th className="px-3 py-2 text-right font-medium text-[var(--faint)]">Brier</th>
-                      <th className="px-3 py-2 text-right font-medium text-[var(--faint)]">Log loss</th>
+                      <th className="px-3 py-2 text-right font-medium text-[var(--faint)]">Error</th>
+                      <th className="px-3 py-2 text-right font-medium text-[var(--faint)]">Overconfidence</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -110,7 +110,7 @@ export default async function RecordPage() {
           </div>
         ) : (
           <p className="card-soft p-5 text-[13px] text-[var(--muted)]">
-            No settled live predictions yet. Once published board picks finish and are graded, rolling accuracy, calibration and drift appear here automatically.
+            No graded picks yet. Once board picks finish and are checked, the rolling accuracy will appear here automatically.
           </p>
         )}
       </section>
@@ -118,8 +118,8 @@ export default async function RecordPage() {
       <section className="mb-10">
         <SectionHead
           eyebrow="Football"
-          title="Head-to-head with the bookmakers"
-          sub="Walk-forward test: the model predicts each EPL match using only what it knew before kick-off, then it is graded against the closing market on the same match."
+          title="How football picks compare with the odds"
+          sub="Test on past matches: the model predicts each English Premier League game using only what it knew before kick-off, then the result is compared with how the odds priced it."
         />
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="card p-4">
@@ -127,17 +127,17 @@ export default async function RecordPage() {
           </div>
           <div className="card p-4">
             <Stat
-              label="Strong tips (green light)"
-              value={`${pct(fb.greenLight.hitRate)} hit`}
-              sub={`${fb.greenLight.bets} tracked bets · ROI ${fb.greenLight.roi >= 0 ? "+" : ""}${(fb.greenLight.roi * 100).toFixed(1)}% — roughly break-even against the market margin, which is what an honest picker should be`}
+              label="Strong picks"
+              value={`${pct(fb.greenLight.hitRate)} won`}
+              sub={`${fb.greenLight.bets} graded picks · return ${fb.greenLight.roi >= 0 ? "+" : ""}${(fb.greenLight.roi * 100).toFixed(1)}% — roughly break-even after the margin built into the odds, which is what an honest picker should be`}
               accent="lime"
             />
           </div>
           <div className="card p-4">
             <Stat
               label="Over 2.5 goals"
-              value={`${pct(fb.valueByMarket.over25.hitRate)} hit`}
-              sub={`${fb.valueByMarket.over25.bets} tracked bets · ROI +${(fb.valueByMarket.over25.roi * 100).toFixed(1)}% — a small sample, not yet evidence of an edge over the closing line`}
+              value={`${pct(fb.valueByMarket.over25.hitRate)} won`}
+              sub={`${fb.valueByMarket.over25.bets} graded picks · return +${(fb.valueByMarket.over25.roi * 100).toFixed(1)}% — a small sample, not yet proof of an advantage over the odds`}
               accent="lime"
             />
           </div>
@@ -145,8 +145,8 @@ export default async function RecordPage() {
         <div className="card-soft mt-3 p-4">
           <div className="label mb-2">Honest read</div>
           <p className="text-[13px] leading-relaxed text-[var(--muted)]">
-            On 1X2 match results the market is slightly sharper than the model (Brier {fb.overall.marketBrier} vs {fb.overall.modelBrier}). That is why this site
-            leads with hit rates and consistency instead of claiming to beat the book. The Over 2.5 ROI rests on {fb.valueByMarket.over25.bets} bets, which is too few to call an edge; track it, don&apos;t bank on it.
+            On match results the odds are slightly sharper than the model (error {fb.overall.marketBrier} vs {fb.overall.modelBrier}). That is why this site
+            leads with win rates and consistency instead of claiming to beat the odds. The Over 2.5 return rests on {fb.valueByMarket.over25.bets} picks, which is too few to call an advantage; track it, don&apos;t count on it.
           </p>
         </div>
       </section>
@@ -154,8 +154,8 @@ export default async function RecordPage() {
       <section className="mb-10">
         <SectionHead
           eyebrow="Basketball"
-          title="NBA games and player props"
-          sub="Elo game picks graded on every NBA game, and player-prop lines graded across the full season of box scores."
+          title="NBA games and player picks"
+          sub="Game-winner picks checked on every NBA game, and player picks checked across the full season of box scores."
         />
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="card p-4">
@@ -165,29 +165,29 @@ export default async function RecordPage() {
             <Stat
               label="Confident picks"
               value={pct(bb.teamElo.highConf.accuracy)}
-              sub={`${bb.teamElo.highConf.n.toLocaleString("en-GB")} games where the model gave a clear favourite — it lands about ${Math.round(bb.teamElo.highConf.accuracy * 100)} times in 100`}
+              sub={`${bb.teamElo.highConf.n.toLocaleString("en-GB")} games where the model had a clear favourite — it lands about ${Math.round(bb.teamElo.highConf.accuracy * 100)} times in 100`}
               accent="lime"
             />
           </div>
           <div className="card p-4">
             <Stat
-              label="Points lines graded"
+              label="Points picks graded"
               value={bb.playerProps.pts.n.toLocaleString("en-GB")}
-              sub="Rebounds and assists lines are graded the same way, in similar volume"
+              sub="Rebounds and assists picks are checked the same way, in similar volume"
             />
           </div>
         </div>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <CalibTable title="Points lines: calibration" bins={bb.playerProps.pts.bins} />
-          <CalibTable title="Rebounds lines: calibration" bins={bb.playerProps.reb.bins} />
+          <CalibTable title="Points picks: predicted vs actual" bins={bb.playerProps.pts.bins} />
+          <CalibTable title="Rebounds picks: predicted vs actual" bins={bb.playerProps.reb.bins} />
         </div>
       </section>
 
       <section className="card-soft p-4 sm:p-5">
         <div className="label mb-2">What this page is not</div>
         <p className="text-[13px] leading-relaxed text-[var(--muted)]">
-          This is a backtest of the model against history, not a ledger of yesterday&apos;s picks — history is the fair way to judge a tool before you trust it with
-          anything. Past hit rates never guarantee the next bet. Where the numbers show the model roughly break-even against the market margin, that is stated above
+          This is a test of the model on past matches, not a list of yesterday&apos;s picks — history is the fair way to judge a tool before you trust it with
+          anything. Past win rates never guarantee the next pick. Where the numbers show the model is roughly break-even against the odds, that is stated above
           rather than hidden. 18+.
         </p>
       </section>

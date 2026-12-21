@@ -99,13 +99,13 @@ export function buildModelTracking(rows: Prediction[], now = new Date(), opts: {
   if (recent.n >= minSample && baseline.n >= minSample && deltaBrier !== null) {
     if (deltaBrier > 0.03) {
       status = "regression";
-      message = `Recent Brier is ${deltaBrier.toFixed(4)} worse than baseline — review before trusting new recommendations.`;
+      message = `Recent prediction error (${deltaBrier.toFixed(4)}) is worse than the earlier record — review before trusting new picks.`;
     } else if (deltaBrier < -0.03) {
       status = "improving";
-      message = `Recent Brier is ${Math.abs(deltaBrier).toFixed(4)} better than baseline.`;
+      message = `Recent prediction error is ${Math.abs(deltaBrier).toFixed(4)} better than the earlier record.`;
     } else {
       status = "stable";
-      message = "Recent and baseline accuracy are within 0.03 Brier.";
+      message = "Recent accuracy and the earlier record are within 0.03 (prediction error).";
     }
   }
   const bySport: Record<string, TrackingMetrics> = {};

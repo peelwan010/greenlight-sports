@@ -28,7 +28,8 @@ const DECISION_CLASS: Record<Decision, string> = {
 };
 
 function DecisionPill({ d }: { d: Decision }) {
-  return <span className={DECISION_CLASS[d]}>{d}</span>;
+  const LABEL: Record<Decision, string> = { BET: "Good pick", LEAN: "Worth a look", "NO BET": "Pass" };
+  return <span className={DECISION_CLASS[d]}>{LABEL[d]}</span>;
 }
 
 function OpportunityCard({ o }: { o: Opportunity }) {
@@ -50,26 +51,27 @@ function OpportunityCard({ o }: { o: Opportunity }) {
       </div>
       <div className="mt-4 grid grid-cols-2 gap-3 text-[12px] sm:grid-cols-4">
         <div>
-          <div className="label !text-[10px]">Price (best)</div>
-          <div className="mono text-[var(--heading)]">{o.odds !== null ? o.odds.toFixed(2) : "No price"}{o.provider ? <span className="ml-1 text-[10px] text-[var(--faint)]">{o.provider}</span> : null}</div>
+          <div className="label !text-[10px]">Best odds</div>
+          <div className="mono text-[var(--heading)]">{o.odds !== null ? o.odds.toFixed(2) : "No odds"}{o.provider ? <span className="ml-1 text-[10px] text-[var(--faint)]">{o.provider}</span> : null}</div>
         </div>
         <div>
-          <div className="label !text-[10px]">Fair odds</div>
+          <div className="label !text-[10px]">GreenLight&apos;s estimated fair odds</div>
           <div className="mono text-[var(--heading)]">{o.fairOdds !== null ? o.fairOdds.toFixed(2) : "—"}</div>
         </div>
         <div>
-          <div className="label !text-[10px]">Fair probability</div>
+          <div className="label !text-[10px]">Our chance</div>
           <div className="mono text-[var(--heading)]">{pct(o.fairProb)}</div>
         </div>
         <div>
-          <div className="label !text-[10px]">Reliability</div>
-          <div className="mono text-[var(--heading)]">{o.reliability.level}{o.reliability.n ? ` (n=${o.reliability.n})` : ""}</div>
+          <div className="label !text-[10px]">Historical evidence</div>
+          <div className="mono text-[var(--heading)]">{o.reliability.n !== null ? `${o.reliability.n} predictions tested` : "No tested record available"}</div>
+          <div className="text-[11px] text-[var(--muted)]">{o.reliability.hitRate !== null ? `${(o.reliability.hitRate * 100).toFixed(1)}% were correct` : "Success rate unavailable"}. {o.reliability.level === "validated" ? "Tested on past results, not a guarantee." : o.reliability.level === "weak" ? "Limited evidence." : "Not yet tested on new data."}</div>
         </div>
       </div>
       {o.injuryStatus || o.gapLift ? (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[var(--muted)]">
           {o.injuryStatus ? <span>Injury: {o.injuryStatus}</span> : null}
-          {o.gapLift ? <span>Gap lift ×{o.gapLift.toFixed(2)} (not priced)</span> : null}
+          {o.gapLift ? <span>Teammates-out boost ×{o.gapLift.toFixed(2)} (not counted in the pick)</span> : null}
         </div>
       ) : null}
       {o.reasons.length > 0 ? (
@@ -82,6 +84,17 @@ function OpportunityCard({ o }: { o: Opportunity }) {
           {o.risks.slice(0, 3).map((r) => <li key={r}>! {r}</li>)}
         </ul>
       ) : null}
+      <details className="mt-3 border-t border-white/[0.07] pt-2 text-[11.5px] text-[var(--muted)]">
+        <summary className="cursor-pointer font-medium text-[var(--muted)]">Advanced model details</summary>
+        <div className="mt-2 grid gap-1">
+          <div>Chance implied by the best odds: {Number.isFinite(o.implied) ? pct(o.implied!) : "Unavailable"}</div>
+          <div>Our chance after adjustments: {pct(o.fairProb)} (before adjustments {Number.isFinite(o.rawProb) ? pct(o.rawProb) : "unavailable"})</div>
+          <div>Difference between our chance and the odds: {Number.isFinite(o.edge) ? `${o.edge! >= 0 ? "+" : ""}${(o.edge! * 100).toFixed(1)} points` : "Unavailable"}</div>
+          <div>Estimated return per 1 unit staked: {Number.isFinite(o.ev) ? `${o.ev! >= 0 ? "+" : ""}${(o.ev! * 100).toFixed(1)}%` : "Unavailable"}</div>
+          <div>How uncertain our estimate is: {Number.isFinite(o.uncertainty) ? `±${(o.uncertainty * 100).toFixed(1)}%` : "Unavailable"}</div>
+          <div>Data quality score: {Number.isFinite(o.dataQuality) ? `${Math.round(o.dataQuality * 100)}%` : "Unavailable"}</div>
+        </div>
+      </details>
     </div>
   );
 }
@@ -101,14 +114,14 @@ function Dashboard({ opportunities, football, basketball, stale, models }: {
     <>
       <section className="mt-2" aria-label="Top picks">
         <SectionHead
-          eyebrow="Betting desk"
+          eyebrow="Top picks"
           title="Top picks"
-          sub="The best value and highest-confidence selections, ranked by probability calibration, historical reliability and data quality."
+          sub="Our strongest and most reliable picks right now, based on how often similar calls have landed and how complete the data is."
         />
         {opportunities.length === 0 ? (
           <p className="card-soft p-5 text-[13px] text-[var(--muted)]">No selections available yet. Live feeds may still be loading — refresh in a moment.</p>
         ) : bettable.length + leans.length === 0 ? (
-          <p className="card-soft p-5 text-[13px] text-[var(--amber)]">No bet qualifies right now. The best price on every selection does not beat the fair probability by enough. That is a decision, not a failure.</p>
+          <p className="card-soft p-5 text-[13px] text-[var(--amber)]">No pick is worth backing right now. The available odds do not give enough reward for the risk. That is a decision, not a failure.</p>
         ) : (
           <div className="grid gap-4">
             {[...bettable, ...leans].slice(0, 6).map((o) => <OpportunityCard key={o.id} o={o} />)}
@@ -129,18 +142,18 @@ function Dashboard({ opportunities, football, basketball, stale, models }: {
           </div>
           <div>
             <div className="label !text-[10px]">Basketball feed</div>
-            <div className="mt-1 text-[var(--ink)]">{basketball ? `${basketball.games.length} games · ${basketball.topPicks.length} props over threshold` : "Unavailable — showing fallback or retry"}</div>
+            <div className="mt-1 text-[var(--ink)]">{basketball ? `${basketball.games.length} games · ${basketball.topPicks.length} player picks above the bar` : "Unavailable — showing fallback or retry"}</div>
             <div className="mt-0.5 text-[11px] text-[var(--faint)]">{basketball ? `Fetched ${formatTimeIST(basketball.fetchedAt)}` : "No cached response"}</div>
           </div>
           <div>
-            <div className="label !text-[10px]">Models and calibration</div>
+            <div className="label !text-[10px]">How the model is checked</div>
             <div className="mt-1 text-[var(--ink)]">{models.football} · {models.basketball}</div>
-            <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--faint)]">Football 1X2 and goals anchored to no-vig market fair odds; props Platt-calibrated; team basketball markets untested</div>
+            <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--faint)]">Football match results and goals are checked against the odds; player picks are tuned on past games; basketball team picks are not yet tested</div>
           </div>
           <div>
             <div className="label !text-[10px]">Freshness</div>
-            <div className="mt-1 text-[var(--ink)]">{stale ? "Serving last-good cached ESPN response" : "Live / recently cached ESPN data"}</div>
-            <div className="mt-0.5 text-[11px] text-[var(--faint)]">Cache 20 s · auto-refresh 20 s · retry once · 8 s timeout per request</div>
+            <div className="mt-1 text-[var(--ink)]">{stale ? "Showing the last saved data from ESPN" : "Live or recently updated ESPN data"}</div>
+            <div className="mt-0.5 text-[11px] text-[var(--faint)]">Updates every 20 seconds · one retry · waits up to 8 seconds per request</div>
           </div>
         </div>
       </details>
@@ -247,7 +260,7 @@ function GameRows({ games }: { games: BballGame[] }) {
 
 function PropRows({ picks }: { picks: PropPick[] }) {
   if (picks.length === 0) {
-    return <p className="card-soft p-5 text-[13px] text-[var(--muted)]">No player props clear the threshold for the games in this window. That happens on light slates — nothing is forced.</p>;
+    return <p className="card-soft p-5 text-[13px] text-[var(--muted)]">No player picks clear the bar for the games in this window. That happens on quiet days — nothing is forced.</p>;
   }
   return (
     <div className="card divide-y divide-white/[0.06]">
@@ -270,7 +283,7 @@ function PropRows({ picks }: { picks: PropPick[] }) {
             </div>
           </div>
           <p className="mt-2.5 text-[12px] leading-relaxed text-[var(--ink)]">
-            Cleared the line in{" "}
+            Went over this mark in{" "}
             <span className="mono text-[var(--heading)]">
               {p.hitSeason.hits}/{p.hitSeason.n} ({pct(p.hitSeason.rate)})
             </span>{" "}
@@ -481,7 +494,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
                 sub="Live now first, then kicks-off within the next 12 hours (IST), grouped by league."
                 right={
                   <Link href="/football" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[var(--accent)]">
-                    All football tips
+                    All football picks
                   </Link>
                 }
               />
@@ -495,11 +508,11 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
             <section className="mt-14">
               <SectionHead
                 eyebrow="Basketball · live + next 12h"
-                title="Player props worth a look"
-                sub="Props for games live now or tipping off within the next 12 hours (IST), checked against season hit rates."
+                title="Player picks worth a look"
+                sub="Player picks for games live now or tipping off within the next 12 hours (IST), checked against how often they have landed this season."
                 right={
                   <Link href="/basketball" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[var(--accent)]">
-                    All basketball tips
+                    All basketball picks
                   </Link>
                 }
               />
@@ -523,7 +536,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
                 sub="Kick-offs more than 12 hours from now, within the next 24 hours (IST)."
                 right={
                   <Link href="/football" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[var(--accent)]">
-                    All football tips
+                    All football picks
                   </Link>
                 }
               />
@@ -540,7 +553,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
                 sub="Tip-offs more than 12 hours from now, within the next 24 hours (IST)."
                 right={
                   <Link href="/basketball" prefetch={false} className="btn btn-ghost text-[13px] font-semibold text-[var(--accent)]">
-                    All basketball tips
+                    All basketball picks
                   </Link>
                 }
               />

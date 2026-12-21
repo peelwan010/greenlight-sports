@@ -51,7 +51,7 @@ function SelectionRow({ s }: { s: Selection }) {
             <ConsistencyBar value={s.hist.consistency} />
           </div>
         ) : (
-          <div className="mt-1 text-[11.5px] text-[var(--faint)]">Not enough history yet to grade this one</div>
+          <div className="mt-1 text-[11.5px] text-[var(--faint)]">Not enough past matches yet to rate this one</div>
         )}
       </div>
       <div className="ml-auto flex items-center gap-3 sm:ml-0">
@@ -127,7 +127,7 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="card-soft p-4">
-          <div className="label mb-2.5">Why the bot likes this match</div>
+          <div className="label mb-2.5">Why we like this match</div>
           <DotList items={fx.dots} />
           {fx.intel && (
             <div className="mt-4 grid gap-2 border-t border-white/[0.07] pt-3 sm:grid-cols-2">
@@ -142,7 +142,7 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
                   {t.doubtful.length > 0 && <div className="text-[var(--amber)]">Doubtful: {t.doubtful.map((p) => p.name).join(", ")}</div>}
                   <div className="text-[var(--muted)]">{t.restLabel}</div>
                   <div className="text-[var(--muted)]">
-                    {t.lineupStatus === "confirmed" ? `XI confirmed (${t.lineup.length} starters)` : "XI not announced yet"}
+                    {t.lineupStatus === "confirmed" ? `Starting eleven confirmed (${t.lineup.length} starters)` : "Starting eleven not announced yet"}
                     {t.congestion === "very_busy" ? " · very busy schedule" : t.congestion === "busy" ? " · busy schedule" : ""}
                   </div>
                 </div>
@@ -151,19 +151,19 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
           )}
         </div>
         <div className="card-soft p-4">
-          <div className="label mb-2.5 text-[var(--amber)]">What could ruin it</div>
+          <div className="label mb-2.5 text-[var(--amber)]">What could go wrong</div>
           <DotList items={fx.risks} tone="amber" />
           <div className="mt-4 grid grid-cols-3 gap-2 border-t border-white/[0.07] pt-3 text-center">
             <div>
-              <div className="label">Likely score</div>
+              <div className="label">Most likely score</div>
               <div className="mono mt-1 text-[14px] text-[var(--heading)]">{fx.lambdaHome.toFixed(1)} – {fx.lambdaAway.toFixed(1)}</div>
             </div>
             <div>
-              <div className="label">Strength gap</div>
+              <div className="label">Team strength gap</div>
               <div className="mono mt-1 text-[14px] text-[var(--heading)]">{fx.eloDiff > 0 ? "+" : ""}{fx.eloDiff.toFixed(0)}</div>
             </div>
             <div>
-              <div className="label">Similar matches</div>
+              <div className="label">Past similar matches</div>
               <div className="mono mt-1 text-[14px] text-[var(--heading)]">{fx.bucketN}</div>
             </div>
           </div>
@@ -171,7 +171,7 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
       </div>
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
-        <div className="label">Every tip on this match · big % = more likely to land</div>
+        <div className="label">Every prediction for this match · big % = more likely to happen</div>
         <div className="hide-scroll-x flex max-w-full flex-wrap gap-1.5">
           {tabs.map((t) => (
             <button key={t.id} type="button" onClick={() => setTab(t.id)} className={`chip !px-3 !py-1.5 !text-[12px] ${tab === t.id ? "chip-active" : ""}`}>
@@ -197,7 +197,7 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
             </div>
           </div>
         ))}
-        {!filtered.length && <div className="p-4 text-sm text-[var(--faint)]">No tips in this group for this match.</div>}
+        {!filtered.length && <div className="p-4 text-sm text-[var(--faint)]">No predictions in this group for this match.</div>}
       </div>
     </div>
   );
@@ -238,7 +238,7 @@ function OneXTwo({ fx }: { fx: Fixture }) {
   ];
   const best = Math.max(fx.headline.home, fx.headline.draw, fx.headline.away);
   return (
-    <div className="grid grid-cols-3 gap-1" aria-label="Model 1X2 probabilities">
+    <div className="grid grid-cols-3 gap-1" aria-label="Home win, draw and away win chances">
       {cells.map((c) => (
         <div
           key={c.k}
@@ -385,7 +385,7 @@ export default function FootballBoardClient({
           {board.live ? <Wifi size={12} /> : <WifiOff size={12} />}
           {board.live ? "Live feed connected" : "Showing snapshot"}
         </span>
-        <span className="text-[12px] leading-relaxed text-[var(--faint)]">Fixtures &amp; DraftKings odds fetched {formatTimeIST(board.fetchedAt)} · ratings through {board.ratingsThrough}</span>
+        <span className="text-[12px] leading-relaxed text-[var(--faint)]">Fixtures and odds updated {formatTimeIST(board.fetchedAt)} · ratings through {board.ratingsThrough}</span>
         <button type="button" className="btn ml-auto" onClick={refresh} disabled={pending}>
           <RefreshCw size={14} className={pending ? "animate-spin" : ""} />
           {pending ? "Fetching latest…" : "Refresh live data"}
@@ -405,7 +405,7 @@ export default function FootballBoardClient({
       </div>
 
       <SectionHead
-        eyebrow="Football engine"
+        eyebrow="Football predictions"
         title={
           fixtures.length
             ? tabMode === "today"
