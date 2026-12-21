@@ -21,6 +21,7 @@ let forceSeq = 0;
 export interface FetchBoardOptions {
   memoTtlMs?: number;
   cacheBucketMs?: number;
+  timeoutMs?: number;
 }
 
 function withCacheKey(url: string, cacheBucketMs: number): string {
@@ -42,12 +43,13 @@ export async function fetchBoard<T>(
     if (hit && Date.now() - hit.at < memoTtlMs) return hit.data as T;
   }
   const requestUrl = withCacheKey(url, options.cacheBucketMs ?? CACHE_BUCKET_MS);
+  const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
   let lastError: unknown = new Error("Could not load the board");
   for (let attempt = 0; attempt <= delays.length; attempt++) {
     try {
       const res = await fetch(requestUrl, {
         cache: "no-store",
-        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined,
+        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(timeoutMs) : undefined,
       });
       if (!res.ok) {
         let detail = "";

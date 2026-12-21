@@ -1,6 +1,7 @@
 import type { FootballBoard, Selection } from "./football";
 import type { BasketballBoard, BballGame, PropPick } from "./basketball";
 import { evaluateOpportunity, rankOpportunities, type Opportunity, type Reliability } from "./decision";
+import { fairOdds } from "./odds";
 
 const FOOTBALL_MAIN_GROUPS = new Set(["Match result", "Total goals", "Both teams to score", "Handicap", "Double chance"]);
 const FOOTBALL_VALIDATED = new Set(["home", "draw", "away"]);
@@ -10,7 +11,7 @@ function footballReliability(s: Selection): Reliability {
   const n = s.hist?.n ?? null;
   const rate = s.hist?.rate ?? null;
   if (FOOTBALL_VALIDATED.has(s.key)) {
-    return { level: "validated", label: "Elo/Poisson history, market-anchored price", n, hitRate: rate };
+    return { level: "validated", label: "independent Elo/Poisson model, walk-forward validation", n, hitRate: rate };
   }
   if (FOOTBALL_WEAK.has(s.key)) {
     return { level: "weak", label: "goals model, walk-forward Platt calibrated", n, hitRate: rate };
@@ -132,4 +133,139 @@ export function buildOpportunities(args: { football: FootballBoard | null; baske
   }
 
   return rankOpportunities(list);
+}
+
+export type WatchStatus = "Not currently bettable" | "Market available" | "Expired";
+
+export interface WatchItem {
+  id: string;
+  sport: "football" | "basketball";
+  league: string;
+  kickoff: string;
+  match: string;
+  player: string | null;
+  market: string;
+  selection: string;
+  modelProb: number;
+  fairOdds: number | null;
+  reason: string;
+  suggestedLine: string | null;
+  status: WatchStatus;
+}
+
+function watchStatus(kickoff: string, hasPrice: boolean, now: Date): WatchStatus {
+  const t = Date.parse(kickoff);
+  if (Number.isFinite(t) && t < now.getTime()) return "Expired";
+  return hasPrice ? "Market available" : "Not currently bettable";
+}
+
+/**
+ * Model Watchlist: independent model calls that are not strong betting recommendations
+ * right now (usually because no price is quoted), kept visible for later line comparison.
+ */
+export function buildWatchlist(args: { football: FootballBoard | null; basketball: BasketballBoard | null; now?: Date; horizonDays?: number }): WatchItem[] {
+  const now = args.now ?? new Date();
+  const horizon = (args.horizonDays ?? 2) * 24 * 3600 * 1000;
+  const items: WatchItem[] = [];
+  if (args.football) {
+    for (const fx of args.football.fixtures) {
+      const t = Date.parse(fx.kickoff);
+      if (Number.isFinite(t) && (t <= now.getTime() - 2 * 3600 * 1000 || t > now.getTime() + horizon)) continue;
+      for (const s of fx.markets) {
+        if (!FOOTBALL_MAIN_GROUPS.has(s.group)) continue;
+        const prob = s.calibratedProb;
+        if (s.odds !== null) {
+          if (prob >= 0.55 && prob < 0.85) {
+            items.push({
+              id: `fb:${fx.id}:${s.key}`,
+              sport: "football",
+              league: fx.league,
+              kickoff: fx.kickoff,
+              match: `${fx.home.name} vs ${fx.away.name}`,
+              player: null,
+              market: s.group,
+              selection: s.label,
+              modelProb: prob,
+              fairOdds: fairOdds(prob),
+              reason: "Independent model leans this way; price is available for comparison",
+              suggestedLine: `Current price ${s.odds.toFixed(2)}`,
+              status: watchStatus(fx.kickoff, true, now),
+            });
+          }
+          continue;
+        }
+        if (prob < 0.4) continue;
+        items.push({
+          id: `fb:${fx.id}:${s.key}`,
+          sport: "football",
+          league: fx.league,
+          kickoff: fx.kickoff,
+          match: `${fx.home.name} vs ${fx.away.name}`,
+          player: null,
+          market: s.group,
+          selection: s.label,
+          modelProb: prob,
+          fairOdds: fairOdds(prob),
+          reason: "Model probability is high enough to monitor, but no bookmaker price is quoted yet",
+          suggestedLine: prob >= 0.5 ? `Fair line around ${fairOdds(prob)?.toFixed(2) ?? "—"}` : null,
+          status: watchStatus(fx.kickoff, false, now),
+        });
+      }
+    }
+  }
+  if (args.basketball) {
+    for (const g of args.basketball.games) {
+      if (g.statusState === "post" || g.statusState === "in") continue;
+      const t = Date.parse(g.kickoff);
+      if (Number.isFinite(t) && (t < now.getTime() - 2 * 3600 * 1000 || t > now.getTime() + horizon)) continue;
+      for (const s of g.markets) {
+        if (!(s.group === "Moneyline" || s.group === "Spread" || s.group === "Total")) continue;
+        if (s.odds !== null) continue;
+        if (s.calibratedProb < 0.45) continue;
+        items.push({
+          id: `bbw:${g.id}:${s.key}`,
+          sport: "basketball",
+          league: "NBA",
+          kickoff: g.kickoff,
+          match: `${g.home.short} vs ${g.away.short}`,
+          player: null,
+          market: s.group,
+          selection: s.label,
+          modelProb: s.calibratedProb,
+          fairOdds: fairOdds(s.calibratedProb),
+          reason: "Independent model call with no current bookmaker price",
+          suggestedLine: null,
+          status: watchStatus(g.kickoff, false, now),
+        });
+      }
+    }
+    for (const [i, p] of args.basketball.topPicks.slice(0, 12).entries()) {
+      const playerName = p.playerName ?? args.basketball.players.find((pl) => pl.id === p.playerId)?.name ?? "Player";
+      items.push({
+        id: `propw:${p.playerId ?? playerName}:${p.stat}:${p.line}:${p.side}:${i}`,
+        sport: "basketball",
+        league: "NBA",
+        kickoff: "",
+        match: `${p.team ?? ""}${p.opp ? ` vs ${p.opp}` : ""}`.trim(),
+        player: playerName,
+        market: `${p.statLabel} ${p.side === "over" ? "over" : "under"} ${p.line}`,
+        selection: `${playerName} ${p.side} ${p.line} ${p.statLabel}`,
+        modelProb: p.calibratedProb,
+        fairOdds: fairOdds(p.calibratedProb),
+        reason: p.gapLift ? "Rotation/usage model projects an edge; no bookmaker line attached" : "Player projection is above the listed line; no bookmaker price attached",
+        suggestedLine: `Line ${p.line} ${p.side} ${p.statLabel}`,
+        status: watchStatus("", false, now),
+      });
+    }
+  }
+  const seen = new Set<string>();
+  return items
+    .filter((i) => {
+      const key = `${i.sport}|${i.match}|${i.market}|${i.selection}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => b.modelProb - a.modelProb)
+    .slice(0, 16);
 }

@@ -40,7 +40,7 @@ export interface SegmentSettings {
   greenProb?: number;
   leanProb?: number;
   calibration?: PlattModel | null;
-  /** Weight on the model probability when blending with the market-implied probability (1 = model only). */
+  /** @deprecated Ignored: bookmaker odds must never be blended into independent model probabilities. */
   marketWeight?: number | null;
 }
 
@@ -91,7 +91,6 @@ function cleanSegments(raw: any): Record<string, SegmentSettings> {
     if (typeof s.greenProb === "number" && Number.isFinite(s.greenProb)) seg.greenProb = clamp(s.greenProb, 0.5, 0.85);
     if (typeof s.leanProb === "number" && Number.isFinite(s.leanProb)) seg.leanProb = clamp(s.leanProb, 0.45, 0.75);
     if (s.calibration) { const c = cleanPlatt(s.calibration); if (c) seg.calibration = c; }
-    if (typeof s.marketWeight === "number" && Number.isFinite(s.marketWeight)) seg.marketWeight = clamp(s.marketWeight, 0.4, 1);
     if (Object.keys(seg).length) out[String(key).slice(0, 80)] = seg;
   }
   return out;
@@ -157,10 +156,9 @@ export function segmentSettings(settings: ModelSettings, segmentKey: string): Se
   return settings.segments?.[segmentKey];
 }
 
-/** Blend a model probability with a market-implied probability; weight 1 keeps the model alone. */
-export function blendMarket(modelProb: number, marketProb: number | null | undefined, weight: number | null | undefined): number {
-  if (weight == null || marketProb == null || !Number.isFinite(marketProb) || weight >= 1) return modelProb;
-  return Math.max(0.01, Math.min(0.99, weight * modelProb + (1 - weight) * marketProb));
+/** Bookmaker odds are comparison-only; independent model probabilities are returned unchanged. */
+export function blendMarket(modelProb: number, _marketProb: number | null | undefined, _weight: number | null | undefined): number {
+  return modelProb;
 }
 
 /** Calibrate a football raw probability under the active settings. */

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { summarizeLedger } from "@/lib/ledger";
 import { settleDuePredictions } from "@/lib/ledger-settle";
 import { listPredictions, resolveLedgerDb } from "@/lib/ledger-store";
+import { settleOverviewPicks } from "@/lib/overview-picks";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,7 @@ export async function GET(req: Request) {
   try {
     const db = await resolveLedgerDb();
     const settleReport = settle ? await settleDuePredictions(db) : null;
+    if (settle) await settleOverviewPicks(db);
     const rows = await listPredictions(db, 5000);
     return NextResponse.json({
       storage: db ? "d1" : "memory",
@@ -18,8 +20,9 @@ export async function GET(req: Request) {
       settleReport,
       recent: rows.slice(0, 50),
     });
-  } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "ledger failed" }, { status: 500 });
+  } catch {
+    const rows = await listPredictions(null, 5000);
+    return NextResponse.json({ storage: "memory", summary: summarizeLedger(rows), settleReport: null, recent: rows.slice(0, 50) });
   }
 }
 
@@ -27,8 +30,9 @@ export async function POST() {
   try {
     const db = await resolveLedgerDb();
     const report = await settleDuePredictions(db);
-    return NextResponse.json({ storage: db ? "d1" : "memory", settleReport: report });
-  } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "settle failed" }, { status: 500 });
+    const overviewPicks = await settleOverviewPicks(db);
+    return NextResponse.json({ storage: db ? "d1" : "memory", settleReport: report, overviewPicks });
+  } catch {
+    return NextResponse.json({ storage: "unavailable", settleReport: null, overviewPicks: null });
   }
 }

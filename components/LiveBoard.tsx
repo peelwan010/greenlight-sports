@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { RefreshCw, ChevronDown, ChevronUp, Radio, ShieldCheck, AlertTriangle } from "lucide-react";
 import type { LiveBoard, LiveBasketballGame, LiveFootballMatch } from "@/lib/live";
 import type { PlayerProjection } from "@/lib/live-player-projections";
@@ -8,8 +8,8 @@ import { formatTimeIST } from "@/lib/format";
 import { fetchBoard } from "@/lib/fetch-board";
 import BoardPending from "./BoardPending";
 
-const LIVE_POLL_MS = 5_000;
-const LIVE_MEMO_MS = 4_000;
+const LIVE_POLL_MS = 2_500;
+const LIVE_MEMO_MS = 0;
 
 type SportFilter = "all" | "football" | "basketball";
 
@@ -595,6 +595,11 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!initial);
   const [pending, startTransition] = useTransition();
+  const [clockMs, setClockMs] = useState(() => Date.now());
+  const [lastSuccessAt, setLastSuccessAt] = useState<string | null>(initial?.freshness?.lastSuccessAt ?? initial?.fetchedAt ?? null);
+  const [lastAttemptAt, setLastAttemptAt] = useState<string | null>(initial?.freshness?.lastAttemptAt ?? null);
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const inFlight = useRef(false);
   const [history, setHistory] = useState<Record<string, { p: number }[]>>(() => {
     const seed: Record<string, { p: number }[]> = {};
     for (const m of initial?.football ?? []) seed[m.id] = [{ p: m.homeProb }];
@@ -610,19 +615,36 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
     });
   }, []);
 
+  useEffect(() => {
+    const id = setInterval(() => setClockMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
   const refresh = useCallback(
     async (force: boolean) => {
+      if (inFlight.current) return;
+      inFlight.current = true;
+      const attemptedAt = new Date().toISOString();
       try {
-        const data = await fetchBoard<LiveBoard>(`/api/live${force ? "?force=1" : ""}`, undefined, {
+        const data = await fetchBoard<LiveBoard>(`/api/live${force ? "?force=1" : ""}`, [400, 800], {
           cacheBucketMs: LIVE_POLL_MS,
           memoTtlMs: LIVE_MEMO_MS,
+          timeoutMs: 6_000,
         });
         setBoard(data);
         appendHistory(data);
+        // Only a successful response advances the displayed update time.
+        if (data.freshness?.lastSuccessAt) setLastSuccessAt(data.freshness.lastSuccessAt);
+        if (data.freshness?.lastAttemptAt) setLastAttemptAt(data.freshness.lastAttemptAt);
         setError(null);
+        if (force) setFeedback({ tone: "ok", text: `Updated ${formatTimeIST(new Date().toISOString())}` });
       } catch (e) {
-        setError(e instanceof Error ? e.message : "refresh failed");
+        setLastAttemptAt(attemptedAt);
+        const msg = e instanceof Error ? e.message : "refresh failed";
+        setError(msg);
+        if (force) setFeedback({ tone: "error", text: `Refresh failed (${msg}); previous data kept` });
       } finally {
+        inFlight.current = false;
         setLoading(false);
       }
     },
@@ -694,8 +716,26 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
             <RefreshCw size={13} className={pending ? "animate-spin" : ""} aria-hidden="true" />
             {pending ? "Refreshing" : "Refresh now"}
           </button>
-          <span className="text-[10.5px] text-[var(--faint)]">Fetched {formatTimeIST(board.fetchedAt)} · auto-refresh 5s</span>
+          <span className="text-[10.5px] text-[var(--faint)]">
+            IST {new Date(clockMs).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false })} · auto-refresh every 2.5s
+          </span>
         </div>
+      </div>
+
+      <div className="card-soft mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-[10.5px] text-[var(--muted)]" aria-live="polite">
+        <span>
+          Last successful update:{" "}
+          <span className="mono text-[var(--ink)]">{lastSuccessAt ? formatTimeIST(lastSuccessAt) : "waiting for first response"}</span>
+          {lastSuccessAt && board.freshness?.ageMs != null ? ` (${Math.max(0, Math.round((clockMs - Date.parse(board.freshness.serverTime) + board.freshness.ageMs) / 1000))}s ago)` : ""}
+        </span>
+        <span>Last attempt: <span className="mono text-[var(--ink)]">{lastAttemptAt ? formatTimeIST(lastAttemptAt) : "—"}</span></span>
+        <span>Provider data: <span className="mono text-[var(--ink)]">{board.freshness?.providerUpdatedAt ? formatTimeIST(board.freshness.providerUpdatedAt) : "—"}</span></span>
+        <span>Last content change: <span className="mono text-[var(--ink)]">{board.freshness?.lastChangeAt ? formatTimeIST(board.freshness.lastChangeAt) : "no change yet"}</span></span>
+        {feedback ? (
+          <span className={feedback.tone === "ok" ? "text-[var(--accent)]" : "text-[var(--red)]"}>{feedback.text}</span>
+        ) : pending ? (
+          <span className="text-[var(--amber)]">Refreshing…</span>
+        ) : null}
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-1.5">
@@ -726,7 +766,8 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
           {board.providers.map((pr) => (
             <span key={`${pr.name}-${pr.sport}`} className="inline-flex items-center gap-1 text-[var(--muted)]">
               <span className={`inline-block h-1.5 w-1.5 rounded-full ${pr.ok ? (pr.stale > 0 ? "bg-[var(--amber)]" : "bg-[var(--accent)]") : "bg-[var(--red)]"}`} aria-hidden="true" />
-              <span className="mono">{pr.name}</span> {pr.sport} · {pr.ok ? `${pr.matches} live · ${pr.latencyMs}ms${pr.stale ? ` · ${pr.stale} stale` : ""}` : `failed${pr.error ? ` (${pr.error})` : ""}`}
+              <span className="mono">{pr.name}</span> {pr.sport} · {pr.ok ? `${pr.matches} live · ${pr.latencyMs}ms${pr.throttled ? " · cadence" : ""}${pr.stale ? ` · ${pr.stale} stale` : ""}` : `failed${pr.error ? ` (${pr.error})` : ""}${pr.fellBackToLastGood ? " · last-known-good kept" : ""}`}
+              {pr.lastSuccessAt ? <span className="text-[var(--faint)]"> · ok {formatTimeIST(pr.lastSuccessAt)}</span> : null}
             </span>
           ))}
         </div>
@@ -757,7 +798,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
             <span className="text-[10.5px] text-[var(--faint)]">{football.length} match{football.length === 1 ? "" : "es"}</span>
           </div>
           {football.length === 0 ? (
-            <p className="card-soft p-4 text-[12px] text-[var(--faint)]">No football matches live right now. The board checks every 5 seconds.</p>
+            <p className="card-soft p-4 text-[12px] text-[var(--faint)]">No football matches live right now. The board checks every 2.5 seconds.</p>
           ) : (
             <div className="space-y-4">
               {football.map((m) => (

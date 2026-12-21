@@ -2,6 +2,7 @@ import { after, NextResponse } from "next/server";
 import { getOverviewWithBoards } from "@/lib/dashboard-window";
 import { slimOverview } from "@/lib/client-board";
 import { recordBasketballBoard, recordFootballBoard } from "@/lib/ledger-hook";
+import { syncOverviewPicks } from "@/lib/overview-picks";
 import { cachedResponse } from "@/lib/route-cache";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +15,7 @@ async function loadOverview() {
   if (basketballBoard) {
     recordBasketballBoard(basketballBoard).catch((e) => console.error("ledger basketball", e));
   }
+  syncOverviewPicks({ overview, football: footballBoard, basketball: basketballBoard }).catch((e) => console.error("overview picks", e));
   return slimOverview(overview);
 }
 

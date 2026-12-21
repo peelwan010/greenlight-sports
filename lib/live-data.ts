@@ -102,6 +102,37 @@ export interface ProviderReport {
   matches: number;
   stale: number;
   error?: string;
+  /** ISO time of the last actual network attempt for this provider. */
+  lastAttemptAt: string | null;
+  /** ISO time of the last successful provider response (never advanced by a failure). */
+  lastSuccessAt: string | null;
+  /** ISO time when this provider's payload content last changed. */
+  lastChangeAt: string | null;
+  /** Provider's own newest data timestamp, when supplied. */
+  providerUpdatedAt: string | null;
+  consecutiveFailures: number;
+  /** True when this poll reused a response because the provider's adaptive cadence was not due. */
+  throttled?: boolean;
+  /** True when a failed provider is showing its retained last-known-good matches. */
+  fellBackToLastGood?: boolean;
+  pollIntervalMs?: number;
+}
+
+export interface LiveFreshness {
+  serverTime: string;
+  /** Last time any provider was actually contacted. */
+  lastAttemptAt: string | null;
+  /** Last time any provider request succeeded. */
+  lastSuccessAt: string | null;
+  /** Last time any provider payload changed. */
+  lastChangeAt: string | null;
+  /** Latest timestamp reported by a provider for its current data. */
+  providerUpdatedAt: string | null;
+  /** Age of the last successful update in milliseconds. */
+  ageMs: number | null;
+  /** True when the response is a cache hit or no successful update has occurred recently. */
+  stale: boolean;
+  refreshing: boolean;
 }
 
 export interface LiveDataResult {
@@ -112,14 +143,19 @@ export interface LiveDataResult {
   conflicts: Array<{ matchId: string; field: string; sources: string; chosen: string }>;
   ok: boolean;
   cache?: "hit" | "miss";
+  freshness: LiveFreshness;
 }
 
-const PROVIDER_PRIORITY = { espn: 1, openligadb: 2, thesportsdb: 3 };
+export const PROVIDER_PRIORITY = { espn: 1, openligadb: 2, nba_cdn: 2, thesportsdb: 3 };
 const STALE_AFTER_MS = 180_000;
-const CACHE_TTL_MS = 4_000;
+const CACHE_TTL_MS = 1_000;
 const FETCH_TIMEOUT_MS = 8_000;
+const MAX_FAILURE_BACKOFF_MS = 15_000;
+const STALE_SUCCESS_MS = 60_000;
+export const NBA_CDN_SCOREBOARD_URL = "https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json";
+export const NBA_CDN_BOXSCORE_URL = "https://cdn.nba.com/static/json/liveData/boxscore/boxscore_";
 
-async function fetchJson(url: string): Promise<any | null> {
+async function fetchJson(url: string): Promise<any> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -128,10 +164,11 @@ async function fetchJson(url: string): Promise<any | null> {
       signal: ctrl.signal,
       headers: { accept: "application/json", "user-agent": "GreenLightLive/1.0" },
     });
-    if (!res.ok) return null;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
-  } catch {
-    return null;
+  } catch (e) {
+    if (e instanceof Error && e.name === "AbortError") throw new Error("provider timeout");
+    throw e instanceof Error ? e : new Error("provider request failed");
   } finally {
     clearTimeout(timer);
   }
@@ -922,28 +959,233 @@ export function mergeProviderMatches(
   return { matches: merged, conflicts };
 }
 
+function parseNbaMinutes(raw: unknown): number {
+  const m = String(raw ?? "").match(/PT(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?/i);
+  if (!m) return 0;
+  return num(m[1]) + num(m[2]) / 60;
+}
+
+/** NBA's public static live CDN: independent basketball feed used for failover and cross-checking. */
+export async function fetchNbaCdnBasketball(): Promise<NormalizedMatch[]> {
+  const bdata = basketballData();
+  const scoreboard = await fetchJson(NBA_CDN_SCOREBOARD_URL);
+  if (!scoreboard) throw new Error("NBA CDN unavailable");
+  const games: any[] = scoreboard?.scoreboard?.games ?? [];
+  const now = Date.now();
+  const live = games.filter((g) => num(g?.gameStatus) === 2);
+  const out: NormalizedMatch[] = [];
+  await Promise.all(
+    live.map(async (g) => {
+      const gameId = String(g?.gameId ?? "");
+      if (!gameId) return;
+      const homeAbbr = String(g?.homeTeam?.teamTricode ?? "HOM");
+      const awayAbbr = String(g?.awayTeam?.teamTricode ?? "AWY");
+      const homeName = `${g?.homeTeam?.teamCity ?? ""} ${g?.homeTeam?.teamName ?? ""}`.trim() || homeAbbr;
+      const awayName = `${g?.awayTeam?.teamCity ?? ""} ${g?.awayTeam?.teamName ?? ""}`.trim() || awayAbbr;
+      const period = Math.max(1, num(g?.period, 1));
+      const clock = String(g?.gameClock ?? "");
+      const progress = basketballProgress(period, parseClockSec(clock) / 60);
+      const statsHome: Record<string, number> = {};
+      const statsAway: Record<string, number> = {};
+      const players: PlayerBox[] = [];
+      const box = await fetchJson(`${NBA_CDN_BOXSCORE_URL}${gameId}.json`).catch(() => null);
+      const game = box?.game;
+      for (const side of ["home", "away"] as const) {
+        const team = game?.[side]?.statistics;
+        const target = side === "home" ? statsHome : statsAway;
+        if (team) {
+          target.fgm = num(team.fieldGoalsMade);
+          target.fga = num(team.fieldGoalsAttempted);
+          target.tpm = num(team.threePointersMade);
+          target.tpa = num(team.threePointersAttempted);
+          target.ftm = num(team.freeThrowsMade);
+          target.fta = num(team.freeThrowsAttempted);
+          target.rebounds = num(team.reboundsTotal);
+          target.turnovers = num(team.turnoversTotal);
+          target.fouls = num(team.foulsTeam);
+          target.assists = num(team.assists);
+        }
+        for (const p of game?.[side]?.players ?? []) {
+          const st = p?.statistics ?? {};
+          const played = String(st?.minutes ?? "") !== "" && parseNbaMinutes(st?.minutes) > 0;
+          players.push({
+            id: String(p?.personId ?? ""),
+            name: String(p?.name ?? ""),
+            teamAbbr: side === "home" ? homeAbbr : awayAbbr,
+            side,
+            starter: Boolean(p?.position && String(p.position) !== ""),
+            active: true,
+            didNotPlay: !played,
+            min: parseNbaMinutes(st?.minutes),
+            pts: num(st?.points),
+            reb: num(st?.reboundsTotal),
+            ast: num(st?.assists),
+            tpm: num(st?.threePointersMade),
+            fgm: num(st?.fieldGoalsMade),
+            fga: num(st?.fieldGoalsAttempted),
+            ftm: num(st?.freeThrowsMade),
+            fta: num(st?.freeThrowsAttempted),
+            tov: num(st?.turnovers),
+            stl: num(st?.steals),
+            blk: num(st?.blocks),
+            oreb: num(st?.reboundsOffensive),
+            dreb: num(st?.reboundsDefensive),
+            pf: num(st?.foulsPersonal),
+            plusMinus: num(st?.plusMinusPoints),
+          });
+        }
+      }
+      const h = bdata.teams?.[homeAbbr];
+      const a = bdata.teams?.[awayAbbr];
+      const hasStats = Object.keys(statsHome).length > 0;
+      const hasBoxscore = players.length > 0;
+      out.push({
+        sport: "basketball",
+        id: `nba_cdn:${gameId}`,
+        league: "nba",
+        leagueName: "NBA",
+        leagueShort: "NBA",
+        kickoff: String(g?.gameEt ?? new Date(now).toISOString()),
+        status: "in",
+        clock,
+        period,
+        minute: progress * 48,
+        progress,
+        home: { key: normalizeTeamName(homeName), name: homeName, short: g?.homeTeam?.teamName ?? homeAbbr, abbr: homeAbbr, score: num(g?.homeTeam?.score), stats: statsHome },
+        away: { key: normalizeTeamName(awayName), name: awayName, short: g?.awayTeam?.teamName ?? awayAbbr, abbr: awayAbbr, score: num(g?.awayTeam?.score), stats: statsAway },
+        redHome: 0,
+        redAway: 0,
+        events: [],
+        plays: [],
+        players,
+        provider: "nba_cdn",
+        priority: PROVIDER_PRIORITY.nba_cdn,
+        sources: ["nba_cdn"],
+        updatedAt: now,
+        fetchedAt: now,
+        conflicts: [],
+        quality: {
+          hasStats,
+          hasBoxscore,
+          hasEvents: false,
+          completeness: clamp(0.3 + (hasStats ? 0.25 : 0) + (hasBoxscore ? 0.3 : 0) + (h && a ? 0.05 : 0), 0, 1),
+        },
+      });
+    }),
+  );
+  return dedupeMatches(out);
+}
+
 let cache: { at: number; data: LiveDataResult } | null = null;
+
+interface ProviderConfig {
+  name: string;
+  sport: LiveSport;
+  priority: number;
+  fn: () => Promise<NormalizedMatch[]>;
+  /** Polling interval while the provider reports live matches. */
+  liveIntervalMs: number;
+  /** Slower adaptive cadence when the provider reports no live matches. */
+  idleIntervalMs: number;
+}
+
+const PROVIDERS: ProviderConfig[] = [
+  { name: "espn", sport: "football", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnFootball, liveIntervalMs: 3_000, idleIntervalMs: 12_000 },
+  { name: "openligadb", sport: "football", priority: PROVIDER_PRIORITY.openligadb, fn: fetchOpenLigaFootball, liveIntervalMs: 8_000, idleIntervalMs: 30_000 },
+  { name: "thesportsdb", sport: "football", priority: PROVIDER_PRIORITY.thesportsdb, fn: fetchTheSportsDbFootball, liveIntervalMs: 10_000, idleIntervalMs: 30_000 },
+  { name: "espn", sport: "basketball", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnBasketball, liveIntervalMs: 3_000, idleIntervalMs: 12_000 },
+  { name: "nba_cdn", sport: "basketball", priority: PROVIDER_PRIORITY.nba_cdn, fn: fetchNbaCdnBasketball, liveIntervalMs: 2_500, idleIntervalMs: 15_000 },
+  { name: "thesportsdb", sport: "basketball", priority: PROVIDER_PRIORITY.thesportsdb, fn: fetchTheSportsDbBasketball, liveIntervalMs: 10_000, idleIntervalMs: 30_000 },
+];
+
+interface ProviderState {
+  lastAttemptAt: number | null;
+  lastSuccessAt: number | null;
+  lastChangeAt: number | null;
+  providerUpdatedAt: number | null;
+  lastHash: string | null;
+  lastMatches: NormalizedMatch[];
+  lastReport: ProviderReport | null;
+  nextDueAt: number;
+  consecutiveFailures: number;
+  pollIntervalMs: number;
+}
+
+const providerStates = new Map<string, ProviderState>();
+const providerKey = (c: { name: string; sport: LiveSport }) => `${c.name}:${c.sport}`;
+
+function providerState(c: { name: string; sport: LiveSport }): ProviderState {
+  const key = providerKey(c);
+  let st = providerStates.get(key);
+  if (!st) {
+    st = {
+      lastAttemptAt: null,
+      lastSuccessAt: null,
+      lastChangeAt: null,
+      providerUpdatedAt: null,
+      lastHash: null,
+      lastMatches: [],
+      lastReport: null,
+      nextDueAt: 0,
+      consecutiveFailures: 0,
+      pollIntervalMs: 0,
+    };
+    providerStates.set(key, st);
+  }
+  return st;
+}
+
+function matchesHash(matches: NormalizedMatch[]): string {
+  return JSON.stringify(
+    [...matches]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((m) => [m.id, m.home.score, m.away.score, m.clock, m.period, m.minute, m.redHome, m.redAway, m.players.length, m.events.length, m.plays.length, m.home.stats, m.away.stats]),
+  );
+}
+
+function iso(ms: number | null): string | null {
+  return ms == null ? null : new Date(ms).toISOString();
+}
+
+function freshnessOf(reports: ProviderReport[], now: number, cacheMode: "hit" | "miss"): LiveFreshness {
+  const attempts = reports.map((r) => (r.lastAttemptAt ? Date.parse(r.lastAttemptAt) : NaN)).filter(Number.isFinite);
+  const successes = reports.map((r) => (r.lastSuccessAt ? Date.parse(r.lastSuccessAt) : NaN)).filter(Number.isFinite);
+  const changes = reports.map((r) => (r.lastChangeAt ? Date.parse(r.lastChangeAt) : NaN)).filter(Number.isFinite);
+  const updates = reports.map((r) => (r.providerUpdatedAt ? Date.parse(r.providerUpdatedAt) : NaN)).filter(Number.isFinite);
+  const lastSuccessAt = successes.length ? Math.max(...successes) : null;
+  const ageMs = lastSuccessAt == null ? null : Math.max(0, now - lastSuccessAt);
+  return {
+    serverTime: new Date(now).toISOString(),
+    lastAttemptAt: iso(attempts.length ? Math.max(...attempts) : null),
+    lastSuccessAt: iso(lastSuccessAt),
+    lastChangeAt: iso(changes.length ? Math.max(...changes) : null),
+    providerUpdatedAt: iso(updates.length ? Math.max(...updates) : null),
+    ageMs,
+    stale: cacheMode === "hit" || lastSuccessAt == null || (ageMs ?? Infinity) > STALE_SUCCESS_MS,
+    refreshing: false,
+  };
+}
+
 
 export async function getLiveData(opts: { force?: boolean; now?: number } = {}): Promise<LiveDataResult> {
   const now = opts.now ?? Date.now();
   if (!opts.force && cache && now - cache.at < CACHE_TTL_MS) {
-    return { ...cache.data, cache: "hit" };
+    const cached = cache.data;
+    return { ...cached, cache: "hit", freshness: { ...cached.freshness, serverTime: new Date(now).toISOString(), stale: true } };
   }
-  const started = Date.now();
-  const runs: Array<Promise<{ report: ProviderReport; matches: NormalizedMatch[]; priority: number }>> = [
-    runProvider("espn", "football", PROVIDER_PRIORITY.espn, fetchEspnFootball),
-    runProvider("thesportsdb", "football", PROVIDER_PRIORITY.thesportsdb, fetchTheSportsDbFootball),
-    runProvider("openligadb", "football", PROVIDER_PRIORITY.openligadb, fetchOpenLigaFootball),
-    runProvider("espn", "basketball", PROVIDER_PRIORITY.espn, fetchEspnBasketball),
-    runProvider("thesportsdb", "basketball", PROVIDER_PRIORITY.thesportsdb, fetchTheSportsDbBasketball),
-  ];
-  const settled = await Promise.all(runs);
+  const settled = await Promise.all(PROVIDERS.map((cfg) => runProvider(cfg, now, Boolean(opts.force))));
   const reports = settled.map((s) => s.report);
-  const fbInputs = settled.filter((s) => s.report.sport === "football").map((s) => ({ provider: s.report.name, priority: s.priority, matches: s.matches }));
-  const bbInputs = settled.filter((s) => s.report.sport === "basketball").map((s) => ({ provider: s.report.name, priority: s.priority, matches: s.matches }));
+  const fbInputs = settled
+    .filter((s) => s.report.sport === "football")
+    .map((s) => ({ provider: s.report.name, priority: s.priority, matches: s.returned }));
+  const bbInputs = settled
+    .filter((s) => s.report.sport === "basketball")
+    .map((s) => ({ provider: s.report.name, priority: s.priority, matches: s.returned }));
   const fb = mergeProviderMatches(fbInputs, now);
   const bb = mergeProviderMatches(bbInputs, now);
-  const ok = reports.some((r) => r.ok && r.matches > 0);
+  const ok = reports.some((r) => r.ok);
+  const freshness = freshnessOf(reports, now, "miss");
+  freshness.refreshing = reports.some((r) => r.throttled);
   const data: LiveDataResult = {
     fetchedAt: new Date(now).toISOString(),
     football: fb.matches,
@@ -952,47 +1194,98 @@ export async function getLiveData(opts: { force?: boolean; now?: number } = {}):
     conflicts: [...fb.conflicts, ...bb.conflicts],
     ok,
     cache: "miss",
+    freshness,
   };
-  if (Date.now() - started < CACHE_TTL_MS) cache = { at: now, data };
+  cache = { at: now, data };
   return data;
 }
 
 async function runProvider(
-  name: string,
-  sport: LiveSport,
-  priority: number,
-  fn: () => Promise<NormalizedMatch[]>,
-): Promise<{ report: ProviderReport; matches: NormalizedMatch[]; priority: number }> {
-  const t0 = Date.now();
-  try {
-    const matches = await fn();
-    const now = Date.now();
-    const report: ProviderReport = {
-      name,
-      sport,
-      ok: true,
-      latencyMs: now - t0,
-      matches: matches.length,
-      stale: matches.filter((m) => isStale(m, now)).length,
-    };
-    return { report, matches, priority };
-  } catch (e) {
+  cfg: ProviderConfig,
+  now: number,
+  force: boolean,
+): Promise<{ report: ProviderReport; returned: NormalizedMatch[]; priority: number }> {
+  const st = providerState(cfg);
+  if (!force && now < st.nextDueAt && st.lastReport) {
     return {
-      report: {
-        name,
-        sport,
-        ok: false,
-        latencyMs: Date.now() - t0,
-        matches: 0,
-        stale: 0,
-        error: e instanceof Error ? e.message : "provider failed",
-      },
-      matches: [],
-      priority,
+      report: { ...st.lastReport, throttled: true },
+      returned: st.lastMatches,
+      priority: cfg.priority,
     };
   }
+  const t0 = Date.now();
+  const intervalMs = st.lastMatches.length > 0 ? cfg.liveIntervalMs : cfg.idleIntervalMs;
+  const prev = st.lastReport;
+  try {
+    const matches = await fnInternal(cfg.fn);
+    const attemptAt = t0;
+    const doneAt = Date.now();
+    const hash = matchesHash(matches);
+    if (hash !== st.lastHash) {
+      st.lastChangeAt = doneAt;
+      st.lastHash = hash;
+    }
+    st.lastMatches = matches;
+    st.lastSuccessAt = doneAt;
+    st.consecutiveFailures = 0;
+    const providerTime = matches.reduce((max, m) => Math.max(max, m.updatedAt || 0), 0);
+    if (providerTime > 0) st.providerUpdatedAt = Math.min(doneAt, providerTime);
+    st.pollIntervalMs = intervalMs;
+    st.nextDueAt = doneAt + intervalMs;
+    const report: ProviderReport = {
+      name: cfg.name,
+      sport: cfg.sport,
+      ok: true,
+      latencyMs: doneAt - t0,
+      matches: matches.length,
+      stale: matches.filter((m) => isStale(m, doneAt)).length,
+      lastAttemptAt: iso(attemptAt),
+      lastSuccessAt: iso(st.lastSuccessAt),
+      lastChangeAt: iso(st.lastChangeAt),
+      providerUpdatedAt: iso(st.providerUpdatedAt ?? st.lastSuccessAt),
+      consecutiveFailures: 0,
+      pollIntervalMs: intervalMs,
+    };
+    st.lastAttemptAt = attemptAt;
+    st.lastReport = report;
+    return { report, returned: matches, priority: cfg.priority };
+  } catch (e) {
+    st.lastAttemptAt = t0;
+    st.consecutiveFailures += 1;
+    const backoff = Math.min(MAX_FAILURE_BACKOFF_MS, Math.max(cfg.liveIntervalMs * 2, cfg.idleIntervalMs) * st.consecutiveFailures);
+    st.pollIntervalMs = backoff;
+    st.nextDueAt = Date.now() + backoff;
+    const report: ProviderReport = {
+      name: cfg.name,
+      sport: cfg.sport,
+      ok: false,
+      latencyMs: Date.now() - t0,
+      matches: 0,
+      stale: st.lastMatches.length,
+      error: e instanceof Error ? e.message : "provider failed",
+      lastAttemptAt: iso(t0),
+      // A failure never advances lastSuccessAt; last-known-good data stays available.
+      lastSuccessAt: iso(st.lastSuccessAt ?? (prev?.lastSuccessAt ? Date.parse(prev.lastSuccessAt) : null)),
+      lastChangeAt: iso(st.lastChangeAt ?? (prev?.lastChangeAt ? Date.parse(prev.lastChangeAt) : null)),
+      providerUpdatedAt: iso(st.providerUpdatedAt ?? st.lastSuccessAt),
+      consecutiveFailures: st.consecutiveFailures,
+      fellBackToLastGood: st.lastMatches.length > 0,
+      pollIntervalMs: backoff,
+    };
+    st.lastReport = report;
+    return { report, returned: st.lastMatches, priority: cfg.priority };
+  }
+}
+
+async function fnInternal(fn: () => Promise<NormalizedMatch[]>): Promise<NormalizedMatch[]> {
+  const res = await fn();
+  // fetchJson returns null on HTTP/network failure; providers that found nothing return [].
+  // A null feed is a failure, not an empty success, so lastSuccessAt does not advance.
+  if (res == null) throw new Error("provider request failed");
+  return res;
 }
 
 export function resetLiveDataCache(): void {
   cache = null;
+  providerStates.clear();
 }

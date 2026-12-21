@@ -15,7 +15,7 @@ import { getFootballBoard } from "./football";
 import { getBasketballBoard } from "./basketball";
 import { slimBasketballBoard, slimDayFixture, slimFootballBoard } from "./client-board";
 import { splitDashboardWindow, type SportKey } from "./tab-window";
-import { buildOpportunities } from "./opportunities";
+import { buildOpportunities, buildWatchlist, type WatchItem } from "./opportunities";
 import type { Opportunity } from "./decision";
 import { anyEspnStale } from "./espn";
 import { BASKETBALL_MODEL_VERSION, FOOTBALL_MODEL_VERSION } from "./ledger";
@@ -92,6 +92,7 @@ export interface OverviewDashboard {
   football: FootballDashboard | null;
   basketball: BasketballDashboard | null;
   opportunities: Opportunity[];
+  watchlist: WatchItem[];
   counts: DashboardCounts;
   stale: boolean;
   models: { football: string; basketball: string };
@@ -233,6 +234,7 @@ export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean;
     basketballBoard ? buildBasketballDashboard(basketballBoard, now, opts.db).catch(() => null) : null,
   ]);
   const opportunities = buildOpportunities({ football: footballBoard, basketball: basketballBoard, now, horizonDays: 2 });
+  const watchlist = buildWatchlist({ football: footballBoard, basketball: basketballBoard, now, horizonDays: 2 });
   const finished = mergeFinished(football, basketball);
   return {
     overview: {
@@ -241,6 +243,7 @@ export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean;
       football,
       basketball,
       opportunities,
+      watchlist,
       counts: {
         finished: finished.length,
         today: (football?.counts.today ?? 0) + (basketball?.counts.today ?? 0),

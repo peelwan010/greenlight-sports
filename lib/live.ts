@@ -1,6 +1,6 @@
 import { basketballData, footballData } from "./data";
 import { clamp } from "./math";
-import { getLiveData, type LiveEvent, type NormalizedMatch, type ProviderReport } from "./live-data";
+import { getLiveData, type LiveEvent, type LiveFreshness, type NormalizedMatch, type ProviderReport } from "./live-data";
 import { predictFootballLive, type FootballLivePrediction } from "./live-football";
 import { predictBasketballLive, type BasketballLivePrediction } from "./live-basketball";
 import { projectGamePlayers, type PlayerProjection } from "./live-player-projections";
@@ -90,6 +90,7 @@ export interface LiveBoard {
   providers: ProviderReport[];
   conflicts: Array<{ matchId: string; field: string; sources: string; chosen: string }>;
   cache?: "hit" | "miss";
+  freshness: LiveFreshness;
 }
 
 export interface InPlayFootballInput {
@@ -371,5 +372,6 @@ export async function getLiveBoard(opts: { force?: boolean } = {}): Promise<Live
     providers: data.providers,
     conflicts: data.conflicts,
     cache: data.cache,
+    freshness: data.freshness,
   };
 }

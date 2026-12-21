@@ -1,6 +1,8 @@
 import { basketballData, footballData } from "@/lib/data";
 import { pct } from "@/lib/format";
 import { SectionHead, Stat } from "@/components/ui";
+import { listPredictions, resolveLedgerDb } from "@/lib/ledger-store";
+import { buildModelTracking, type ModelTrackingReport } from "@/lib/model-tracking";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +41,15 @@ function CalibTable({ title, bins }: { title: string; bins: { label: string; n: 
   );
 }
 
-export default function RecordPage() {
+export default async function RecordPage() {
+  let tracking: ModelTrackingReport | null = null;
+  try {
+    const db = await resolveLedgerDb();
+    tracking = buildModelTracking(await listPredictions(db, 5000));
+  } catch {
+    tracking = null;
+  }
+  const driftTone = tracking?.drift.status === "regression" ? "text-[var(--red)]" : tracking?.drift.status === "improving" ? "text-[var(--accent)]" : "text-[var(--amber)]";
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
       <div className="mb-8">
@@ -53,6 +63,57 @@ export default function RecordPage() {
           says so in its own numbers.
         </p>
       </div>
+
+      <section className="mb-10">
+        <SectionHead
+          eyebrow="Live tracking"
+          title="What the model has actually published"
+          sub="Settled predictions from the live ledger over the rolling last 30 days compared with the earlier baseline. Sample sizes are shown so a small run is never mistaken for proof."
+        />
+        {tracking && tracking.overall.n > 0 ? (
+          <div className="card-soft p-4 sm:p-5">
+            <div className="grid gap-3 sm:grid-cols-4">
+              <Stat label="Settled predictions" value={tracking.overall.n.toLocaleString("en-GB")} sub={`${tracking.recent.n} in last 30 days · ${tracking.baseline.n} baseline`} />
+              <Stat label="Brier score" value={tracking.overall.brier === null ? "—" : tracking.overall.brier.toFixed(4)} sub="lower is better" />
+              <Stat label="Log loss" value={tracking.overall.logLoss === null ? "—" : tracking.overall.logLoss.toFixed(4)} sub="lower is better" />
+              <Stat label="Calibration error (ECE)" value={tracking.overall.ece === null ? "—" : (tracking.overall.ece * 100).toFixed(2) + "%"} sub="predicted vs actual" />
+            </div>
+            <div className="mt-4 border-t border-white/[0.06] pt-3 text-[12.5px]">
+              <span className="label mr-2 !text-[10px]">Drift check</span>
+              <span className={`mono uppercase ${driftTone}`}>{tracking.drift.status}</span>
+              <span className="text-[var(--muted)]"> — {tracking.drift.message}</span>
+            </div>
+            {tracking.byModelVersion.length > 0 && (
+              <div className="mt-3 overflow-hidden rounded-[4px] border border-white/[0.07]">
+                <table className="w-full text-[12px]">
+                  <thead>
+                    <tr className="bg-white/[0.03] text-left">
+                      <th className="px-3 py-2 font-medium text-[var(--faint)]">Model version</th>
+                      <th className="px-3 py-2 text-right font-medium text-[var(--faint)]">Settled</th>
+                      <th className="px-3 py-2 text-right font-medium text-[var(--faint)]">Brier</th>
+                      <th className="px-3 py-2 text-right font-medium text-[var(--faint)]">Log loss</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tracking.byModelVersion.map((v) => (
+                      <tr key={v.modelVersion} className="border-t border-white/[0.05]">
+                        <td className="mono px-3 py-2 text-[var(--ink)]">{v.modelVersion}</td>
+                        <td className="mono px-3 py-2 text-right">{v.n}</td>
+                        <td className="mono px-3 py-2 text-right">{v.brier === null ? "—" : v.brier.toFixed(4)}</td>
+                        <td className="mono px-3 py-2 text-right">{v.logLoss === null ? "—" : v.logLoss.toFixed(4)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="card-soft p-5 text-[13px] text-[var(--muted)]">
+            No settled live predictions yet. Once published board picks finish and are graded, rolling accuracy, calibration and drift appear here automatically.
+          </p>
+        )}
+      </section>
 
       <section className="mb-10">
         <SectionHead

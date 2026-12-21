@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-21 — Live freshness, bookmaker independence and rolling model record
+
+### Added
+- NBA CDN scoreboard/boxscore provider with failover next to ESPN and TheSportsDB, per-provider cadence, last-known-good fallback and freshness timestamps (`lib/live-data.ts`, `app/api/live/route.ts`).
+- Live page freshness bar: IST clock, last successful update, last attempt, provider data time, last content change, and explicit Refresh feedback (`components/LiveBoard.tsx`).
+- Model Watchlist and stronger recommendation filters (`lib/opportunities.ts`, `lib/decision.ts`, `components/LiveBoard.tsx`).
+- Persistent Overview picks and grading (`lib/overview-picks.ts`, `app/api/overview-picks/route.ts`, `migrations/0008_overview_picks.sql`).
+- Rolling model tracking on `/record` (`lib/model-tracking.ts`, `app/api/model-tracking/route.ts`).
+
+### Changed
+- Live board polls every 2.5 s; live server/proxy caches hold responses for 1 s; forced Refresh bypasses caches end to end.
+- Bookmaker odds removed from model training and prediction generation; learning no longer fits a market-blend weight (`lib/learn.ts`, `lib/learn.test.ts`, `lib/football.ts`, `lib/basketball.ts`, `lib/model-settings.ts`).
+- Proxy serves expired API entries stale immediately with a background refresh and keeps `_cb` poll keys on one cache entry (`cloudflare/pages-proxy/_worker.js`).
+- `migrations/0008_overview_picks.sql` must be applied to D1 before deploying the Overview pick persistence.
+
 ## 2026-12-21 — Faster live refresh and lighter board payloads
 
 ### Changed

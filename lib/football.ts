@@ -9,7 +9,7 @@ import { clamp, poissonPmf } from "./math";
 import { pct, type Verdict } from "./format";
 import { powerNoVig } from "./odds";
 import {
-  DEFAULT_FOOTBALL_RULES, DEFAULT_SETTINGS, blendMarket, calibrateFootball, segmentSettings,
+  DEFAULT_FOOTBALL_RULES, DEFAULT_SETTINGS, calibrateFootball, segmentSettings,
   type FootballRuleSettings, type ModelSettings,
 } from "./model-settings";
 
@@ -34,7 +34,7 @@ export interface Selection {
   implied: number | null;
   edge: number | null;
   ev: number | null;
-  /** Probability used for decisions: market no-vig anchor when a price exists, otherwise validated calibration. */
+  /** Independent model probability used for decisions and verdicts (never blended with bookmaker odds). */
   calibratedProb: number;
   bestOdds: number | null;
   bestAmerican: string | null;
@@ -361,8 +361,6 @@ const TOTAL_KEY_FROM_LINE: Record<string, { over: string; under: string }> = {
   "3.5": { over: "over35", under: "under35" },
 };
 
-const MARKET_ANCHOR_KEYS = new Set(["home", "draw", "away", "over25", "under25"]);
-
 /** Calibration when no market price exists, fitted walk-forward on 2023-24/2024-25 and checked on 2025-26. */
 export function calibratedFootballProb(key: string, rawProb: number, settings: ModelSettings = DEFAULT_SETTINGS): number {
   return calibrateFootball(rawProb, key, settings);
@@ -376,16 +374,10 @@ function setQuote(s: Selection, price: number | null, american: string | null, p
   s.bestAmerican = american;
   s.bestProvider = provider;
   s.bookCount = bookCount;
-  if (fairProb !== null && MARKET_ANCHOR_KEYS.has(s.key)) {
-    s.calibratedProb = fairProb;
-    s.implied = fairProb;
-    s.edge = s.calibratedProb - fairProb;
-    s.ev = s.calibratedProb * price - 1;
-  } else {
-    s.implied = 1 / price;
-    s.edge = s.calibratedProb - s.implied;
-    s.ev = s.calibratedProb * price - 1;
-  }
+  // Bookmaker comparison only: the independent model probability is never overwritten or blended with market odds.
+  s.implied = fairProb !== null ? fairProb : 1 / price;
+  s.edge = s.calibratedProb - s.implied;
+  s.ev = s.calibratedProb * price - 1;
 }
 
 function attachOdds(sels: Selection[], odds: ParsedOdds | null) {
@@ -527,13 +519,6 @@ export function buildFixture(args: {
   attachOdds(sels, args.odds);
   for (const s of sels) {
     const seg = segmentSettings(settings, `football:${s.group}`);
-    if (seg?.marketWeight != null && s.implied != null && !MARKET_ANCHOR_KEYS.has(s.key)) {
-      s.calibratedProb = blendMarket(s.calibratedProb, s.implied, seg.marketWeight);
-      if (s.odds !== null) {
-        s.edge = s.calibratedProb - s.implied;
-        s.ev = s.calibratedProb * s.odds - 1;
-      }
-    }
     if (seg?.greenProb != null || seg?.leanProb != null) {
       const rules: FootballRuleSettings = {
         ...settings.football,

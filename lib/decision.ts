@@ -69,6 +69,8 @@ export interface Opportunity {
   flags: string[];
   injuryStatus: string | null;
   gapLift: number | null;
+  /** True when the independent model likes a clear outsider at a long price. */
+  underdog: boolean;
 }
 
 const HARD_FLAGS = new Set(["untested-market", "gap-unvalidated", "missing-ratings", "missing-squad", "model-unvalidated"]);
@@ -101,6 +103,10 @@ export function evaluateOpportunity(input: OpportunityInput): Opportunity {
   const sufficientEdge = edge !== null && odds !== null && ev !== null
     && edge > Math.max(0.02, uncertainty * 0.5)
     && ev >= 0.025;
+  const underdog = odds !== null && p < 0.45 && (odds >= 3.0 || p < 0.25);
+  const longshotOverconfident = p < 0.15 && edge !== null && edge > 0.2;
+  const shortPriceLowValue = odds !== null && odds < 1.25 && ev !== null && ev < 0.06;
+  const confidenceOk = input.dataQuality >= 0.65 && uncertainty <= 0.12 && !longshotOverconfident && !shortPriceLowValue;
 
   let decision: Decision = "NO BET";
   if (odds === null) {
@@ -111,13 +117,21 @@ export function evaluateOpportunity(input: OpportunityInput): Opportunity {
     risks.push("Data quality below the threshold for a recommendation");
   } else if (input.reliability.level === "none" || input.reliability.level === "untested") {
     risks.push("No validated historical track record for this market");
-  } else if (sufficientEdge) {
+  } else if (sufficientEdge && confidenceOk) {
     decision = "BET";
-  } else if (ev !== null && ev > 0 && edge !== null && edge > uncertainty * 0.25) {
+  } else if (ev !== null && ev > 0 && edge !== null && edge > uncertainty * 0.25 && !longshotOverconfident && !shortPriceLowValue) {
     decision = "LEAN";
+  } else if (shortPriceLowValue) {
+    risks.push("Short price offers too little value for the risk");
+  } else if (longshotOverconfident) {
+    risks.push("Claimed edge on a low-probability outcome is implausibly large; not promoted");
+  } else if (sufficientEdge && !confidenceOk) {
+    risks.push("Data quality or uncertainty does not meet the recommendation threshold");
   } else {
     reasons.push("Best available price does not beat the fair probability by enough");
   }
+  if (underdog) risks.push("Underdog pick: higher variance, keep stake conservative");
+  if (input.dataQuality < 0.65 && odds !== null) risks.push("Data quality below the 65% BET threshold");
 
   if (odds !== null && implied !== null) {
     reasons.push(`Best price ${odds.toFixed(2)} implies ${(implied * 100).toFixed(1)}%; fair estimate ${(p * 100).toFixed(1)}%`);
@@ -134,7 +148,8 @@ export function evaluateOpportunity(input: OpportunityInput): Opportunity {
   if (!qualityOk) risks.push("Partial data");
   for (const f of flags) if (!f.startsWith("gap-") && f.includes("-")) risks.push(f.replace(/-/g, " "));
 
-  const stakePct = decision === "BET" && odds !== null ? fractionalKelly(p, odds, 0.25, 0.05) : 0;
+  const kellyCap = underdog ? 0.02 : 0.05;
+  const stakePct = decision === "BET" && odds !== null ? fractionalKelly(p, odds, 0.25, kellyCap) : 0;
   const kelly = decision === "BET" && odds !== null ? fractionalKelly(p, odds, 1, 1) : 0;
   const score = decision === "NO BET" || ev === null
     ? -1
@@ -172,6 +187,7 @@ export function evaluateOpportunity(input: OpportunityInput): Opportunity {
     flags,
     injuryStatus: input.injuryStatus ?? null,
     gapLift: input.gapLift ?? null,
+    underdog,
   };
 }
 

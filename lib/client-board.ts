@@ -258,5 +258,10 @@ export function slimOverview(overview: OverviewDashboard): OverviewDashboard {
     football: overview.football ? { ...overview.football, finished: [] } : null,
     basketball: overview.basketball ? { ...overview.basketball, finished: [] } : null,
     opportunities: overview.opportunities.map(slimOpportunity),
+    watchlist: (overview.watchlist ?? []).map((w) => ({
+      ...w,
+      modelProb: roundNumber(w.modelProb, 4),
+      fairOdds: roundNumber(w.fairOdds ?? 0, 2) || null,
+    })),
   };
 }

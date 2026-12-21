@@ -106,7 +106,7 @@ describe("per-market segment evaluation", () => {
     expect(result.challenger.hitRate).toBeGreaterThan(result.champion.hitRate);
   });
 
-  it("learns a market-blend weight when the market is sharper than the model", () => {
+  it("never learns a market-blend weight from bookmaker odds", () => {
     const rows: SettledRow[] = [];
     for (let i = 0; i < 240; i++) {
       const day = 1 + Math.floor(i / 20);
@@ -127,9 +127,11 @@ describe("per-market segment evaluation", () => {
       }
     }
     const result = evaluateSegment("football:Match result", "football", rows, DEFAULT_SETTINGS, 240);
-    expect(result.accepted).toBe(true);
-    expect(result.challenger.hitRate).toBeGreaterThan(result.champion.hitRate);
-    expect(result.nextMarketWeight).not.toBeNull();
-    expect(result.nextMarketWeight).toBeLessThan(1);
+    // Bookmaker-implied odds are comparison-only and must never enter model tuning.
+    expect(result.nextMarketWeight).toBeNull();
+    const flipped = rows.map((r) => ({ ...r, oddsImplied: r.oddsImplied == null ? null : 1 - r.oddsImplied }));
+    const flippedResult = evaluateSegment("football:Match result", "football", flipped, DEFAULT_SETTINGS, 240);
+    expect(flippedResult.accepted).toBe(result.accepted);
+    expect(flippedResult.nextThreshold).toBe(result.nextThreshold);
   });
 });

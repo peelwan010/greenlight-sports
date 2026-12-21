@@ -12,7 +12,7 @@ import { computeGapProfile, gapNote as describeGap, logStat, type GapStat } from
 import { plattCalibrate, powerNoVig } from "./odds";
 import { applyPlatt } from "./calibration";
 import {
-  DEFAULT_PROP_RULES, DEFAULT_SETTINGS, blendMarket, calibrateBasketballTeam, segmentSettings,
+  DEFAULT_PROP_RULES, DEFAULT_SETTINGS, calibrateBasketballTeam, segmentSettings,
   type ModelSettings, type PropRuleSettings,
 } from "./model-settings";
 
@@ -550,10 +550,10 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
       const dec = q?.odds ?? fallback;
       const am = q?.american ?? american;
       const prov = q?.provider ?? odds?.provider ?? null;
-      return { dec, am, prov, implied: impliedNorm ?? (dec ? 1 / dec : null), cal: impliedNorm ?? prob };
+      return { dec, am, prov, implied: impliedNorm ?? (dec ? 1 / dec : null), cal: prob };
     };
     const mkSel = (key: string, group: string, label: string, prob: number, oddsDec: number | null, american: string | null, impliedRaw: number | null, impliedNorm: number | null, bestAm?: string | null, provider?: string | null, opening?: number | null, closing?: number | null): Selection => {
-      const cal = impliedNorm ?? prob;
+      const cal = prob;
       const s: Selection = {
         key, group, label, prob, hist: null, verdict: "neutral",
         odds: oddsDec, american, implied: impliedRaw, edge: null, ev: null,
@@ -582,17 +582,13 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     const teamRule = settings.basketballTeam;
     const mlSegKey = "basketball_team:Moneyline";
     const mlSeg = segmentSettings(settings, mlSegKey);
-    let calHomeWin = calibrateBasketballTeam(homeWin, settings, mlSegKey);
-    let calAwayWin = calibrateBasketballTeam(1 - homeWin, settings, mlSegKey);
-    if (mlSeg?.marketWeight != null) {
-      calHomeWin = blendMarket(calHomeWin, mlFair[0], mlSeg.marketWeight);
-      calAwayWin = blendMarket(calAwayWin, mlFair[1], mlSeg.marketWeight);
-      for (const [m, cal] of [[mlHome, calHomeWin], [mlAway, calAwayWin]] as const) {
-        m.calibratedProb = cal;
-        if (m.odds && m.implied !== null) {
-          m.edge = cal - m.implied;
-          m.ev = cal * m.odds - 1;
-        }
+    const calHomeWin = calibrateBasketballTeam(homeWin, settings, mlSegKey);
+    const calAwayWin = calibrateBasketballTeam(1 - homeWin, settings, mlSegKey);
+    for (const [m, cal] of [[mlHome, calHomeWin], [mlAway, calAwayWin]] as const) {
+      m.calibratedProb = cal;
+      if (m.odds && m.implied !== null) {
+        m.edge = cal - m.implied;
+        m.ev = cal * m.odds - 1;
       }
     }
     const mlGreen = mlSeg?.greenProb ?? teamRule.greenProb;
@@ -614,7 +610,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
         mkSel("spread_away", "Spread", `${away.short} ${-line > 0 ? "+" : ""}${-line}`, pAway, qsa.dec, qsa.am, odds.spreadAwayOdds ? 1 / odds.spreadAwayOdds : null, qsa.implied, qsa.am, qsa.prov),
       );
       for (const m of markets.filter((x) => x.group === "Spread" && x.odds)) {
-        m.calibratedProb = m.implied ?? m.prob;
+        m.calibratedProb = calibrateBasketballTeam(m.prob, settings, "basketball_team:Spread");
         m.edge = m.calibratedProb - (m.implied ?? 1 / (m.odds as number));
         m.ev = m.calibratedProb * (m.odds as number) - 1;
       }
@@ -639,17 +635,13 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
       u.hist = { hit: combined.length - overHits, n: combined.length, rate: 1 - overRate, consistency: Math.round((1 - overRate) * 100 * 0.9), seasons: [] };
       const totalSegKey = "basketball_team:Total";
       const totalSeg = segmentSettings(settings, totalSegKey);
-      let calOver = calibrateBasketballTeam(pOver, settings, totalSegKey);
-      let calUnder = calibrateBasketballTeam(1 - pOver, settings, totalSegKey);
-      if (totalSeg?.marketWeight != null) {
-        calOver = blendMarket(calOver, tFair[0], totalSeg.marketWeight);
-        calUnder = blendMarket(calUnder, tFair[1], totalSeg.marketWeight);
-        for (const [m, cal] of [[o, calOver], [u, calUnder]] as const) {
-          m.calibratedProb = cal;
-          if (m.odds && m.implied !== null) {
-            m.edge = cal - m.implied;
-            m.ev = cal * m.odds - 1;
-          }
+      const calOver = calibrateBasketballTeam(pOver, settings, totalSegKey);
+      const calUnder = calibrateBasketballTeam(1 - pOver, settings, totalSegKey);
+      for (const [m, cal] of [[o, calOver], [u, calUnder]] as const) {
+        m.calibratedProb = cal;
+        if (m.odds && m.implied !== null) {
+          m.edge = cal - m.implied;
+          m.ev = cal * m.odds - 1;
         }
       }
       const totalGreen = totalSeg?.greenProb ?? teamRule.totalGreenProb;

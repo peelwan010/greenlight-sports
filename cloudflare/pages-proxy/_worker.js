@@ -11,7 +11,7 @@
 // stale-while-revalidate. Cache keys ignore the client's _cb cache-buster so
 // every poll shares the same entry and a failing origin can serve the last copy.
 const DEFAULT_TTL_S = 300;
-const LIVE_TTL_S = 4;
+const LIVE_TTL_S = 1;
 const API_TTL_S = 15;
 const STALE_MAX_MS = 24 * 60 * 60 * 1000;
 const ATTEMPTS = 2;
