@@ -29,13 +29,13 @@ const COLUMNS = [
 const INSERT_SQL = `INSERT OR IGNORE INTO predictions (${COLUMNS.join(", ")}) VALUES (${COLUMNS.map(() => "?").join(", ")})`;
 
 function rowValues(p: Prediction): any[] {
-  return [
+  return ([
     p.predictionId, p.fingerprint, p.predictedAt, p.sport, p.league, p.matchId, p.matchDate, p.homeTeam, p.awayTeam,
     p.marketGroup, p.selectionKey, p.selectionLabel, p.line, p.playerId, p.stat, p.side, p.verdict, p.rawProb,
     p.calibratedProb, p.modelVersion, p.ruleVersion, p.ratingsThrough, p.dataGeneratedAt, p.boardFetchedAt,
     p.oddsDecimal, p.oddsImplied, p.oddsAmerican, p.oddsProvider, p.closingOddsDecimal ?? null, p.closingOddsImplied ?? null,
     p.settledAt, p.outcome, p.actualValue, p.settlementDetail, p.settlementSource,
-  ];
+  ] as any[]).map((v) => (v === undefined ? null : v));
 }
 
 const UPDATE_SQL = `UPDATE predictions SET settled_at = ?, outcome = ?, actual_value = ?, settlement_detail = ?, settlement_source = ?,
