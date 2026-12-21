@@ -191,4 +191,24 @@ describe("pages proxy caching", () => {
     expect(fallback.headers.get("x-gl-cache")).toBe("FALLBACK");
     expect(await fallback.text()).toContain("live page");
   });
+
+  it("shares one cache entry across different _cb polling keys", async () => {
+    const cache = new MemoryCache();
+    vi.stubGlobal("caches", { default: cache });
+    let calls = 0;
+    const { env, calls: callLog } = makeEnv(() => {
+      calls += 1;
+      return new Response(JSON.stringify({ n: calls }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    const ctx = makeCtx();
+    const base = "https://greenlight-sports.pages.dev/api/overview";
+
+    const first = await run(`${base}?_cb=100`, env, ctx);
+    await ctx.flush();
+    const second = await run(`${base}?_cb=110`, env, ctx);
+    expect(first.res.headers.get("x-gl-cache")).toBe("MISS");
+    expect(second.res.headers.get("x-gl-cache")).toBe("HIT");
+    expect(second.body).toEqual({ n: 1 });
+    expect(callLog.length).toBe(1);
+  });
 });

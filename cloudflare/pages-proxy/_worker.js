@@ -7,8 +7,9 @@
 // Requests with ?force=1 (the UI Refresh buttons) bypass the edge cache so the
 // response returned is always freshly fetched, and the fresh copy overwrites the
 // normal cache entry. API responses are refreshed synchronously when expired so
-// the polling client always receives up-to-date data; only static pages use
-// stale-while-revalidate.
+// the polling client always receives up-to-date data; static pages use
+// stale-while-revalidate. Cache keys ignore the client's _cb cache-buster so
+// every poll shares the same entry and a failing origin can serve the last copy.
 const DEFAULT_TTL_S = 300;
 const LIVE_TTL_S = 4;
 const API_TTL_S = 15;
@@ -128,6 +129,7 @@ const worker = {
     // response also refreshes what normal polls read.
     const keyUrl = new URL(url.href);
     keyUrl.searchParams.delete("force");
+    keyUrl.searchParams.delete("_cb");
     const key = cacheable ? new Request(keyUrl.toString(), { method: "GET" }) : null;
     const ttl = ttlFor(url.pathname);
 
@@ -177,9 +179,9 @@ const worker = {
     // then the bare path) instead of failing the request with a 503.
     if (cache) {
       const fallbacks = [];
-      if (key && (page || key.url !== url.href)) fallbacks.push(key.url);
+      if (key) fallbacks.push(key.url);
       const bare = `${url.origin}${url.pathname}`;
-      if (bare !== url.href && bare !== keyUrl.href) fallbacks.push(bare);
+      if (bare !== keyUrl.href) fallbacks.push(bare);
       for (const href of fallbacks) {
         try {
           const alt = await cache.match(new Request(href, { method: "GET" }));
