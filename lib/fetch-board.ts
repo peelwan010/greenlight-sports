@@ -10,7 +10,20 @@ function sleep(ms: number): Promise<void> {
  * origin 5xx, network errors) so the page recovers without a reload.
  */
 const MEMO_TTL_MS = 10_000;
+const CACHE_BUCKET_MS = 10_000;
 const memo = new Map<string, { at: number; data: unknown }>();
+let forceSeq = 0;
+
+// The edge proxy keys its cache by full URL, so polls carry a 10s bucket
+// (shared by users polling in the same window) and manual refreshes carry a
+// unique key. That guarantees every poll/update reaches the origin for fresh
+// data instead of being served a stale cached copy.
+function withCacheKey(url: string): string {
+  const parsed = new URL(url, "http://local");
+  const forced = parsed.searchParams.get("force") === "1";
+  parsed.searchParams.set("_cb", forced ? `${Date.now()}-${++forceSeq}` : String(Math.floor(Date.now() / CACHE_BUCKET_MS)));
+  return url.startsWith("http") ? parsed.toString() : `${parsed.pathname}${parsed.search}`;
+}
 
 export async function fetchBoard<T>(url: string, delays: number[] = DEFAULT_RETRY_DELAYS_MS): Promise<T> {
   const useMemo = typeof window !== "undefined" && !url.includes("force=1");
@@ -18,10 +31,11 @@ export async function fetchBoard<T>(url: string, delays: number[] = DEFAULT_RETR
     const hit = memo.get(url);
     if (hit && Date.now() - hit.at < MEMO_TTL_MS) return hit.data as T;
   }
+  const requestUrl = withCacheKey(url);
   let lastError: unknown = new Error("Could not load the board");
   for (let attempt = 0; attempt <= delays.length; attempt++) {
     try {
-      const res = await fetch(url, {
+      const res = await fetch(requestUrl, {
         cache: "no-store",
         signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined,
       });

@@ -33,4 +33,29 @@ describe("fetchBoard", () => {
     await expect(fetchBoard("/api/overview", [1, 1])).rejects.toThrow("overview failed");
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
+
+  it("uses unique cache-busting keys for forced updates and a shared window bucket for polls", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => jsonResponse({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const now = vi.spyOn(Date, "now");
+
+    now.mockReturnValue(1_000_000);
+    await fetchBoard("/api/overview?force=1", []);
+    await fetchBoard("/api/overview?force=1", []);
+    const first = new URL(String(fetchMock.mock.calls[0][0]), "http://local");
+    const second = new URL(String(fetchMock.mock.calls[1][0]), "http://local");
+    expect(first.searchParams.get("force")).toBe("1");
+    expect(second.searchParams.get("force")).toBe("1");
+    expect(first.searchParams.get("_cb")).not.toBe(second.searchParams.get("_cb"));
+
+    now.mockReturnValue(2_000_000);
+    await fetchBoard("/api/live", []);
+    now.mockReturnValue(2_001_000);
+    await fetchBoard("/api/live", []);
+    const pollA = new URL(String(fetchMock.mock.calls[2][0]), "http://local");
+    const pollB = new URL(String(fetchMock.mock.calls[3][0]), "http://local");
+    expect(pollA.searchParams.get("_cb")).toBe(String(Math.floor(2_000_000 / 10_000)));
+    expect(pollB.searchParams.get("_cb")).toBe(pollA.searchParams.get("_cb"));
+    now.mockRestore();
+  });
 });
