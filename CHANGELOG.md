@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-21 — Faster live refresh and lighter board payloads
+
+### Changed
+- `/live` now polls every 5 s with non-overlapping requests; the live server cache and Pages-proxy edge cache hold responses for 4 s (`components/LiveBoard.tsx`, `lib/fetch-board.ts`, `lib/live-data.ts`, `app/api/live/route.ts`, `cloudflare/pages-proxy/_worker.js`).
+- Overview board responses drop duplicate finished-game data and unused fields, and probability fields are rounded; the auto-refresh workflow can deploy the Pages proxy when `CLOUDFLARE_PAGES_API_TOKEN` is configured.
+
+### Notes
+- Stake.com was evaluated and not integrated: it has no documented public API, its robots rules disallow live sportsbook pages, and automated requests receive a Cloudflare challenge (403). ESPN, TheSportsDB and OpenLigaDB remain the live sources.
+
 ## 2026-12-19 — Complete live intelligence upgrade
 
 ### Added

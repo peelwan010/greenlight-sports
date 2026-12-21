@@ -1,5 +1,28 @@
-import type { BasketballBoard, PropPick } from "./basketball";
+import type {
+  BasketballBoard,
+  BballGame,
+  BballPlayer,
+  GapEdge,
+  PropPick,
+} from "./basketball";
+import type { DayFixture, DayTip } from "./day-archive";
+import type { Opportunity } from "./decision";
+import type { OverviewDashboard } from "./dashboard-window";
 import type { Fixture, FootballBoard, Selection } from "./football";
+
+function round(value: number, digits = 4): number {
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
+function roundNumber<T>(value: T, digits = 4): T {
+  return (typeof value === "number" && Number.isFinite(value) ? round(value, digits) : value) as T;
+}
+
+function roundHit<T extends { hits: number; n: number; rate: number } | null | undefined>(hit: T): T {
+  if (!hit) return hit;
+  return { ...hit, rate: round(hit.rate, 4) };
+}
 
 function slimSelection(selection: Selection): Selection {
   const {
@@ -25,12 +48,15 @@ function slimSelection(selection: Selection): Selection {
   void movementDelta;
   return {
     ...keep,
+    prob: roundNumber(selection.prob, 4),
+    implied: roundNumber(selection.implied, 4),
+    edge: roundNumber(selection.edge, 4),
     hist: selection.hist
       ? {
           hit: selection.hist.hit,
           n: selection.hist.n,
-          rate: selection.hist.rate,
-          consistency: selection.hist.consistency,
+          rate: roundNumber(selection.hist.rate, 4),
+          consistency: roundNumber(selection.hist.consistency, 1),
           seasons: [],
         }
       : null,
@@ -38,7 +64,11 @@ function slimSelection(selection: Selection): Selection {
 }
 
 function slimTeam(team: Fixture["home"]): Fixture["home"] {
-  return { short: team.short, abbr: team.abbr, elo: team.elo } as unknown as Fixture["home"];
+  return {
+    short: team.short,
+    abbr: team.abbr,
+    elo: roundNumber(team.elo, 1),
+  } as unknown as Fixture["home"];
 }
 
 function slimProp(prop: PropPick): PropPick {
@@ -48,12 +78,12 @@ function slimProp(prop: PropPick): PropPick {
     line: prop.line,
     statLabel: prop.statLabel,
     verdict: prop.verdict,
-    gapLift: prop.gapLift,
-    hitSeason: prop.hitSeason,
-    hitLast10: prop.hitLast10,
-    consistency: prop.consistency,
-    hitWithout: prop.hitWithout,
-    prob: prop.prob,
+    gapLift: roundNumber(prop.gapLift, 3),
+    hitSeason: roundHit(prop.hitSeason),
+    hitLast10: roundHit(prop.hitLast10),
+    consistency: roundNumber(prop.consistency, 1),
+    hitWithout: roundHit(prop.hitWithout),
+    prob: roundNumber(prop.prob, 4),
   } as PropPick;
 }
 
@@ -72,6 +102,16 @@ export function slimFootballBoard(board: FootballBoard): FootballBoard {
       void odds;
       return {
         ...keep,
+        lambdaHome: roundNumber(fixture.lambdaHome, 3),
+        lambdaAway: roundNumber(fixture.lambdaAway, 3),
+        eloDiff: roundNumber(fixture.eloDiff, 1),
+        headline: fixture.headline
+          ? {
+              home: roundNumber(fixture.headline.home, 4),
+              draw: roundNumber(fixture.headline.draw, 4),
+              away: roundNumber(fixture.headline.away, 4),
+            }
+          : fixture.headline,
         home: slimTeam(fixture.home),
         away: slimTeam(fixture.away),
         markets: fixture.markets.filter((selection) => selection.verdict !== "avoid").map(slimSelection),
@@ -83,6 +123,51 @@ export function slimFootballBoard(board: FootballBoard): FootballBoard {
   };
 }
 
+function slimGapEdge(edge: GapEdge): GapEdge {
+  return {
+    ...edge,
+    prob: roundNumber(edge.prob, 4),
+    baselineProb: roundNumber(edge.baselineProb, 4),
+    gapLift: roundNumber(edge.gapLift, 3),
+    mu: roundNumber(edge.mu, 2),
+    baselineMu: roundNumber(edge.baselineMu, 2),
+    hitWithout: roundHit(edge.hitWithout),
+  };
+}
+
+function slimGame(game: BballGame): BballGame {
+  return {
+    ...game,
+    predHome: roundNumber(game.predHome, 3),
+    predAway: roundNumber(game.predAway, 3),
+    predTotal: roundNumber(game.predTotal, 3),
+    predMargin: roundNumber(game.predMargin, 3),
+    homeWin: roundNumber(game.homeWin, 4),
+    markets: [],
+    odds: null,
+    bestEdge: null,
+    marketGap: null,
+    topPicks: game.topPicks.map(slimSelection),
+  };
+}
+
+function slimPlayer(player: BballPlayer): BballPlayer {
+  return {
+    ...player,
+    min: roundNumber(player.min, 1),
+    minutesLast5: roundNumber(player.minutesLast5, 1),
+    minutesTrend: roundNumber(player.minutesTrend, 2),
+    ppg: roundNumber(player.ppg, 2),
+    rpg: roundNumber(player.rpg, 2),
+    apg: roundNumber(player.apg, 2),
+    recommended: player.recommended.slice(0, 1).map(slimProp),
+    allProps: player.allProps
+      .filter((prop) => prop.verdict !== "avoid")
+      .slice(0, 10)
+      .map(slimProp),
+  };
+}
+
 /** Keep only the basketball players and lines the client boards render. */
 export function slimBasketballBoard(board: BasketballBoard): BasketballBoard {
   const shown = new Set(
@@ -90,22 +175,88 @@ export function slimBasketballBoard(board: BasketballBoard): BasketballBoard {
   );
   return {
     ...board,
-    games: board.games.map((game) => ({
-      ...game,
-      markets: [],
-      odds: null,
-      bestEdge: null,
-      marketGap: null,
-    })),
-    players: board.players
-      .filter((player) => shown.has(player.id))
-      .map((player) => ({
-        ...player,
-        recommended: player.recommended.slice(0, 1).map(slimProp),
-        allProps: player.allProps
-          .filter((prop) => prop.verdict !== "avoid")
-          .slice(0, 10)
-          .map(slimProp),
-      })),
+    games: board.games.map(slimGame),
+    players: board.players.filter((player) => shown.has(player.id)).map(slimPlayer),
+    gapEdges: board.gapEdges?.map(slimGapEdge),
+  };
+}
+
+/** Keep the fields every finished-games view renders; drop odds and lineup metadata. */
+export function slimDayTip(tip: DayTip): DayTip {
+  return {
+    key: tip.key,
+    group: tip.group,
+    label: tip.label,
+    verdict: tip.verdict,
+    prob: roundNumber(tip.prob, 4),
+    odds: null,
+    line: null,
+    outcome: tip.outcome,
+    outcomeLabel: tip.outcomeLabel,
+    detail: tip.detail,
+    actualValue: tip.actualValue,
+  };
+}
+
+export function slimDayFixture(fixture: DayFixture): DayFixture {
+  return {
+    sport: fixture.sport,
+    id: fixture.id,
+    dayIst: fixture.dayIst,
+    league: fixture.league,
+    leagueShort: fixture.leagueShort,
+    kickoff: fixture.kickoff,
+    homeTeam: fixture.homeTeam,
+    awayTeam: fixture.awayTeam,
+    statusState: fixture.statusState,
+    homeScore: fixture.homeScore,
+    awayScore: fixture.awayScore,
+    homeHtScore: fixture.homeHtScore,
+    awayHtScore: fixture.awayHtScore,
+    completedAt: fixture.completedAt,
+    tips: fixture.tips.map(slimDayTip),
+    archivedAt: fixture.archivedAt,
+  };
+}
+
+function slimOpportunity(opportunity: Opportunity): Opportunity {
+  return {
+    id: opportunity.id,
+    sport: opportunity.sport,
+    league: opportunity.league,
+    kickoff: opportunity.kickoff,
+    match: opportunity.match,
+    player: opportunity.player,
+    market: opportunity.market,
+    selection: opportunity.selection,
+    fairProb: roundNumber(opportunity.fairProb, 4),
+    fairOdds: roundNumber(opportunity.fairOdds, 2),
+    odds: opportunity.odds,
+    provider: opportunity.provider,
+    reliability: {
+      level: opportunity.reliability.level,
+      label: opportunity.reliability.label,
+      n: opportunity.reliability.n,
+      hitRate: roundNumber(opportunity.reliability.hitRate, 4),
+    },
+    decision: opportunity.decision,
+    reasons: opportunity.reasons.slice(0, 3),
+    risks: opportunity.risks.slice(0, 3),
+    injuryStatus: opportunity.injuryStatus,
+    gapLift: roundNumber(opportunity.gapLift, 3),
+  } as unknown as Opportunity;
+}
+
+/**
+ * Overview response payload: the combined finished list lives at the top level,
+ * so the per-sport boards do not repeat it, and opportunities ship rendered fields only.
+ */
+export function slimOverview(overview: OverviewDashboard): OverviewDashboard {
+  return {
+    ...overview,
+    finished: overview.finished.map(slimDayFixture),
+    football: overview.football ? { ...overview.football, finished: [] } : null,
+    basketball: overview.basketball ? { ...overview.basketball, finished: [] } : null,
+    opportunities: overview.opportunities.map(slimOpportunity),
   };
 }

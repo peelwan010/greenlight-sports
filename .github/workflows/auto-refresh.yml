@@ -124,6 +124,19 @@ jobs:
         if: github.event_name != 'schedule' || steps.commit.outputs.changed == 'true'
         run: npm run cf:deploy
 
+      - name: Check Pages proxy deploy token
+        id: pages_token
+        env:
+          PAGES_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
+        run: |
+          if [ -n "$PAGES_TOKEN" ]; then echo "available=true" >> "$GITHUB_OUTPUT"; else echo "available=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Deploy Pages proxy worker
+        if: (github.event_name != 'schedule' || steps.commit.outputs.changed == 'true') && steps.pages_token.outputs.available == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
+        run: npx wrangler pages deploy cloudflare/pages-proxy --project-name=greenlight-sports --branch=main --commit-dirty=true
+
       - name: Settle due predictions
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |

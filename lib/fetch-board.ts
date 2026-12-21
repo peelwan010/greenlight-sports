@@ -18,20 +18,30 @@ let forceSeq = 0;
 // (shared by users polling in the same window) and manual refreshes carry a
 // unique key. That guarantees every poll/update reaches the origin for fresh
 // data instead of being served a stale cached copy.
-function withCacheKey(url: string): string {
+export interface FetchBoardOptions {
+  memoTtlMs?: number;
+  cacheBucketMs?: number;
+}
+
+function withCacheKey(url: string, cacheBucketMs: number): string {
   const parsed = new URL(url, "http://local");
   const forced = parsed.searchParams.get("force") === "1";
-  parsed.searchParams.set("_cb", forced ? `${Date.now()}-${++forceSeq}` : String(Math.floor(Date.now() / CACHE_BUCKET_MS)));
+  parsed.searchParams.set("_cb", forced ? `${Date.now()}-${++forceSeq}` : String(Math.floor(Date.now() / cacheBucketMs)));
   return url.startsWith("http") ? parsed.toString() : `${parsed.pathname}${parsed.search}`;
 }
 
-export async function fetchBoard<T>(url: string, delays: number[] = DEFAULT_RETRY_DELAYS_MS): Promise<T> {
-  const useMemo = typeof window !== "undefined" && !url.includes("force=1");
+export async function fetchBoard<T>(
+  url: string,
+  delays: number[] = DEFAULT_RETRY_DELAYS_MS,
+  options: FetchBoardOptions = {},
+): Promise<T> {
+  const memoTtlMs = options.memoTtlMs ?? MEMO_TTL_MS;
+  const useMemo = typeof window !== "undefined" && !url.includes("force=1") && memoTtlMs > 0;
   if (useMemo) {
     const hit = memo.get(url);
-    if (hit && Date.now() - hit.at < MEMO_TTL_MS) return hit.data as T;
+    if (hit && Date.now() - hit.at < memoTtlMs) return hit.data as T;
   }
-  const requestUrl = withCacheKey(url);
+  const requestUrl = withCacheKey(url, options.cacheBucketMs ?? CACHE_BUCKET_MS);
   let lastError: unknown = new Error("Could not load the board");
   for (let attempt = 0; attempt <= delays.length; attempt++) {
     try {

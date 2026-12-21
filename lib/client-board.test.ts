@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { slimBasketballBoard, slimFootballBoard } from "./client-board";
+import {
+  slimBasketballBoard,
+  slimDayFixture,
+  slimFootballBoard,
+  slimOverview,
+} from "./client-board";
 import type { BasketballBoard, BballPlayer, PropPick } from "./basketball";
+import type { DayFixture } from "./day-archive";
+import type { OverviewDashboard } from "./dashboard-window";
+import type { Opportunity } from "./decision";
 import type { Fixture, FootballBoard, Selection } from "./football";
 
 function selection(i: number, verdict: Selection["verdict"]): Selection {
@@ -146,5 +154,141 @@ describe("client board payload budgets", () => {
     expect(slim.games.every((g) => g.markets.length === 0 && g.odds === null && g.bestEdge === null && g.marketGap === null)).toBe(true);
     expect(slim.topPicks).toBe(topPicks);
     expect(JSON.stringify(slim).length).toBeLessThan(400 * 1024);
+  });
+
+  it("rounds long probabilities and trims finished tips to rendered fields", () => {
+    const fixture = {
+      sport: "football",
+      id: "fx-1",
+      dayIst: "2026-12-21",
+      league: "Premier League",
+      leagueShort: "EPL",
+      kickoff: "2026-12-21T15:00:00Z",
+      homeTeam: "Home",
+      awayTeam: "Away",
+      statusState: "post",
+      homeScore: 2,
+      awayScore: 1,
+      homeHtScore: 1,
+      awayHtScore: 0,
+      completedAt: "2026-12-21T17:00:00Z",
+      archivedAt: "2026-12-21T17:05:00Z",
+      tips: [
+        {
+          key: "home",
+          group: "Match result",
+          label: "Home win",
+          verdict: "green",
+          prob: 0.6479862056431547,
+          odds: 1.912345,
+          line: null,
+          playerId: "p1",
+          stat: "pts",
+          side: "over",
+          outcome: 1,
+          outcomeLabel: "win",
+          detail: "2-1",
+          actualValue: 1,
+        },
+      ],
+    } as DayFixture;
+    const slim = slimDayFixture(fixture);
+    const tip = slim.tips[0];
+    expect(tip.prob).toBe(0.648);
+    expect(tip.odds).toBeNull();
+    expect(tip.line).toBeNull();
+    expect("playerId" in tip).toBe(false);
+    expect(tip.label).toBe("Home win");
+    expect(tip.outcome).toBe(1);
+    expect(tip.detail).toBe("2-1");
+  });
+
+  it("slims the overview without repeating finished games inside each sport", () => {
+    const finished = [
+      {
+        sport: "football",
+        id: "f1",
+        dayIst: "2026-12-21",
+        league: "L",
+        leagueShort: "L",
+        kickoff: "2026-12-21T15:00:00Z",
+        homeTeam: "A",
+        awayTeam: "B",
+        statusState: "post",
+        homeScore: 1,
+        awayScore: 0,
+        homeHtScore: 0,
+        awayHtScore: 0,
+        completedAt: "2026-12-21T17:00:00Z",
+        archivedAt: "2026-12-21T17:05:00Z",
+        tips: [
+          {
+            key: "home",
+            group: "Match result",
+            label: "Home win",
+            verdict: "green",
+            prob: 0.7123456789012345,
+            odds: 1.8,
+            line: null,
+            outcome: 1,
+            outcomeLabel: "win",
+            detail: "1-0",
+            actualValue: 1,
+          },
+        ],
+      },
+    ] as DayFixture[];
+    const opportunity = {
+      id: "o1",
+      sport: "football",
+      league: "L",
+      kickoff: "2026-12-21T15:00:00Z",
+      match: "A vs B",
+      player: null,
+      market: "Match result",
+      selection: "Home win",
+      fairProb: 0.6123456789012345,
+      fairOdds: 1.63333333333,
+      odds: 1.9,
+      provider: "Book",
+      reliability: { level: "high", label: "High", n: 120, hitRate: 0.678912345 },
+      decision: "bet",
+      reasons: ["one", "two", "three", "four"],
+      risks: ["risk one", "risk two", "risk three", "risk four"],
+      injuryStatus: null,
+      gapLift: 0.123456,
+      rawProb: 0.55,
+      calibratedProb: 0.58,
+      implied: 0.52,
+      ev: 0.12,
+      uncertainty: 0.03,
+      movement: null,
+      dataQuality: "high",
+      score: 88,
+      kellyFraction: 0.1,
+      stakePct: 2,
+      flags: ["a"],
+    } as unknown as Opportunity;
+    const overview = {
+      now: "2026-12-21T18:00:00Z",
+      finished,
+      football: { sport: "football", now: "2026-12-21T18:00:00Z", finished, board: { fixtures: [] }, counts: { finished: 1, today: 0, upcoming: 0 }, ids: { live: [], today: [], upcoming: [] } },
+      basketball: null,
+      opportunities: [opportunity],
+      counts: { finished: 1, today: 0, upcoming: 0 },
+      stale: false,
+      models: { football: "v", basketball: "v" },
+    } as unknown as OverviewDashboard;
+    const raw = JSON.stringify(overview).length;
+    const slim = slimOverview(overview);
+    expect(slim.finished).toHaveLength(1);
+    expect(slim.finished[0].tips[0].prob).toBe(0.7123);
+    expect(slim.football?.finished).toEqual([]);
+    expect(slim.opportunities[0].fairProb).toBe(0.6123);
+    expect(slim.opportunities[0].fairOdds).toBe(1.63);
+    expect(slim.opportunities[0].reasons).toHaveLength(3);
+    expect(slim.opportunities[0].risks).toHaveLength(3);
+    expect("rawProb" in slim.opportunities[0]).toBe(false);
+    expect(JSON.stringify(slim).length).toBeLessThan(raw);
   });
 });

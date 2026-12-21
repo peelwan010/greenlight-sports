@@ -108,7 +108,7 @@ describe("pages proxy caching", () => {
 
     await run(url, env, ctx);
     await ctx.flush();
-    cache.expire(url, 30_000);
+    cache.expire(url, 5_000);
 
     const refreshed = await run(url, env, ctx);
     await ctx.flush();

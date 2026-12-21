@@ -8,6 +8,9 @@ import { formatTimeIST } from "@/lib/format";
 import { fetchBoard } from "@/lib/fetch-board";
 import BoardPending from "./BoardPending";
 
+const LIVE_POLL_MS = 5_000;
+const LIVE_MEMO_MS = 4_000;
+
 type SportFilter = "all" | "football" | "basketball";
 
 function pctStr(x: number, d = 0): string {
@@ -68,7 +71,7 @@ function MomentumBar({ home, away, label, score }: { home: number; away: number;
 }
 
 function Sparkline({ points }: { points: { p: number }[] }) {
-  if (points.length < 2) return <p className="text-[10.5px] text-[var(--faint)]">Trend builds as the board refreshes (every 15s).</p>;
+  if (points.length < 2) return <p className="text-[10.5px] text-[var(--faint)]">Trend builds as the board refreshes (every 5s).</p>;
   const w = 160;
   const h = 34;
   const step = w / Math.max(1, points.length - 1);
@@ -610,7 +613,10 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
   const refresh = useCallback(
     async (force: boolean) => {
       try {
-        const data = await fetchBoard<LiveBoard>(`/api/live${force ? "?force=1" : ""}`);
+        const data = await fetchBoard<LiveBoard>(`/api/live${force ? "?force=1" : ""}`, undefined, {
+          cacheBucketMs: LIVE_POLL_MS,
+          memoTtlMs: LIVE_MEMO_MS,
+        });
         setBoard(data);
         appendHistory(data);
         setError(null);
@@ -630,10 +636,19 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
   }, [initial, refresh]);
 
   useEffect(() => {
-    const id = setInterval(() => {
-      void refresh(false);
-    }, 15_000);
-    return () => clearInterval(id);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      timer = setTimeout(async () => {
+        await refresh(false);
+        if (!cancelled) schedule();
+      }, LIVE_POLL_MS);
+    };
+    schedule();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [refresh]);
 
   const onManualRefresh = () => {
@@ -679,7 +694,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
             <RefreshCw size={13} className={pending ? "animate-spin" : ""} aria-hidden="true" />
             {pending ? "Refreshing" : "Refresh now"}
           </button>
-          <span className="text-[10.5px] text-[var(--faint)]">Fetched {formatTimeIST(board.fetchedAt)} · auto-refresh 15s</span>
+          <span className="text-[10.5px] text-[var(--faint)]">Fetched {formatTimeIST(board.fetchedAt)} · auto-refresh 5s</span>
         </div>
       </div>
 
@@ -742,7 +757,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
             <span className="text-[10.5px] text-[var(--faint)]">{football.length} match{football.length === 1 ? "" : "es"}</span>
           </div>
           {football.length === 0 ? (
-            <p className="card-soft p-4 text-[12px] text-[var(--faint)]">No football matches live right now. The board checks every 15 seconds.</p>
+            <p className="card-soft p-4 text-[12px] text-[var(--faint)]">No football matches live right now. The board checks every 5 seconds.</p>
           ) : (
             <div className="space-y-4">
               {football.map((m) => (

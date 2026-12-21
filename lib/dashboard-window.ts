@@ -13,7 +13,7 @@ import {
 } from "./day-archive";
 import { getFootballBoard } from "./football";
 import { getBasketballBoard } from "./basketball";
-import { slimBasketballBoard, slimFootballBoard } from "./client-board";
+import { slimBasketballBoard, slimDayFixture, slimFootballBoard } from "./client-board";
 import { splitDashboardWindow, type SportKey } from "./tab-window";
 import { buildOpportunities } from "./opportunities";
 import type { Opportunity } from "./decision";
@@ -128,7 +128,7 @@ export async function buildFootballDashboard(board: FootballBoard, now: Date, db
   return {
     sport: "football",
     now: now.toISOString(),
-    finished,
+    finished: finished.map(slimDayFixture),
     board: slimFootballBoard(board),
     counts: { finished: finished.length, today: live.length + today.length, upcoming: upcoming.length },
     ids: { live, today, upcoming },
@@ -173,7 +173,7 @@ export async function buildBasketballDashboard(board: BasketballBoard, now: Date
   return {
     sport: "basketball",
     now: now.toISOString(),
-    finished,
+    finished: finished.map(slimDayFixture),
     board: slimBasketballBoard(board),
     counts: { finished: finished.length, today: live.length + today.length, upcoming: upcoming.length },
     ids: { live, today, upcoming },

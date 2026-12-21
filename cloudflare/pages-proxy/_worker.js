@@ -10,7 +10,7 @@
 // the polling client always receives up-to-date data; only static pages use
 // stale-while-revalidate.
 const DEFAULT_TTL_S = 300;
-const LIVE_TTL_S = 10;
+const LIVE_TTL_S = 4;
 const API_TTL_S = 15;
 const STALE_MAX_MS = 24 * 60 * 60 * 1000;
 const ATTEMPTS = 2;

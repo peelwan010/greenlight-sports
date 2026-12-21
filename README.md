@@ -10,7 +10,7 @@ Personal football and basketball prediction dashboard. Data comes from ESPN's pu
 - A failed or invalid sport build never overwrites the previous good `data/*.json`; the workflow still marks the run failed so GitHub notifies the owner.
 - Data commits are pushed to `main` with `[skip ci]`; code pushes to `main` and manual dispatches rebuild and deploy straight away.
 - Build and deploy use the `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1, Account Settings read) and `CLOUDFLARE_ACCOUNT_ID` repository secrets.
-- Live data refreshes in the browser every 15 s on `/live` and every 20 s on Overview / Football / Basketball; API responses and ESPN fetches cache for at most 20 s.
+- Live data refreshes in the browser every 5 s on `/live` (requests run one at a time) and every 20 s on Overview / Football / Basketball; live server and edge caches hold responses for at most 4 s, and board APIs / ESPN fetches cache for at most 20 s.
 - `.github/workflows/learn.yml` runs daily (and on demand): it settles due predictions, then `POST /api/learn` compares the champion settings with a challenger fitted on settled predictions (chronological train/holdout split, Platt calibration + green-probability threshold). The challenger replaces the champion only when its holdout hit rate beats the champion by at least 1pt without dropping below 33% of the champion's tip count; every experiment is logged in D1 (`model_experiments`) and the active settings live in `model_settings` (`lib/model-settings.ts`, `lib/learn.ts`).
 
 ## Web
@@ -45,6 +45,9 @@ The Today tab is a decision desk, not a list of tips. Shared rules live in `lib/
 ## Live intelligence
 
 `/live` is the real-time board for football and NBA. The server combines ESPN (primary), TheSportsDB and OpenLigaDB (secondary/failover), normalizes teams and scores, removes duplicates, records cross-provider conflicts, ignores stale feeds when a fresh source exists, and exposes provider health in the UI.
+
+- **Refresh speed:** the page polls `/api/live` every 5 s and waits for each request to finish before scheduling the next; server and Pages-proxy caches hold live responses for 4 s. Provider cadence still applies (TheSportsDB updates about every 15 s; ESPN updates on its own live cadence).
+- **Source limits:** Stake.com is not used because it has no documented public API, its robots rules disallow live sportsbook pages, and automated requests receive a Cloudflare challenge (403). An account login does not change those access limits.
 
 - **Football:** score- and clock-aware Poisson engine with live shot-quality proxy, momentum from key events and stats, red-card and game-state effects, next goal, another goal, BTTS, over/under, expected final and top scorelines (`lib/live-football.ts`).
 - **Basketball:** pace/efficiency-adjusted win probability, projected final/total/margin, margin distribution, overtime and blowout risk, comeback probability, next score, period projection and run momentum (`lib/live-basketball.ts`).
