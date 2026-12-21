@@ -124,6 +124,10 @@ jobs:
         if: github.event_name != 'schedule' || steps.commit.outputs.changed == 'true'
         run: npm run cf:deploy
 
+      - name: Deploy Pages proxy
+        if: github.event_name != 'schedule' || steps.commit.outputs.changed == 'true'
+        run: npx wrangler pages deploy cloudflare/pages-proxy --project-name=greenlight-sports --branch=main
+
       - name: Settle due predictions
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |

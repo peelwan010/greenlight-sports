@@ -1,0 +1,148 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import worker from "../cloudflare/pages-proxy/_worker.js";
+
+type CachedEntry = { status: number; headers: Headers; body: string };
+
+class MemoryCache {
+  store = new Map<string, CachedEntry>();
+
+  async match(req: Request): Promise<Response | null> {
+    const hit = this.store.get(req.url);
+    if (!hit) return null;
+    return new Response(hit.body, { status: hit.status, headers: new Headers(hit.headers) });
+  }
+
+  async put(req: Request, res: Response): Promise<void> {
+    const body = await res.text();
+    this.store.set(req.url, { status: res.status, headers: new Headers(res.headers), body });
+  }
+
+  expire(url: string, ageMs: number): void {
+    const hit = this.store.get(url);
+    if (!hit) throw new Error(`missing cache entry ${url}`);
+    hit.headers.set("x-gl-cached-at", String(Date.now() - ageMs));
+  }
+}
+
+function makeCtx() {
+  const pending: Promise<unknown>[] = [];
+  return {
+    waitUntil(p: Promise<unknown>) {
+      pending.push(p);
+    },
+    async flush() {
+      await Promise.allSettled(pending);
+    },
+  };
+}
+
+function makeEnv(handler: (url: string, attempt: number) => Response | Promise<Response>) {
+  const calls: string[] = [];
+  let attempt = 0;
+  return {
+    calls,
+    env: {
+      GREENLIGHT: {
+        async fetch(req: Request) {
+          attempt += 1;
+          calls.push(req.url);
+          return handler(req.url, attempt);
+        },
+      },
+    },
+  };
+}
+
+async function run(url: string, env: unknown, ctx: ReturnType<typeof makeCtx>) {
+  const res = await worker.fetch(new Request(url), env, ctx);
+  const body = await res.json().catch(() => null);
+  return { res, body };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("pages proxy caching", () => {
+  it("serves fresh hits from cache, and force=1 fetches fresh and overwrites the cache", async () => {
+    const cache = new MemoryCache();
+    vi.stubGlobal("caches", { default: cache });
+    let n = 0;
+    const { env, calls } = makeEnv(() => {
+      n += 1;
+      return new Response(JSON.stringify({ n }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    const ctx = makeCtx();
+    const base = "https://greenlight-sports.pages.dev/api/dashboard?sport=basketball";
+
+    const first = await run(base, env, ctx);
+    await ctx.flush();
+    expect(first.res.headers.get("x-gl-cache")).toBe("MISS");
+    expect(first.body).toEqual({ n: 1 });
+
+    const second = await run(base, env, ctx);
+    expect(second.res.headers.get("x-gl-cache")).toBe("HIT");
+    expect(second.body).toEqual({ n: 1 });
+    expect(calls.length).toBe(1);
+
+    const forced = await run(`${base}&force=1`, env, ctx);
+    await ctx.flush();
+    expect(forced.res.headers.get("x-gl-cache")).toBe("FORCED");
+    expect(forced.body).toEqual({ n: 2 });
+
+    const afterForce = await run(base, env, ctx);
+    expect(afterForce.res.headers.get("x-gl-cache")).toBe("HIT");
+    expect(afterForce.body).toEqual({ n: 2 });
+  });
+
+  it("refreshes an expired API entry synchronously instead of returning stale data", async () => {
+    const cache = new MemoryCache();
+    vi.stubGlobal("caches", { default: cache });
+    let n = 0;
+    const { env } = makeEnv(() => {
+      n += 1;
+      return new Response(JSON.stringify({ n }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    const ctx = makeCtx();
+    const url = "https://greenlight-sports.pages.dev/api/live";
+
+    await run(url, env, ctx);
+    await ctx.flush();
+    cache.expire(url, 30_000);
+
+    const refreshed = await run(url, env, ctx);
+    await ctx.flush();
+    expect(refreshed.res.headers.get("x-gl-cache")).toBe("REFRESH");
+    expect(refreshed.body).toEqual({ n: 2 });
+  });
+
+  it("retries a failing origin only once and falls back to stale data", async () => {
+    const cache = new MemoryCache();
+    vi.stubGlobal("caches", { default: cache });
+    let n = 0;
+    let fail = false;
+    const { env, calls } = makeEnv(() => {
+      if (fail) return new Response("origin down", { status: 500 });
+      n += 1;
+      return new Response(JSON.stringify({ n }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    const ctx = makeCtx();
+    const url = "https://greenlight-sports.pages.dev/api/dashboard?sport=basketball";
+
+    await run(url, env, ctx);
+    await ctx.flush();
+    cache.expire(url, 30_000);
+    fail = true;
+    const before = calls.length;
+
+    const fallback = await run(url, env, ctx);
+    expect(fallback.res.headers.get("x-gl-cache")).toBe("STALE");
+    expect(fallback.body).toEqual({ n: 1 });
+    expect(calls.length - before).toBe(2);
+
+    const forced = await run(`${url}&force=1`, env, ctx);
+    expect(forced.res.headers.get("x-gl-cache")).toBe("FALLBACK");
+    expect(forced.body).toEqual({ n: 1 });
+    expect(calls.length - before).toBe(4);
+  });
+});

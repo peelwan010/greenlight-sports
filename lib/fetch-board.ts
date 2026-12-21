@@ -1,4 +1,5 @@
-const DEFAULT_RETRY_DELAYS_MS = [400, 1000, 2000, 3500];
+const DEFAULT_RETRY_DELAYS_MS = [500];
+const REQUEST_TIMEOUT_MS = 20_000;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -20,7 +21,10 @@ export async function fetchBoard<T>(url: string, delays: number[] = DEFAULT_RETR
   let lastError: unknown = new Error("Could not load the board");
   for (let attempt = 0; attempt <= delays.length; attempt++) {
     try {
-      const res = await fetch(url, { cache: "no-store" });
+      const res = await fetch(url, {
+        cache: "no-store",
+        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined,
+      });
       if (!res.ok) {
         let detail = "";
         try {
@@ -29,7 +33,7 @@ export async function fetchBoard<T>(url: string, delays: number[] = DEFAULT_RETR
         } catch {
           // non-JSON error body (for example an edge 503 page)
         }
-        throw new Error(detail || (res.status === 503 ? "The server is waking up. Retrying…" : `Request failed (${res.status})`));
+        throw new Error(detail || (res.status === 503 ? "The server is temporarily unavailable. Retrying…" : `Request failed (${res.status})`));
       }
       const data = (await res.json()) as T & { error?: unknown };
       if (data && typeof data === "object" && "error" in data && data.error) throw new Error(String(data.error));
