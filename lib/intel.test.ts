@@ -4,7 +4,8 @@ import {
   lineupFromRosters, restFromDates, makeTeamIntel, summarizeAvailability,
   buildBasketballIntel, buildSoccerIntel, soccerLastDates, type AvailabilityPlayer,
 } from "./intel";
-import { espnJson } from "./espn";
+import { espnJson, resetEspnResilience } from "./espn";
+import { summariseRefresh } from "./refresh";
 import { availabilityImpact } from "./basketball";
 import { footballAvailabilityImpact, restPenalty } from "./football";
 
@@ -259,5 +260,52 @@ describe("espnJson retry and last-good fallback", () => {
     await expect(espnJson(url)).resolves.toEqual({ events: ["cached"] });
     await expect(espnJson(url, true)).resolves.toEqual({ events: ["cached"] });
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("reports a failed refresh without advancing the last successful timestamp", async () => {
+    resetEspnResilience();
+    vi.useFakeTimers();
+    const firstAt = new Date("2026-12-22T10:00:00.000Z");
+    vi.setSystemTime(firstAt);
+    const url = "https://example.test/refresh-timestamp";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonRes({ events: "ok" })));
+    await espnJson(url);
+    const firstInfo = summariseRefresh([url], firstAt);
+    expect(firstInfo).toEqual({
+      status: "success",
+      attemptedAt: firstAt.toISOString(),
+      lastSuccessAt: firstAt.toISOString(),
+    });
+
+    const failedAt = new Date("2026-12-22T10:05:00.000Z");
+    vi.setSystemTime(failedAt);
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+    await espnJson(url, true);
+    const failedInfo = summariseRefresh([url], failedAt);
+    expect(failedInfo.status).toBe("failed");
+    expect(failedInfo.attemptedAt).toBe(failedAt.toISOString());
+    expect(failedInfo.lastSuccessAt).toBe(firstAt.toISOString());
+    vi.useRealTimers();
+    resetEspnResilience();
+  });
+
+  it("counts a cached provider response as partial when another provider fails", async () => {
+    resetEspnResilience();
+    vi.useFakeTimers();
+    const at = new Date("2026-12-22T11:00:00.000Z");
+    vi.setSystemTime(at);
+    const okUrl = "https://example.test/cached-ok";
+    const badUrl = "https://example.test/cached-bad";
+    vi.stubGlobal("fetch", vi.fn(url => {
+      if (String(url).includes("cached-ok")) return Promise.resolve(jsonRes({ ok: true }));
+      return Promise.reject(new Error("offline"));
+    }));
+    await espnJson(okUrl);
+    await espnJson(badUrl, true);
+    const info = summariseRefresh([okUrl, badUrl], at, new Set([okUrl]));
+    expect(info.status).toBe("partial");
+    expect(info.lastSuccessAt).toBe(at.toISOString());
+    vi.useRealTimers();
+    resetEspnResilience();
   });
 });

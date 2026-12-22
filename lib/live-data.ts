@@ -102,6 +102,10 @@ export interface ProviderReport {
   matches: number;
   stale: number;
   error?: string;
+  /** Honest operational state derived from real request outcomes, not from code existing. */
+  status?: "operational" | "degraded" | "unavailable";
+  /** ISO time of the most recent failed request. */
+  lastFailureAt?: string | null;
   /** ISO time of the last actual network attempt for this provider. */
   lastAttemptAt: string | null;
   /** ISO time of the last successful provider response (never advanced by a failure). */
@@ -162,7 +166,11 @@ async function fetchJson(url: string): Promise<any> {
     const res = await fetch(url, {
       cache: "no-store",
       signal: ctrl.signal,
-      headers: { accept: "application/json", "user-agent": "GreenLightLive/1.0" },
+      // cdn.nba.com (Akamai) rejects non-browser clients with 403; it requires a
+      // recent Chrome UA plus client hints and a Sec-Fetch-Dest to return 200.
+      headers: {
+        accept: "application/json",
+      },
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
@@ -1245,6 +1253,8 @@ async function runProvider(
       providerUpdatedAt: iso(st.providerUpdatedAt ?? st.lastSuccessAt),
       consecutiveFailures: 0,
       pollIntervalMs: intervalMs,
+      status: "operational",
+      lastFailureAt: st.lastReport?.ok === false ? st.lastReport.lastAttemptAt : prev?.lastFailureAt ?? null,
     };
     st.lastAttemptAt = attemptAt;
     st.lastReport = report;
@@ -1271,6 +1281,8 @@ async function runProvider(
       consecutiveFailures: st.consecutiveFailures,
       fellBackToLastGood: st.lastMatches.length > 0,
       pollIntervalMs: backoff,
+      status: "unavailable",
+      lastFailureAt: iso(t0),
     };
     st.lastReport = report;
     return { report, returned: st.lastMatches, priority: cfg.priority };

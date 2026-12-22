@@ -20,7 +20,7 @@ const overview = {
       implied: 0.476,
       edge: 0.104,
       ev: 0.218,
-      decision: "BET",
+      decision: "STRONG",
     },
     {
       id: "fb:m2:away",
@@ -54,7 +54,7 @@ const overview = {
       implied: 0.5,
       edge: 0.1,
       ev: 0.2,
-      decision: "BET",
+      decision: "STRONG",
     },
   ],
 } as unknown as OverviewDashboard;

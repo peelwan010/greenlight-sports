@@ -105,7 +105,7 @@ export function overviewPickDrafts(args: {
   const publishedAt = now.toISOString();
   const out: OverviewPick[] = [];
   for (const o of args.overview.opportunities) {
-    if (o.decision !== "BET" && o.decision !== "LEAN") continue;
+    if (o.decision !== "STRONG" && o.decision !== "POTENTIAL") continue;
     if (!(o.odds !== null && o.odds > 1)) continue;
     let sport: "football" | "basketball";
     let league = "";

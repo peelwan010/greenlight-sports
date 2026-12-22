@@ -94,6 +94,8 @@ describe("client board payload budgets", () => {
     expect(slim.fixtures.every((fx) => fx.avoid.length === 0)).toBe(true);
     expect(slim.fixtures.every((fx) => fx.markets.every((m) => m.hist?.seasons.length === 0))).toBe(true);
     expect(slim.fixtures[0].topPicks).toHaveLength(2);
+    expect(slim.fixtures.every((fx) => "topMarket" in fx)).toBe(true);
+    expect(slim.fixtures.every((fx) => fx.topMarket === null)).toBe(true);
     expect(JSON.stringify(slim).length).toBeLessThan(raw * 0.7);
   });
 

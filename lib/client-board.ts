@@ -7,6 +7,7 @@ import type {
 } from "./basketball";
 import type { DayFixture, DayTip } from "./day-archive";
 import type { Opportunity } from "./decision";
+import { bestBasketballTopMarket, bestFootballTopMarket } from "./opportunities";
 import type { OverviewDashboard } from "./dashboard-window";
 import type { Fixture, FootballBoard, Selection } from "./football";
 
@@ -25,27 +26,9 @@ function roundHit<T extends { hits: number; n: number; rate: number } | null | u
 }
 
 function slimSelection(selection: Selection): Selection {
-  const {
-    ev,
-    calibratedProb,
-    bestOdds,
-    bestAmerican,
-    bestProvider,
-    bookCount,
-    openingOdds,
-    closingOdds,
-    movementDelta,
-    ...keep
-  } = selection;
+  const { ev, calibratedProb, ...keep } = selection;
   void ev;
   void calibratedProb;
-  void bestOdds;
-  void bestAmerican;
-  void bestProvider;
-  void bookCount;
-  void openingOdds;
-  void closingOdds;
-  void movementDelta;
   return {
     ...keep,
     prob: roundNumber(selection.prob, 4),
@@ -74,9 +57,20 @@ function slimTeam(team: Fixture["home"]): Fixture["home"] {
 function slimProp(prop: PropPick): PropPick {
   return {
     key: prop.key,
+    playerId: prop.playerId,
+    playerName: prop.playerName,
+    team: prop.team,
+    opp: prop.opp,
+    stat: prop.stat,
     side: prop.side,
     line: prop.line,
     statLabel: prop.statLabel,
+    mu: prop.mu,
+    sd: prop.sd,
+    hitPrev: prop.hitPrev,
+    gapNote: prop.gapNote,
+    gapApplied: prop.gapApplied,
+    kind: prop.kind,
     verdict: prop.verdict,
     gapLift: roundNumber(prop.gapLift, 3),
     hitSeason: roundHit(prop.hitSeason),
@@ -84,6 +78,15 @@ function slimProp(prop: PropPick): PropPick {
     consistency: roundNumber(prop.consistency, 1),
     hitWithout: roundHit(prop.hitWithout),
     prob: roundNumber(prop.prob, 4),
+    marketVerified: prop.marketVerified,
+    lineSource: prop.lineSource,
+    bookmaker: prop.bookmaker ?? null,
+    decimalOdds: roundNumber(prop.decimalOdds ?? null, 3),
+    source: prop.source,
+    actionable: prop.actionable,
+    quoteTimestamp: prop.quoteTimestamp ?? null,
+    eventId: prop.eventId ?? null,
+    quoteRetrievedAt: prop.quoteRetrievedAt ?? null,
   } as PropPick;
 }
 
@@ -117,6 +120,7 @@ export function slimFootballBoard(board: FootballBoard): FootballBoard {
         markets: fixture.markets.filter((selection) => selection.verdict !== "avoid").map(slimSelection),
         topPicks: fixture.topPicks.map(slimSelection),
         bestEdge: fixture.bestEdge ? slimSelection(fixture.bestEdge) : null,
+        topMarket: bestFootballTopMarket(board, fixture),
         avoid: [],
       } as unknown as Fixture;
     }),
@@ -147,6 +151,23 @@ function slimGame(game: BballGame): BballGame {
     odds: null,
     bestEdge: null,
     marketGap: null,
+    cardDetail: {
+      markets: game.markets.filter((selection) => selection.verdict !== "avoid").map(slimSelection),
+      odds: game.odds ? {
+        ...game.odds,
+        home: roundNumber(game.odds.home, 3),
+        draw: roundNumber(game.odds.draw, 3),
+        away: roundNumber(game.odds.away, 3),
+        totalLine: roundNumber(game.odds.totalLine, 2),
+        overOdds: roundNumber(game.odds.overOdds, 3),
+        underOdds: roundNumber(game.odds.underOdds, 3),
+        spreadHomeLine: roundNumber(game.odds.spreadHomeLine, 2),
+        spreadHomeOdds: roundNumber(game.odds.spreadHomeOdds, 3),
+        spreadAwayOdds: roundNumber(game.odds.spreadAwayOdds, 3),
+      } : null,
+      bestEdge: game.bestEdge ? slimSelection(game.bestEdge) : null,
+      marketGap: game.marketGap,
+    },
     topPicks: game.topPicks.map(slimSelection),
   };
 }
@@ -175,7 +196,7 @@ export function slimBasketballBoard(board: BasketballBoard): BasketballBoard {
   );
   return {
     ...board,
-    games: board.games.map(slimGame),
+    games: board.games.map((game) => ({ ...slimGame(game), topMarket: bestBasketballTopMarket(board, game) })),
     players: board.players.filter((player) => shown.has(player.id)).map(slimPlayer),
     gapEdges: board.gapEdges?.map(slimGapEdge),
   };

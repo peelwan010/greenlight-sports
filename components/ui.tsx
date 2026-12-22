@@ -1,5 +1,6 @@
 import type { Verdict } from "@/lib/format";
-import { pct } from "@/lib/format";
+import { combinedHitRate, formatSeasonHistory, pct } from "@/lib/format";
+import type { TopMarket } from "@/lib/decision";
 
 const PALETTE = [
   ["#12291c", "var(--accent)"],
@@ -165,6 +166,55 @@ export function EdgePill({ edge }: { edge: number | null | undefined }) {
       {pts >= 0 ? "+" : ""}
       {pts.toFixed(1)} pts vs odds
     </span>
+  );
+}
+
+export function TopMarketPanel({ market, fixtureOnly = false }: { market?: TopMarket | null; fixtureOnly?: boolean }) {
+  const seasonsText = formatSeasonHistory(market?.seasons);
+  const combined = combinedHitRate(market?.seasons);
+  return (
+    <div className="rounded-[4px] border border-[var(--accent)]/25 bg-[var(--accent)]/[0.07] px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="label text-[var(--accent)]">GreenLight&apos;s top market</span>
+        {market && (
+          <span className={`pill ${market.status === "BEST_BET" ? "pill-green" : market.status === "POTENTIAL" ? "pill-lean" : "pill-neutral"}`}>
+            {market.statusLabel}
+          </span>
+        )}
+      </div>
+      {market ? (
+        market.status === "MARKET_DATA_UNAVAILABLE" || market.status === "NO_QUALIFYING" ? (
+          <>
+            <p className="mt-1 text-[12px] leading-relaxed text-[var(--muted)]">{market.reason}</p>
+            {seasonsText ? (
+              <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--faint)]">
+                {combined ? `Hit ${pct(combined.rate)} across ${combined.n} tracked picks · ` : ""}
+                {seasonsText}
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+              <span className="text-[14px] font-bold text-[var(--heading)]">{market.selection}</span>
+              <span className="text-[11.5px] text-[var(--faint)]">{market.group}</span>
+              <span className="mono ml-auto text-[13px] font-semibold text-[var(--ink)]">{pct(market.modelProb)} chance</span>
+            </div>
+            <p className="mt-1 text-[12px] leading-relaxed text-[var(--muted)]">{market.reason}</p>
+            {seasonsText ? (
+              <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--faint)]">
+                {combined ? `Hit ${pct(combined.rate)} across ${combined.n} tracked picks · ` : ""}
+                {seasonsText}
+              </p>
+            ) : null}
+          </>
+        )
+      ) : (
+        <p className="mt-1 text-[12.5px] text-[var(--muted)]">
+          {fixtureOnly ? "Fixture only · no prediction model for this competition" : "No qualifying opportunity"}
+        </p>
+      )}
+    </div>
   );
 }
 

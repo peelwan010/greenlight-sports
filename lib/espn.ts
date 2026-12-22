@@ -1,4 +1,5 @@
-import { americanToDecimal } from "./format";
+import { americanToDecimal, oddsToDecimal } from "./format";
+import { powerNoVig } from "./odds";
 import type { D1Like } from "./ledger-store";
 
 export const ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports";
@@ -139,6 +140,7 @@ async function serveSnapshot(url: string): Promise<any | null> {
     markStale(url, snap.at);
     return snap.payload;
   }
+  markStale(url, null);
   return null;
 }
 
@@ -240,6 +242,10 @@ export interface BestPrice {
   odds: number;
   american: string | null;
   provider: string | null;
+  /** Exact value returned by the provider, kept for auditing price checks. */
+  original: string | null;
+  /** No-vig probability for this selection from the same bookmaker and market. */
+  noVigProb: number | null;
 }
 
 export interface BestPrices {
@@ -278,20 +284,6 @@ export type ParsedOdds = {
   bookCount: number;
 };
 
-function oddsNum(block: any, side: "home" | "draw" | "away", kind: "open" | "close" | "current"): string | null {
-  const ml = block?.moneyline?.[side];
-  if (kind === "open") {
-    const v = ml?.open?.odds ?? null;
-    return v === null || v === undefined ? null : String(v);
-  }
-  if (kind === "close") {
-    const v = ml?.close?.odds ?? null;
-    return v === null || v === undefined ? null : String(v);
-  }
-  const v = ml?.current?.odds ?? ml?.close?.odds ?? ml?.odds ?? null;
-  return v === null || v === undefined ? null : String(v);
-}
-
 function snapshotOf(o: any, kind: "open" | "close" | "current"): OddsSnapshot | null {
   const part: "open" | "close" = kind === "open" ? "open" : "close";
   const ml = (side: "home" | "draw" | "away") => {
@@ -326,78 +318,156 @@ function snapshotOf(o: any, kind: "open" | "close" | "current"): OddsSnapshot | 
   return any ? snap : null;
 }
 
-function bestOf(entries: { odds: number | null; american: string | null; provider: string | null }[]): BestPrice | null {
+type BookEntry = {
+  odds: number | null;
+  american: string | null;
+  provider: string | null;
+  noVigProb: number | null;
+};
+
+function bestOf(entries: BookEntry[]): BestPrice | null {
   let best: BestPrice | null = null;
   for (const e of entries) {
     if (e.odds === null || !Number.isFinite(e.odds) || e.odds <= 1) continue;
-    if (!best || e.odds > best.odds) best = { odds: e.odds, american: e.american, provider: e.provider };
+    if (!best || e.odds > best.odds) {
+      best = {
+        odds: e.odds,
+        american: e.american,
+        provider: e.provider,
+        original: e.american,
+        noVigProb: e.noVigProb,
+      };
+    }
   }
   return best;
+}
+
+function lineNumber(raw: unknown): number | null {
+  const v = Number(String(raw ?? "").replace(/^[ou]/, ""));
+  return raw !== null && raw !== undefined && raw !== "" && Number.isFinite(v) ? v : null;
+}
+
+/** Current (not closing) snapshot for one side of the moneyline. */
+function currentMoneyline(block: any, side: "home" | "draw" | "away"): string | null {
+  const ml = block?.moneyline?.[side];
+  const v = ml?.current?.odds ?? ml?.odds ?? null;
+  return v === null || v === undefined ? null : String(v);
+}
+
+/** Total line and prices from one snapshot of the same bookmaker. */
+function currentTotal(block: any): { line: number | null; overRaw: string | null; underRaw: string | null } {
+  const overCur = block?.total?.over?.current ?? null;
+  const underCur = block?.total?.under?.current ?? null;
+  const overRaw = overCur?.odds ?? block?.total?.over?.odds ?? null;
+  const underRaw = underCur?.odds ?? block?.total?.under?.odds ?? null;
+  const line = lineNumber(overCur?.line ?? block?.total?.over?.line ?? block?.overUnder);
+  return {
+    line,
+    overRaw: overRaw === null || overRaw === undefined ? null : String(overRaw),
+    underRaw: underRaw === null || underRaw === undefined ? null : String(underRaw),
+  };
+}
+
+/** Spread line and prices from one snapshot of the same bookmaker. */
+function currentSpread(block: any): { homeLine: number | null; awayLine: number | null; homeRaw: string | null; awayRaw: string | null } {
+  const h = block?.pointSpread?.home?.current ?? block?.pointSpread?.home ?? null;
+  const a = block?.pointSpread?.away?.current ?? block?.pointSpread?.away ?? null;
+  return {
+    homeLine: lineNumber(h?.line),
+    awayLine: lineNumber(a?.line),
+    homeRaw: h?.odds === null || h?.odds === undefined ? null : String(h.odds),
+    awayRaw: a?.odds === null || a?.odds === undefined ? null : String(a.odds),
+  };
+}
+
+/** ESPN returns American odds; decimal-looking values are left as decimals. */
+function espnDecimal(raw: string | null | undefined): number | null {
+  return oddsToDecimal(raw, "american");
 }
 
 export function parseEspnOdds(comp: any): ParsedOdds | null {
   const list: any[] = Array.isArray(comp?.odds) ? comp.odds.filter(Boolean) : [];
   const o = list[0];
   if (!o) return null;
-  const homeAm = oddsNum(o, "home", "current");
-  const drawAm = oddsNum(o, "draw", "current");
-  const awayAm = oddsNum(o, "away", "current");
-  const overAm = o?.total?.over?.close?.odds ?? o?.total?.over?.odds ?? null;
-  const underAm = o?.total?.under?.close?.odds ?? o?.total?.under?.odds ?? null;
-  const totLine = Number(o?.total?.over?.close?.line?.replace(/^[ou]/, "") ?? o?.overUnder);
-  const shLineRaw = o?.pointSpread?.home?.close?.line ?? null;
-  const saLineRaw = o?.pointSpread?.away?.close?.line ?? null;
-  const shAm = o?.pointSpread?.home?.close?.odds ?? o?.pointSpread?.home?.odds ?? null;
-  const saAm = o?.pointSpread?.away?.close?.odds ?? o?.pointSpread?.away?.odds ?? null;
+  const homeAm = currentMoneyline(o, "home");
+  const drawAm = currentMoneyline(o, "draw");
+  const awayAm = currentMoneyline(o, "away");
+  const tot = currentTotal(o);
+  const sp = currentSpread(o);
+  const overAm = tot.overRaw;
+  const underAm = tot.underRaw;
+  const mainTotalLine = tot.line;
+  const mainSpreadLine = sp.homeLine;
+  const shAm = sp.homeRaw;
+  const saAm = sp.awayRaw;
 
-  const mainTotalLine = Number.isFinite(totLine) ? totLine : null;
-  const mainSpreadLine = shLineRaw !== null && Number.isFinite(Number(shLineRaw)) ? Number(shLineRaw) : null;
   const bookEntries = list.map((b) => {
     const prov = b?.provider?.name ?? null;
-    const bHome = oddsNum(b, "home", "current");
-    const bDraw = oddsNum(b, "draw", "current");
-    const bAway = oddsNum(b, "away", "current");
-    const bOver = b?.total?.over?.close?.odds ?? b?.total?.over?.odds ?? null;
-    const bUnder = b?.total?.under?.close?.odds ?? b?.total?.under?.odds ?? null;
-    const bTotalLineRaw = b?.total?.over?.close?.line ?? b?.total?.over?.line ?? b?.overUnder ?? null;
-    const bTotLine = Number(String(bTotalLineRaw ?? "").replace(/^[ou]/, ""));
-    const bShLineRaw = b?.pointSpread?.home?.close?.line ?? b?.pointSpread?.home?.line ?? null;
-    const bShLine = bShLineRaw !== null && Number.isFinite(Number(bShLineRaw)) ? Number(bShLineRaw) : null;
-    const bSh = b?.pointSpread?.home?.close?.odds ?? b?.pointSpread?.home?.odds ?? null;
-    const bSa = b?.pointSpread?.away?.close?.odds ?? b?.pointSpread?.away?.odds ?? null;
+    const homeRaw = currentMoneyline(b, "home");
+    const drawRaw = currentMoneyline(b, "draw");
+    const awayRaw = currentMoneyline(b, "away");
+    const total = currentTotal(b);
+    const spread = currentSpread(b);
+    const home = espnDecimal(homeRaw);
+    const draw = espnDecimal(drawRaw);
+    const away = espnDecimal(awayRaw);
+    const over = espnDecimal(total.overRaw);
+    const under = espnDecimal(total.underRaw);
+    const spHome = espnDecimal(spread.homeRaw);
+    const spAway = espnDecimal(spread.awayRaw);
+    const mlProbs = draw !== null ? powerNoVig([home, draw, away]) : powerNoVig([home, away]);
+    const hNv = mlProbs[0] ?? null;
+    const dNv = draw !== null ? mlProbs[1] ?? null : null;
+    const aNv = draw !== null ? mlProbs[2] ?? null : mlProbs[1] ?? null;
+    const totNoVig = powerNoVig([over, under]);
+    const spNoVig = powerNoVig([spHome, spAway]);
     return {
-      prov, bHome, bDraw, bAway, bOver, bUnder, bTotLine, bShLine, bSh, bSa,
+      prov,
+      home: { odds: home, american: homeRaw, provider: prov, noVigProb: hNv },
+      draw: { odds: draw, american: drawRaw, provider: prov, noVigProb: dNv },
+      away: { odds: away, american: awayRaw, provider: prov, noVigProb: aNv },
+      totalLine: total.line,
+      over: { odds: over, american: total.overRaw, provider: prov, noVigProb: totNoVig[0] ?? null },
+      under: { odds: under, american: total.underRaw, provider: prov, noVigProb: totNoVig[1] ?? null },
+      spreadHomeLine: spread.homeLine,
+      spreadAwayLine: spread.awayLine,
+      spreadHome: { odds: spHome, american: spread.homeRaw, provider: prov, noVigProb: spNoVig[0] ?? null },
+      spreadAway: { odds: spAway, american: spread.awayRaw, provider: prov, noVigProb: spNoVig[1] ?? null },
     };
-  }).filter((b) => b.bHome !== null || b.bDraw !== null || b.bAway !== null || b.bOver !== null || b.bSh !== null);
+  }).filter((b) => b.home.odds !== null || b.draw.odds !== null || b.away.odds !== null || b.over.odds !== null || b.spreadHome.odds !== null);
 
   const sameTotal = (line: number | null) => mainTotalLine === null ? true : line !== null && Math.abs(line - mainTotalLine) < 0.01;
-  const sameSpread = (line: number | null) => mainSpreadLine === null ? true : line !== null && Math.abs(line - mainSpreadLine) < 0.01;
+  const sameSpread = (line: number | null, other: number | null) => {
+    if (mainSpreadLine === null) return true;
+    if (line === null || other === null) return false;
+    return Math.abs(line - mainSpreadLine) < 0.01 && Math.abs(other - mainSpreadLine) < 0.01;
+  };
   const best: BestPrices = {
-    home: bestOf(bookEntries.map((b) => ({ odds: americanToDecimal(b.bHome), american: b.bHome, provider: b.prov }))),
-    draw: bestOf(bookEntries.map((b) => ({ odds: americanToDecimal(b.bDraw), american: b.bDraw, provider: b.prov }))),
-    away: bestOf(bookEntries.map((b) => ({ odds: americanToDecimal(b.bAway), american: b.bAway, provider: b.prov }))),
-    overOdds: bestOf(bookEntries.filter((b) => sameTotal(b.bTotLine)).map((b) => ({ odds: americanToDecimal(b.bOver), american: b.bOver, provider: b.prov }))),
-    underOdds: bestOf(bookEntries.filter((b) => sameTotal(b.bTotLine)).map((b) => ({ odds: americanToDecimal(b.bUnder), american: b.bUnder, provider: b.prov }))),
-    spreadHomeOdds: bestOf(bookEntries.filter((b) => sameSpread(b.bShLine)).map((b) => ({ odds: americanToDecimal(b.bSh), american: b.bSh, provider: b.prov }))),
-    spreadAwayOdds: bestOf(bookEntries.filter((b) => sameSpread(b.bShLine)).map((b) => ({ odds: americanToDecimal(b.bSa), american: b.bSa, provider: b.prov }))),
+    home: bestOf(bookEntries.map((b) => b.home)),
+    draw: bestOf(bookEntries.map((b) => b.draw)),
+    away: bestOf(bookEntries.map((b) => b.away)),
+    overOdds: bestOf(bookEntries.filter((b) => sameTotal(b.totalLine)).map((b) => b.over)),
+    underOdds: bestOf(bookEntries.filter((b) => sameTotal(b.totalLine)).map((b) => b.under)),
+    spreadHomeOdds: bestOf(bookEntries.filter((b) => sameSpread(b.spreadHomeLine, b.spreadAwayLine)).map((b) => b.spreadHome)),
+    spreadAwayOdds: bestOf(bookEntries.filter((b) => sameSpread(b.spreadHomeLine, b.spreadAwayLine)).map((b) => b.spreadAway)),
   };
   const parsed: ParsedOdds = {
     provider: o?.provider?.name ?? "Sportsbook",
-    home: americanToDecimal(homeAm),
-    draw: americanToDecimal(drawAm),
-    away: americanToDecimal(awayAm),
+    home: espnDecimal(homeAm),
+    draw: espnDecimal(drawAm),
+    away: espnDecimal(awayAm),
     homeAmerican: homeAm,
     drawAmerican: drawAm,
     awayAmerican: awayAm,
     totalLine: mainTotalLine,
-    overOdds: americanToDecimal(overAm),
-    underOdds: americanToDecimal(underAm),
+    overOdds: espnDecimal(overAm),
+    underOdds: espnDecimal(underAm),
     overAmerican: overAm ? String(overAm) : null,
     underAmerican: underAm ? String(underAm) : null,
     spreadHomeLine: mainSpreadLine,
-    spreadHomeOdds: americanToDecimal(shAm),
-    spreadAwayLine: saLineRaw !== null && Number.isFinite(Number(saLineRaw)) ? Number(saLineRaw) : null,
-    spreadAwayOdds: americanToDecimal(saAm),
+    spreadHomeOdds: espnDecimal(shAm),
+    spreadAwayLine: sp.awayLine,
+    spreadAwayOdds: espnDecimal(saAm),
     spreadHomeAmerican: shAm ? String(shAm) : null,
     spreadAwayAmerican: saAm ? String(saAm) : null,
     details: o?.details ?? null,

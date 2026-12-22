@@ -3,9 +3,9 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { ChevronDown, RefreshCw, Wifi, WifiOff } from "lucide-react";
 import type { Fixture, FootballBoard, Selection } from "@/lib/football";
-import { formatKickoff, formatTimeIST, pct } from "@/lib/format";
+import { formatKickoff, formatSeasonHistory, formatTimeIST, pct, plainSelectionReason } from "@/lib/format";
 import { splitDashboardWindow } from "@/lib/tab-window";
-import { ConsistencyBar, DotList, EdgePill, ProbBar, SectionHead, TeamBadge, VerdictPill } from "@/components/ui";
+import { ConsistencyBar, DotList, EdgePill, ProbBar, SectionHead, TeamBadge, TopMarketPanel, VerdictPill } from "@/components/ui";
 
 const KEY_GROUPS = ["Match result", "Double chance", "Draw no bet", "Handicap", "Total goals", "Both teams to score"];
 const GROUP_ORDER = [
@@ -36,12 +36,13 @@ function tabGroups(tab: MarketTab, s: Selection): boolean {
 
 function SelectionRow({ s }: { s: Selection }) {
   const hasOdds = s.odds !== null;
+  const seasonText = formatSeasonHistory(s.hist?.seasons);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[4px] px-3 py-2.5 odd:bg-white/[0.022] hover:bg-white/[0.04]">
       <div className="min-w-0 flex-1 basis-[46%] sm:basis-auto">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[13.5px] font-semibold text-[var(--heading)]">{s.label}</span>
-          <VerdictPill verdict={s.verdict} small />
+          {hasOdds && s.marketVerified ? <VerdictPill verdict={s.verdict} small /> : <span className="pill pill-neutral" style={{ fontSize: 10, padding: "2px 7px" }}>Model view</span>}
         </div>
         {s.hist ? (
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-[var(--faint)]">
@@ -53,6 +54,14 @@ function SelectionRow({ s }: { s: Selection }) {
         ) : (
           <div className="mt-1 text-[11.5px] text-[var(--faint)]">Not enough past matches yet to rate this one</div>
         )}
+        {seasonText ? (
+          <div className="mt-1 text-[11px] leading-relaxed text-[var(--faint)]">
+            <span className="uppercase tracking-wider">Season history</span> · {seasonText}
+          </div>
+        ) : null}
+        <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--muted)]">
+          {plainSelectionReason({ label: s.label, prob: s.prob, odds: s.odds, implied: s.implied, edge: s.edge })}
+        </p>
       </div>
       <div className="ml-auto flex items-center gap-3 sm:ml-0">
         <div className="text-right">
@@ -61,9 +70,18 @@ function SelectionRow({ s }: { s: Selection }) {
         </div>
         {hasOdds ? (
           <div className="text-right">
-            <div className="mono text-[13px] font-semibold leading-none text-[var(--ink)]">{s.american}</div>
-            <div className="mt-1 flex items-center justify-end gap-1.5">
+            <div className="mono text-[13px] font-semibold leading-none text-[var(--ink)]">
+              {s.odds !== null ? s.odds.toFixed(2) : s.american} <span className="text-[11px] font-normal text-[var(--faint)]">({s.american})</span>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center justify-end gap-1.5">
               <span className="text-[10px] text-[var(--faint)]">mkt {pct(s.implied)}</span>
+              {s.bestOdds != null && s.bestOdds > (s.odds ?? 0) + 0.005 ? (
+                <span className="mono text-[10px] text-[var(--accent)]">
+                  best {s.bestOdds.toFixed(2)}{s.bestProvider ? ` · ${s.bestProvider}` : ""}{s.bookCount ? ` (${s.bookCount} books)` : ""}
+                </span>
+              ) : s.bestProvider ? (
+                <span className="text-[10px] text-[var(--faint)]">{s.bestProvider}{s.bookCount ? ` · ${s.bookCount} books` : ""}</span>
+              ) : null}
             </div>
           </div>
         ) : (
@@ -94,6 +112,32 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
     { id: "all", label: "Everything" },
   ];
 
+  if (fx.predictionSupported === false) {
+    return (
+      <div className="mt-3 border-t border-white/[0.07] pt-4">
+        <div className="flex items-center justify-center gap-3">
+          <div className="flex min-w-0 items-center justify-end gap-2">
+            <span className="truncate text-[14px] font-bold text-[var(--heading)]">{fx.home.short}</span>
+            <TeamBadge abbr={fx.home.abbr} name={fx.home.short} size={26} />
+          </div>
+          <span className="mono shrink-0 text-[12px] text-[var(--faint)]">vs</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <TeamBadge abbr={fx.away.abbr} name={fx.away.short} size={26} />
+            <span className="truncate text-[14px] font-bold text-[var(--heading)]">{fx.away.short}</span>
+          </div>
+        </div>
+        <div className="card-soft mt-4 p-4 text-[13px] leading-relaxed text-[var(--muted)]">
+          <div className="label mb-2">About this fixture</div>
+          <p>{fx.dots[0] ?? "Only fixture details are available for this competition."}</p>
+          <p className="mt-2">
+            No forecast, tip or probability is shown because no shared prediction model is available
+            for this fixture.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mt-3 border-t border-white/[0.07] pt-4">
       <div className="mb-4">
@@ -108,6 +152,21 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
             <span className="truncate text-[14px] font-bold text-[var(--heading)]">{fx.away.short}</span>
           </div>
         </div>
+        {(fx.neutralSite || fx.knockout || fx.tieNote || (fx.evidenceQuality && fx.evidenceQuality !== "high")) && (
+          <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+            {fx.neutralSite && (
+              <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10.5px] font-medium text-[var(--muted)]">Neutral venue</span>
+            )}
+            {(fx.knockout || fx.tieNote) && (
+              <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10.5px] font-medium text-[var(--muted)]">Knockout · 90 min forecast</span>
+            )}
+            {fx.evidenceQuality && fx.evidenceQuality !== "high" && (
+              <span className="rounded-full border border-[var(--amber)]/30 bg-[var(--amber)]/10 px-2.5 py-1 text-[10.5px] font-medium text-[var(--amber)]">
+                {fx.evidenceQuality === "low" ? "Low evidence · fallback ratings" : "Partial evidence · fallback rating"}
+              </span>
+            )}
+          </div>
+        )}
         <div className="mx-auto mt-3 max-w-md">
           <ProbBar
             parts={[
@@ -123,6 +182,10 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
             <span><span className="mono font-semibold text-[var(--ink)]">{pct(fx.headline.away)}</span> away</span>
           </div>
         </div>
+      </div>
+
+      <div className="mb-4">
+        <TopMarketPanel market={fx.topMarket} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -213,23 +276,6 @@ function TeamLine({ team, size = 22 }: { team: Fixture["home"]; size?: number })
   );
 }
 
-function PickPill({ p }: { p: Fixture["topPicks"][number] }) {
-  return (
-    <span
-      className={`inline-flex max-w-full items-center gap-1.5 overflow-hidden rounded-[4px] border px-2 py-1 text-[11.5px] font-semibold ${
-        p.verdict === "green"
-          ? "border-[var(--accent)]/35 bg-[var(--accent)]/[0.1] text-[var(--accent)]"
-          : p.verdict === "trap"
-            ? "border-[var(--amber)]/35 bg-[var(--amber)]/[0.09] text-[var(--amber)]"
-            : "border-white/10 bg-white/[0.04] text-[var(--ink)]"
-      }`}
-    >
-      <span className="truncate">{p.label}</span>
-      <span className="mono shrink-0 font-bold">{pct(p.prob)}</span>
-    </span>
-  );
-}
-
 function OneXTwo({ fx }: { fx: Fixture }) {
   const cells = [
     { k: "1", v: fx.headline.home },
@@ -254,14 +300,13 @@ function OneXTwo({ fx }: { fx: Fixture }) {
   );
 }
 
-function FixtureCard({ fx, open, onToggle }: { fx: Fixture; open: boolean; onToggle: () => void }) {
-  const top = fx.topPicks[0];
-  const edgeSel = top && top.odds !== null ? top : fx.bestEdge;
+export function FixtureCard({ fx, open, onToggle, updatedAt }: { fx: Fixture; open: boolean; onToggle: () => void; updatedAt?: string | null }) {
   const anyLive = fx.statusState === "in";
+  const statusLabel = anyLive ? "LIVE" : fx.statusState === "post" ? "Final" : "Scheduled";
   return (
     <article className={`card overflow-hidden transition-colors ${open ? "border-[var(--accent)]/30" : "hover:border-white/[0.16]"}`}>
       <button type="button" onClick={onToggle} aria-expanded={open} className="block w-full text-left">
-        <div className="grid grid-cols-[44px_1fr_auto] items-center gap-x-3 px-4 py-4 sm:grid-cols-[56px_1fr_150px_140px_18px] sm:px-5">
+        <div className="grid grid-cols-[44px_1fr_18px] items-center gap-x-3 px-4 pb-3 pt-4 sm:grid-cols-[56px_1fr_150px_18px] sm:px-5">
           <div className="text-center">
             {anyLive ? (
               <span className="mono inline-flex items-center gap-1 text-[11px] font-bold text-[var(--red)]">
@@ -279,28 +324,40 @@ function FixtureCard({ fx, open, onToggle }: { fx: Fixture; open: boolean; onTog
           <div className="min-w-0 space-y-1.5">
             <TeamLine team={fx.home} />
             <TeamLine team={fx.away} />
+            <div className="pt-1 sm:hidden">
+              {fx.predictionSupported === false ? (
+                <span className="inline-flex rounded-[4px] border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10.5px] font-medium text-[var(--muted)]">
+                  Fixture only · no model
+                </span>
+              ) : (
+                <OneXTwo fx={fx} />
+              )}
+            </div>
           </div>
 
           <div className="hidden sm:block">
-            <OneXTwo fx={fx} />
+            {fx.predictionSupported === false ? (
+              <span className="inline-flex rounded-[4px] border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10.5px] font-medium text-[var(--muted)]">
+                Fixture only · no model
+              </span>
+            ) : (
+              <OneXTwo fx={fx} />
+            )}
           </div>
 
-          <div className="hidden flex-col items-end gap-1 sm:flex">
-            {top ? <PickPill p={top} /> : <span className="text-[11px] text-[var(--faint)]">no pick</span>}
-            {edgeSel && edgeSel.odds !== null ? <EdgePill edge={edgeSel.edge} /> : null}
-          </div>
-
-          <ChevronDown size={16} className={`hidden text-[var(--faint)] transition-transform sm:block ${open ? "rotate-180" : ""}`} />
+          <ChevronDown size={16} className={`shrink-0 text-[var(--faint)] transition-transform ${open ? "rotate-180" : ""}`} />
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 px-3.5 pb-3 sm:hidden">
-          {top ? <PickPill p={top} /> : null}
-          {edgeSel && edgeSel.odds !== null ? <EdgePill edge={edgeSel.edge} /> : null}
+        <div className="px-4 pb-4 sm:px-5">
+          <TopMarketPanel market={fx.topMarket} fixtureOnly={fx.predictionSupported === false} />
         </div>
       </button>
       {open && (
         <div className="bg-black/20 px-4 pb-5 sm:px-5">
           <FixtureDetail fx={fx} />
+          {updatedAt ? (
+            <p className="mt-4 text-[11px] text-[var(--faint)]">Data updated {formatTimeIST(updatedAt)}</p>
+          ) : null}
         </div>
       )}
     </article>
@@ -311,16 +368,21 @@ export default function FootballBoardClient({
   initial,
   tabMode = "all",
   now,
+  embedded = false,
 }: {
   initial: FootballBoard;
   tabMode?: "all" | "today" | "upcoming";
   now?: number;
+  embedded?: boolean;
 }) {
   const [board, setBoard] = useState<FootballBoard>(initial);
   const [league, setLeague] = useState<string>("all");
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "in" | "pre" | "post">("all");
   const [openId, setOpenId] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
   const [tick, setTick] = useState(0);
   const [mountedAt] = useState(() => Date.now());
   const [prevInitial, setPrevInitial] = useState(initial);
@@ -346,7 +408,16 @@ export default function FootballBoardClient({
         if (!res.ok) throw new Error("Live feed request failed");
         const json = (await res.json()) as FootballBoard;
         setBoard(json);
+        const status = json.refresh?.status ?? "success";
+        setFeedback(
+          status === "success"
+            ? { tone: "ok", text: "Updated successfully — showing the latest provider data." }
+            : status === "partial"
+              ? { tone: "warn", text: "Some providers refreshed. Showing the latest available data for the rest." }
+              : { tone: "warn", text: "Refresh failed. Previous data is being displayed." },
+        );
       } catch {
+        setFeedback({ tone: "warn", text: "Refresh failed. Showing the previous data." });
         setError("Could not reach the live feed. Showing the last snapshot — try again in a moment.");
       }
     });
@@ -369,10 +440,18 @@ export default function FootballBoardClient({
     return m;
   }, [windowed]);
 
-  const fixtures = useMemo(
-    () => windowed.filter((f) => league === "all" || f.league === league),
-    [windowed, league],
-  );
+  const fixtures = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return windowed.filter((f) => {
+      if (league !== "all" && f.league !== league) return false;
+      if (statusFilter !== "all" && f.statusState !== statusFilter) return false;
+      if (!q) return true;
+      return [f.home.name, f.home.short, f.away.name, f.away.short, f.leagueName, f.leagueShort]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [windowed, league, query, statusFilter]);
   const greenCount = useMemo(
     () => fixtures.reduce((n, f) => n + f.topPicks.filter((p) => p.verdict === "green").length, 0),
     [fixtures],
@@ -380,18 +459,68 @@ export default function FootballBoardClient({
 
   return (
     <>
+      {!embedded && (
       <div className="mb-7 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3">
         <span className={`pill ${board.live ? "pill-green" : "pill-trap"}`}>
           {board.live ? <Wifi size={12} /> : <WifiOff size={12} />}
           {board.live ? "Live feed connected" : "Showing snapshot"}
         </span>
-        <span className="text-[12px] leading-relaxed text-[var(--faint)]">Fixtures and odds updated {formatTimeIST(board.fetchedAt)} · ratings through {board.ratingsThrough}</span>
+        <span className="text-[12px] leading-relaxed text-[var(--faint)]">
+          {board.refresh?.status === "failed"
+            ? `Provider unavailable · ${board.refresh.lastSuccessAt ? `last successful update ${formatTimeIST(board.refresh.lastSuccessAt)}` : "no successful update yet"}`
+            : board.refresh?.status === "partial"
+              ? `Some providers delayed · ${board.refresh.lastSuccessAt ? `last successful update ${formatTimeIST(board.refresh.lastSuccessAt)}` : "no successful update yet"}`
+              : `Fixtures and odds updated ${formatTimeIST(board.refresh?.lastSuccessAt ?? board.fetchedAt)}`}{" "}
+          · ratings through {board.ratingsThrough}
+        </span>
         <button type="button" className="btn ml-auto" onClick={refresh} disabled={pending}>
           <RefreshCw size={14} className={pending ? "animate-spin" : ""} />
           {pending ? "Fetching latest…" : "Refresh live data"}
         </button>
       </div>
-      {error && <div className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">{error}</div>}
+      )}
+      {!embedded && feedback && (
+        <div
+          role="status"
+          className={`mb-5 rounded-[4px] border px-4 py-3 text-[13px] ${
+            feedback.tone === "ok"
+              ? "border-[var(--accent)]/30 bg-[var(--accent)]/[0.08] text-[var(--accent)]"
+              : "border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] text-[var(--amber)]"
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+      {!embedded && error && <div className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">{error}</div>}
+
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search teams, leagues or countries"
+          aria-label="Search fixtures"
+          className="input w-full sm:w-72"
+        />
+        <div className="hide-scroll-x flex gap-1.5" role="group" aria-label="Match status">
+          {[
+            { key: "all", label: "All", count: fixtures.length },
+            { key: "in", label: "Live", count: fixtures.filter((f) => f.statusState === "in").length },
+            { key: "pre", label: "Upcoming", count: fixtures.filter((f) => f.statusState === "pre").length },
+            { key: "post", label: "Finished", count: fixtures.filter((f) => f.statusState === "post").length },
+          ].map((s) => (
+            <button
+              key={s.key}
+              type="button"
+              onClick={() => setStatusFilter(s.key as typeof statusFilter)}
+              className={`chip ${statusFilter === s.key ? "chip-active" : ""}`}
+            >
+              {s.label}
+              <span className={`mono text-[10.5px] ${statusFilter === s.key ? "text-[var(--on-accent)]/70" : "text-[var(--faint)]"}`}>{s.count}</span>
+            </button>
+          ))}
+        </div>
+      </div>
 
       <div className="mb-7 flex flex-wrap items-center gap-3">
         <div className="hide-scroll-x flex gap-1.5">
@@ -436,7 +565,7 @@ export default function FootballBoardClient({
             </div>
             <div className="space-y-3">
               {list.map((fx) => (
-                <FixtureCard key={fx.id} fx={fx} open={openId === fx.id} onToggle={() => setOpenId(openId === fx.id ? null : fx.id)} />
+                <FixtureCard key={fx.id} fx={fx} open={openId === fx.id} onToggle={() => setOpenId(openId === fx.id ? null : fx.id)} updatedAt={board.fetchedAt} />
               ))}
             </div>
           </section>

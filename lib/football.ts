@@ -8,6 +8,8 @@ import {
 import { clamp, poissonPmf } from "./math";
 import { pct, type Verdict } from "./format";
 import { powerNoVig } from "./odds";
+import { competitionByEspn, fixtureCompetitions, predictionCompetitions } from "./competitions";
+import { summariseRefresh, type BoardRefresh } from "./refresh";
 import {
   DEFAULT_FOOTBALL_RULES, DEFAULT_SETTINGS, calibrateFootball, segmentSettings,
   type FootballRuleSettings, type ModelSettings,
@@ -39,10 +41,16 @@ export interface Selection {
   bestOdds: number | null;
   bestAmerican: string | null;
   bestProvider: string | null;
+  bestOriginal?: string | null;
+  bestNoVigProb?: number | null;
   bookCount: number;
   openingOdds: number | null;
   closingOdds: number | null;
   movementDelta: number | null;
+  /** True only when a bookmaker quote was matched to this exact selection and line. */
+  marketVerified?: boolean;
+  /** Provider-side price timestamp when the feed supplies one; otherwise null. */
+  providerTimestamp?: string | null;
 }
 
 export interface TeamLite {
@@ -57,6 +65,8 @@ export interface TeamLite {
   form: { date: string; opp: string; home: boolean; gf: number; ga: number; res: string }[];
   rates: { over25: number; btts: number; scored2: number; conceded2: number };
   missing?: boolean;
+  /** Where these ratings came from: the team's own league, another modeled league, or the fallback rating. */
+  ratingSource?: "league" | "shared" | "fallback";
 }
 
 export interface Fixture {
@@ -92,15 +102,30 @@ export interface Fixture {
   marketGap: Selection | null;
   intel: MatchIntel;
   live: boolean;
+  /** False when a competition has no provider fixtures or no shared model available. */
+  predictionSupported?: boolean;
+  /** Strength of the rating evidence behind the forecast. */
+  evidenceQuality?: "high" | "medium" | "low";
+  /** True when ESPN or the competition format marks the venue as neutral. */
+  neutralSite?: boolean;
+  /** True for knockout ties where the forecast covers the 90-minute match only. */
+  knockout?: boolean;
+  /** Which shared model was used for this competition. */
+  modelSource?: string;
+  /** Knockout/leg context shown alongside a 90-minute forecast. */
+  tieNote?: string | null;
+  /** Strongest pre-match market that passes the recommendation qualification checks. */
+  topMarket?: import("./decision").TopMarket | null;
 }
 
 export interface FootballBoard {
   fetchedAt: string;
   ratingsThrough: string;
-  leagues: { espn: string; name: string; short: string; country: string }[];
+  leagues: { espn: string; name: string; short: string; country: string; predictionSupported?: boolean }[];
   fixtures: Fixture[];
   live: boolean;
   source: string;
+  refresh?: BoardRefresh;
 }
 
 const BUCKET_LABELS: Record<string, string> = {
@@ -366,14 +391,17 @@ export function calibratedFootballProb(key: string, rawProb: number, settings: M
   return calibrateFootball(rawProb, key, settings);
 }
 
-function setQuote(s: Selection, price: number | null, american: string | null, provider: string | null, fairProb: number | null, bookCount: number) {
+function setQuote(s: Selection, price: number | null, american: string | null, provider: string | null, fairProb: number | null, bookCount: number, noVigProb: number | null = null, original: string | null = null) {
   if (price === null || !Number.isFinite(price) || price <= 1) return;
   s.odds = price;
   s.bestOdds = price;
   s.american = american;
   s.bestAmerican = american;
   s.bestProvider = provider;
+  s.bestOriginal = original;
+  s.bestNoVigProb = noVigProb;
   s.bookCount = bookCount;
+  s.marketVerified = true;
   // Bookmaker comparison only: the independent model probability is never overwritten or blended with market odds.
   s.implied = fairProb !== null ? fairProb : 1 / price;
   s.edge = s.calibratedProb - s.implied;
@@ -394,7 +422,7 @@ function attachOdds(sels: Selection[], odds: ParsedOdds | null) {
     const q = best?.[key] ?? null;
     const price = q?.odds ?? odds[key];
     const am = q?.american ?? odds[`${key}American` as const];
-    setQuote(s, price, am, q?.provider ?? odds.provider, fair123[i], books);
+    setQuote(s, price, am, q?.provider ?? odds.provider, q?.noVigProb ?? fair123[i], books, q?.noVigProb ?? fair123[i], q?.original ?? null);
     s.openingOdds = odds.opening?.[key] ?? null;
     s.closingOdds = odds.closing?.[key] ?? null;
     if (s.implied !== null && open123[i] !== null) s.movementDelta = s.implied - (open123[i] as number);
@@ -410,13 +438,13 @@ function attachOdds(sels: Selection[], odds: ParsedOdds | null) {
       const qo = best?.overOdds ?? null;
       const qu = best?.underOdds ?? null;
       if (o) {
-        setQuote(o, qo?.odds ?? odds.overOdds, qo?.american ?? odds.overAmerican, qo?.provider ?? odds.provider, fairT[0], books);
+        setQuote(o, qo?.odds ?? odds.overOdds, qo?.american ?? odds.overAmerican, qo?.provider ?? odds.provider, qo?.noVigProb ?? fairT[0], books, qo?.noVigProb ?? fairT[0], qo?.original ?? null);
         o.openingOdds = odds.opening?.overOdds ?? null;
         o.closingOdds = odds.closing?.overOdds ?? null;
         if (o.implied !== null && openT[0] !== null) o.movementDelta = o.implied - (openT[0] as number);
       }
       if (u) {
-        setQuote(u, qu?.odds ?? odds.underOdds, qu?.american ?? odds.underAmerican, qu?.provider ?? odds.provider, fairT[1], books);
+        setQuote(u, qu?.odds ?? odds.underOdds, qu?.american ?? odds.underAmerican, qu?.provider ?? odds.provider, qu?.noVigProb ?? fairT[1], books, qu?.noVigProb ?? fairT[1], qu?.original ?? null);
         u.openingOdds = odds.opening?.underOdds ?? null;
         u.closingOdds = odds.closing?.underOdds ?? null;
         if (u.implied !== null && openT[1] !== null) u.movementDelta = u.implied - (openT[1] as number);
@@ -433,10 +461,12 @@ function attachOdds(sels: Selection[], odds: ParsedOdds | null) {
     const fairS = powerNoVig([odds.spreadHomeOdds, odds.spreadAwayOdds]);
     const qh = best?.spreadHomeOdds ?? null;
     const qa = best?.spreadAwayOdds ?? null;
-    if (h) setQuote(h, qh?.odds ?? odds.spreadHomeOdds, qh?.american ?? odds.spreadHomeAmerican, qh?.provider ?? odds.provider, null, books);
-    if (a) setQuote(a, qa?.odds ?? odds.spreadAwayOdds, qa?.american ?? odds.spreadAwayAmerican, qa?.provider ?? odds.provider, null, books);
-    if (h && fairS[0] !== null) { h.implied = fairS[0]; h.edge = h.calibratedProb - h.implied; h.ev = h.odds !== null ? h.calibratedProb * h.odds - 1 : null; }
-    if (a && fairS[1] !== null) { a.implied = fairS[1]; a.edge = a.calibratedProb - a.implied; a.ev = a.odds !== null ? a.calibratedProb * a.odds - 1 : null; }
+    const fairH = qh?.noVigProb ?? fairS[0];
+    const fairA = qa?.noVigProb ?? fairS[1];
+    if (h) setQuote(h, qh?.odds ?? odds.spreadHomeOdds, qh?.american ?? odds.spreadHomeAmerican, qh?.provider ?? odds.provider, fairH, books, fairH, qh?.original ?? null);
+    if (a) setQuote(a, qa?.odds ?? odds.spreadAwayOdds, qa?.american ?? odds.spreadAwayAmerican, qa?.provider ?? odds.provider, fairA, books, fairA, qa?.original ?? null);
+    if (h && fairH !== null) { h.implied = fairH; h.edge = h.calibratedProb - h.implied; h.ev = h.odds !== null ? h.calibratedProb * h.odds - 1 : null; }
+    if (a && fairA !== null) { a.implied = fairA; a.edge = a.calibratedProb - a.implied; a.ev = a.odds !== null ? a.calibratedProb * a.odds - 1 : null; }
   }
 }
 
@@ -444,8 +474,167 @@ function fallbackTeam(name: string, short: string, abbr: string): TeamLite {
   return {
     key: name, name, short, abbr, elo: 1500, att: 0, def: 0,
     season: { gp: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, ppg: 0 },
-    form: [], rates: { over25: 0, btts: 0, scored2: 0, conceded2: 0 }, missing: true,
+    form: [], rates: { over25: 0, btts: 0, scored2: 0, conceded2: 0 }, missing: true, ratingSource: "fallback",
   };
+}
+
+export function normalizeTeamName(raw: string): string {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/\b(fc|cf|sc|ac|afc|cd|sv|sk|fk|nk|if|bk|club)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+type FootballTeamIndex = { byId: Map<string, any>; byName: Map<string, any> };
+const teamIndexCache = new WeakMap<object, FootballTeamIndex>();
+
+function footballTeamIndex(data: any): FootballTeamIndex {
+  const cached = teamIndexCache.get(data);
+  if (cached) return cached;
+  const byId = new Map<string, any>();
+  const byName = new Map<string, any>();
+  const addName = (name: string | null | undefined, team: any) => {
+    if (!name || !team) return;
+    const norm = normalizeTeamName(name);
+    if (norm && !byName.has(norm)) byName.set(norm, team);
+  };
+  for (const [fullKey, team] of Object.entries<any>(data.teams ?? {})) {
+    if (team?.id != null) byId.set(String(team.id), team);
+    const key = fullKey.split(":").slice(1).join(":");
+    if (key) addName(key, team);
+    addName(team?.name, team);
+    addName(team?.short, team);
+    addName(team?.abbr, team);
+  }
+  for (const [league, map] of Object.entries<any>(data.espnMaps ?? {})) {
+    for (const [espnName, key] of Object.entries<any>(map?.espnToKey ?? {})) {
+      const team = data.teams?.[`${league}:${key}`];
+      if (team) addName(espnName, team);
+    }
+  }
+  const index = { byId, byName };
+  teamIndexCache.set(data, index);
+  return index;
+}
+
+/** Resolve a team across every modeled league by ESPN id/name before using the fallback rating. */
+export function resolveFootballTeam(
+  data: any,
+  leagueEspn: string,
+  espnTeam: any,
+  name: string,
+  short: string,
+  abbr: string,
+): TeamLite {
+  const leagueMap = data.espnMaps?.[leagueEspn]?.espnToKey;
+  const directKey = leagueMap?.[name];
+  if (directKey) {
+    const direct = data.teams?.[`${leagueEspn}:${directKey}`];
+    if (direct) return { ...direct, name, short, abbr, key: directKey, ratingSource: "league" };
+  }
+  const index = footballTeamIndex(data);
+  const idHit = espnTeam?.id != null ? index.byId.get(String(espnTeam.id)) : null;
+  const hit = idHit ?? [name, short, espnTeam?.displayName, espnTeam?.shortDisplayName, espnTeam?.name, abbr]
+    .map((candidate) => (candidate ? index.byName.get(normalizeTeamName(String(candidate))) : null))
+    .find(Boolean);
+  if (hit) return { ...hit, name, short, abbr, ratingSource: "shared" };
+  return fallbackTeam(name, short, abbr);
+}
+
+function mergeFootballProfiles(profiles: any[]): any {
+  const mergeOne = (target: any, source: any) => {
+    if (!source) return;
+    target.n = (target.n ?? 0) + (source.n ?? 0);
+    target.totals = target.totals ?? {};
+    for (const [k, v] of Object.entries<number>(source.totals ?? {})) {
+      target.totals[k] = (target.totals[k] ?? 0) + (v ?? 0);
+    }
+    target.seasons = target.seasons ?? {};
+    for (const [season, s] of Object.entries<any>(source.seasons ?? {})) {
+      const out = target.seasons[season] ?? (target.seasons[season] = { n: 0, counts: {} });
+      out.n = (out.n ?? 0) + (s?.n ?? 0);
+      out.counts = out.counts ?? {};
+      for (const [k, v] of Object.entries<number>(s?.counts ?? {})) {
+        out.counts[k] = (out.counts[k] ?? 0) + (v ?? 0);
+      }
+    }
+  };
+  const out: any = { all: { n: 0, totals: {}, seasons: {} }, buckets: {} };
+  for (const profile of profiles) {
+    if (!profile) continue;
+    mergeOne(out.all, profile.all);
+    for (const [bucket, b] of Object.entries<any>(profile.buckets ?? {})) {
+      const target = out.buckets[bucket] ?? (out.buckets[bucket] = { n: 0, totals: {}, seasons: {} });
+      mergeOne(target, b);
+    }
+  }
+  return out;
+}
+
+const COUNTRY_LEAGUE_ESPN: Record<string, string> = {
+  england: "eng.1", spain: "esp.1", italy: "ita.1", germany: "ger.1",
+  france: "fra.1", netherlands: "ned.1", portugal: "por.1",
+};
+
+type CompetitionModel = { model: any; profiles: any; modelSource: string; baseLeague: string };
+
+export function resolveCompetitionModel(data: any, competition: any): CompetitionModel | null {
+  const models = data.models ?? {};
+  const profiles = data.profiles ?? {};
+  const espn = String(competition?.espn ?? competition?.id ?? "");
+  if (models[espn] && profiles[espn]) {
+    return { model: models[espn], profiles: profiles[espn], modelSource: "competition", baseLeague: espn };
+  }
+  const country = String(competition?.country ?? "").toLowerCase();
+  const mapped = COUNTRY_LEAGUE_ESPN[country];
+  if (mapped && models[mapped] && profiles[mapped]) {
+    return { model: models[mapped], profiles: profiles[mapped], modelSource: "domestic-league", baseLeague: mapped };
+  }
+  const keys = Object.keys(models).filter((k) => profiles[k]);
+  if (keys.length === 0) return null;
+  const pooledModel = {
+    mu: keys.reduce((sum, k) => sum + (models[k]?.mu ?? 0), 0) / keys.length,
+    homeAdv: keys.reduce((sum, k) => sum + (models[k]?.homeAdv ?? 0), 0) / keys.length,
+    rho: keys.reduce((sum, k) => sum + (models[k]?.rho ?? 0), 0) / keys.length,
+  };
+  return {
+    model: pooledModel,
+    profiles: mergeFootballProfiles(keys.map((k) => profiles[k])),
+    modelSource: "shared-league-average",
+    baseLeague: "pooled",
+  };
+}
+
+export function competitionEventContext(competition: any, comp: any): {
+  neutralSite: boolean; knockout: boolean; leg: number | null; tieNote: string | null;
+} {
+  const noteText = (comp?.notes ?? [])
+    .map((n: any) => [n?.headline, n?.text].filter(Boolean).join(" "))
+    .filter(Boolean)
+    .join(" · ");
+  const statusText = String(comp?.status?.type?.detail ?? comp?.status?.type?.description ?? "");
+  const leg = typeof comp?.leg?.value === "number" ? comp.leg.value
+    : typeof comp?.leg === "number" ? comp.leg : null;
+  const notesSayNeutral = /neutral\s+venue/i.test(noteText);
+  const majorNeutralTournament = competition?.kind === "international" && /^(fifa\.world|uefa\.euro|conmebol\.america)$/.test(String(competition?.espn ?? ""));
+  const knownDomesticCountry = Boolean(COUNTRY_LEAGUE_ESPN[String(competition?.country ?? "").toLowerCase()]);
+  const venueCountry = normalizeTeamName(String(comp?.venue?.address?.country ?? ""));
+  const competitionCountry = normalizeTeamName(String(competition?.country ?? ""));
+  const venueOutsideCountry = knownDomesticCountry && Boolean(venueCountry) && Boolean(competitionCountry)
+    && !venueCountry.includes(competitionCountry) && !competitionCountry.includes(venueCountry);
+  const neutralSite = comp?.neutralSite === true || comp?.venue?.neutralSite === true || notesSayNeutral || majorNeutralTournament || venueOutsideCountry;
+  const knockout = Boolean(
+    comp?.playoff || leg != null || /aggregate|\b(?:1st|2nd|first|second)\s+leg\b|extra\s+time|penalt|shootout|knockout|round\s+of|quarter[- ]?final|semi[- ]?final/i.test(`${noteText} ${statusText}`)
+    || (competition?.kind === "cup" && !/group/i.test(noteText)),
+  );
+  const tieNote = [leg != null ? (leg === 1 ? "1st leg" : leg === 2 ? "2nd leg" : `leg ${leg}`) : null, noteText || null]
+    .filter(Boolean)
+    .join(" — ") || null;
+  return { neutralSite, knockout, leg, tieNote };
 }
 
 export function pickScore(s: Selection): number {
@@ -488,6 +677,8 @@ export function buildFixture(args: {
   id: string; league: string; leagueName: string; leagueShort: string; kickoff: string; status: string; statusState: string;
   venue?: string | null; home: TeamLite; away: TeamLite; model: any; profiles: any; odds: ParsedOdds | null; live: boolean;
   intel?: MatchIntel; settings?: ModelSettings;
+  neutralSite?: boolean; knockout?: boolean; leg?: number | null; tieNote?: string | null;
+  modelSource?: string; evidenceQuality?: "high" | "medium" | "low";
 }): Fixture {
   const settings = args.settings ?? DEFAULT_SETTINGS;
   const { home, away, model, profiles } = args;
@@ -496,11 +687,13 @@ export function buildFixture(args: {
   const awayImp = footballAvailabilityImpact(intel.away);
   const homeRest = restPenalty(intel.home);
   const awayRest = restPenalty(intel.away);
-  const rawLh = Math.exp(model.mu + model.homeAdv + home.att + away.def);
+  const neutralSite = Boolean(args.neutralSite);
+  const rawLh = Math.exp(model.mu + (neutralSite ? 0 : model.homeAdv) + home.att + away.def);
   const rawLa = Math.exp(model.mu + away.att + home.def);
   const lh = Math.max(0.2, rawLh * (1 - Math.min(0.18, homeImp.attackDrop + homeRest)) * (1 + awayImp.defenseDrop));
   const la = Math.max(0.2, rawLa * (1 - Math.min(0.18, awayImp.attackDrop + awayRest)) * (1 + homeImp.defenseDrop));
-  const eloDiff = home.elo + 55 - away.elo;
+  const eloDiff = home.elo + (neutralSite ? 0 : 55) - away.elo;
+  const evidenceQuality = args.evidenceQuality ?? (home.missing && away.missing ? "low" : home.missing || away.missing ? "medium" : "high");
   const bucket = eloBucket(eloDiff);
   const allProf = profiles?.all;
   const bucketProf = profiles?.buckets?.[bucket] ?? profiles?.all;
@@ -512,7 +705,7 @@ export function buildFixture(args: {
     return {
       ...s, hist, verdict: footballVerdict(calibratedProb, hist, settings.football),
       odds: null, american: null, implied: null, edge: null, ev: null,
-      calibratedProb, bestOdds: null, bestAmerican: null, bestProvider: null, bookCount: 0,
+      calibratedProb, bestOdds: null, bestAmerican: null, bestProvider: null, bestOriginal: null, bestNoVigProb: null, bookCount: 0,
       openingOdds: null, closingOdds: null, movementDelta: null,
     };
   });
@@ -529,7 +722,8 @@ export function buildFixture(args: {
     }
   }
 
-  const pickPool = sels.filter((s) => s.group !== "Correct score" && s.group !== "Half-time / Full-time");
+  // Only selections with a verified bookmaker quote can be recommended; model-only lines stay in the analysis tables.
+  const pickPool = sels.filter((s) => s.group !== "Correct score" && s.group !== "Half-time / Full-time" && s.odds !== null && s.marketVerified === true);
   const greens = pickPool.filter((s) => s.verdict === "green").sort((a, b) => pickScore(b) - pickScore(a));
   const leans = pickPool.filter((s) => s.verdict === "lean").sort((a, b) => pickScore(b) - pickScore(a));
   const topPicks = [...greens, ...leans].slice(0, 4);
@@ -548,14 +742,20 @@ export function buildFixture(args: {
   const top = topPicks[0];
   const bucketShort = BUCKET_SHORT[bucket] ?? "similar matchups";
   dots.push(`Our predicted score: ${home.short} ${lh.toFixed(2)} – ${la.toFixed(2)} ${away.short}. This comes from how well each team attacks and defends, with recent games counting more.`);
-  dots.push(`Team strength: ${home.short} ${home.elo.toFixed(0)} vs ${away.short} ${away.elo.toFixed(0)} — a ${Math.abs(eloDiff).toFixed(0)}-point gap after home advantage (${bucketShort}).`);
+  dots.push(`Team strength: ${home.short} ${home.elo.toFixed(0)}${home.missing ? " (fallback)" : ""} vs ${away.short} ${away.elo.toFixed(0)}${away.missing ? " (fallback)" : ""} — a ${Math.abs(eloDiff).toFixed(0)}-point gap ${neutralSite ? "at a neutral venue" : "after home advantage"} (${bucketShort}).`);
+  if (neutralSite) dots.push("Neutral venue: home advantage is removed for both teams because this match is not at either team's usual home ground.");
+  if (home.missing || away.missing) {
+    const fallbackNames = [home.missing ? home.short : null, away.missing ? away.short : null].filter(Boolean).join(" and ");
+    dots.push(`Rating evidence: ${fallbackNames} ${home.missing && away.missing ? "have" : "has"} no stored match history, so ${home.missing && away.missing ? "they use" : "it uses"} the explicit fallback rating (Elo 1500, average attack and defence).`);
+  } else {
+    const over25Home = home.rates.over25, over25Away = away.rates.over25;
+    dots.push(`Recent form: ${home.short} had 3+ goals in ${pct(over25Home)} of their last 10 and scored 2+ in ${pct(home.rates.scored2)}; ${away.short} had 3+ goals in ${pct(over25Away)} and scored 2+ in ${pct(away.rates.scored2)}.`);
+  }
   if (top) {
     if (top.hist) {
       const seasonStr = top.hist.seasons.map((s) => `${s.season.replace("20", "'")}: ${pct(s.rate)}`).join(" · ");
       dots.push(`Past results: "${top.label}" happened ${pct(top.hist.rate)} of the time in ${bucketShort} over 3 seasons (${top.hist.n} matches; ${seasonStr}).`);
     }
-    const over25Home = home.rates.over25, over25Away = away.rates.over25;
-    dots.push(`Recent form: ${home.short} had 3+ goals in ${pct(over25Home)} of their last 10 and scored 2+ in ${pct(home.rates.scored2)}; ${away.short} had 3+ goals in ${pct(over25Away)} and scored 2+ in ${pct(away.rates.scored2)}.`);
     if (top.odds && top.implied !== null) {
       dots.push(`Odds check: our chance is ${pct(top.prob)} vs ${pct(top.implied)} implied by the ${args.odds?.provider ?? "market"} odds → we are ${top.edge !== null && top.edge >= 0 ? "+" : ""}${((top.edge ?? 0) * 100).toFixed(1)} points ${(top.edge ?? 0) >= 0 ? "above" : "below"} the odds (a difference of opinion, not a proven advantage; the odds are usually a bit sharper on match results).`);
     } else {
@@ -584,7 +784,17 @@ export function buildFixture(args: {
   if (!args.odds) risks.push("No odds are listed for this match, so we cannot compare our pick with the odds.");
   if (intel.home.lineupStatus !== "confirmed" || intel.away.lineupStatus !== "confirmed") risks.push("Confirmed lineups are not published yet for at least one side; team news can move the model closer to kickoff.");
   risks.push("Injury and rest adjustments are estimates based on ESPN's published flags and recent match dates, not a full lineup simulation.");
-  if (home.missing || away.missing) risks.push("One team has no rating history in the dataset (newly promoted or renamed) — ratings use league-average defaults.");
+  if (home.missing || away.missing) {
+    const missingNames = [home.missing ? home.short : null, away.missing ? away.short : null].filter(Boolean).join(" and ");
+    risks.push(`Evidence quality: ${evidenceQuality} — ${missingNames} ${home.missing && away.missing ? "have" : "has"} no rating history in the dataset, so ${home.missing && away.missing ? "both use" : "one side uses"} the explicit fallback rating (Elo 1500, average attack and defence).`);
+  } else if (args.evidenceQuality && args.evidenceQuality !== "high") {
+    risks.push(`Evidence quality: ${args.evidenceQuality}.`);
+  }
+  if (neutralSite) risks.push("Neutral venue: home advantage is not included because ESPN or the competition format marks this match as neutral.");
+  if (args.knockout || args.leg != null || args.tieNote) {
+    const detail = args.tieNote ? ` (${args.tieNote})` : "";
+    risks.push(`Knockout context${detail}: this forecast covers 90 minutes of this match only; aggregate score, extra time and penalties are not included.`);
+  }
   risks.push("Football is low-scoring: a red card, penalty or early goal can flip a narrow probability more than the model's long-run rates suggest.");
 
   return {
@@ -595,6 +805,7 @@ export function buildFixture(args: {
     lambdaHome: lh, lambdaAway: la, eloDiff, bucket,
     bucketLabel: BUCKET_LABELS[bucket] ?? bucket, bucketN: bucketProf?.n ?? 0,
     markets: sels, topPicks, avoid, dots, risks, odds: args.odds, bestEdge, marketGap, intel, live: args.live,
+    predictionSupported: true, evidenceQuality, neutralSite, knockout: Boolean(args.knockout), modelSource: args.modelSource, tieNote: args.tieNote ?? null,
   };
 }
 
@@ -617,19 +828,128 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
   const days = opts.days ?? 5;
   const now = opts.now ?? new Date();
   const nowMs = now.getTime();
-  const leagues = (data.leagues as any[]).filter((l) => !opts.league || opts.league === "all" || l.espn === opts.league);
+  const modelLeagues = (data.leagues as any[]).filter((l) => !opts.league || opts.league === "all" || l.espn === opts.league);
+  const modelEspn = new Set((data.leagues as any[]).map((l) => String(l.espn)));
+  const extraComps = fixtureCompetitions().filter(
+    (c) => c.espn && !modelEspn.has(c.espn) && (!opts.league || opts.league === "all" || c.espn === opts.league || c.id === opts.league),
+  );
+  const leagues = modelLeagues;
   const fixtures: Fixture[] = [];
+  const fetchedUrls: string[] = [];
   let anyOk = false;
+  const dayOffsets = Array.from({ length: days + 1 }, (_, i) => i - 1);
+
+  await Promise.all(extraComps.map(async (competition) => {
+    const slug = competition.espn as string;
+    const resolvedModel = resolveCompetitionModel(data, competition);
+    const urls = dayOffsets.map((d) => `${ESPN_BASE}/soccer/${slug}/scoreboard?dates=${istDateString(d, now)}`);
+    fetchedUrls.push(...urls);
+    const slates = await Promise.all(urls.map((url) => espnJson(url, opts.force).catch(() => null)));
+    const seen = new Set<string>();
+    for (const json of slates) {
+      if (!json) continue;
+      anyOk = true;
+      for (const ev of json.events ?? []) {
+        if (seen.has(ev.id)) continue;
+        seen.add(ev.id);
+        const comp = ev.competitions?.[0];
+        if (!comp) continue;
+        const st = ev.status?.type ?? comp.status?.type ?? {};
+        const state = String(st.state ?? "pre");
+        const kickoffMs = Date.parse(ev.date ?? "");
+        if (!Number.isFinite(kickoffMs)) continue;
+        if (state === "post") {
+          if (kickoffMs + FOOTBALL_DURATION_MS < nowMs - FINISHED_WINDOW_MS) continue;
+          if (kickoffMs > nowMs + 5 * 60 * 1000) continue;
+        } else if (state === "in") {
+          if (kickoffMs < nowMs - 8 * 3600 * 1000) continue;
+        } else if (kickoffMs <= nowMs || kickoffMs > nowMs + 2 * 24 * 3600 * 1000) {
+          continue;
+        }
+        const { home, away } = parseCompetitors(comp);
+        if (!home || !away) continue;
+        const hName: string = home.team?.displayName ?? "Home";
+        const aName: string = away.team?.displayName ?? "Away";
+        const hShort = home.team?.shortDisplayName ?? hName;
+        const aShort = away.team?.shortDisplayName ?? aName;
+        const hAbbr = home.team?.abbreviation ?? "HOM";
+        const aAbbr = away.team?.abbreviation ?? "AWY";
+        const hLite = resolveFootballTeam(data, slug, home.team, hName, hShort, hAbbr);
+        const aLite = resolveFootballTeam(data, slug, away.team, aName, aShort, aAbbr);
+        const odds = parseEspnOdds(comp);
+        const kickoff = ev.date ?? new Date().toISOString();
+        const venue = comp.venue?.fullName ?? null;
+        let fx: Fixture;
+        if (resolvedModel) {
+          const hId = home.team?.id ? String(home.team.id) : null;
+          const aId = away.team?.id ? String(away.team.id) : null;
+          let intel: MatchIntel;
+          if (state === "pre") {
+            const [summary, homeInjuries, awayInjuries] = await Promise.all([
+              espnJson(`${ESPN_BASE}/soccer/${slug}/summary?event=${ev.id}`, opts.force).catch(() => null),
+              hId ? fetchSoccerTeamInjuries(slug, hId, opts.force) : Promise.resolve([]),
+              aId ? fetchSoccerTeamInjuries(slug, aId, opts.force) : Promise.resolve([]),
+            ]);
+            intel = buildSoccerIntel({
+              summary,
+              home: { abbr: hAbbr, teamId: hId },
+              away: { abbr: aAbbr, teamId: aId },
+              kickoff,
+              homeDates: hLite.form.map((f) => f.date),
+              awayDates: aLite.form.map((f) => f.date),
+              homeInjuries,
+              awayInjuries,
+            });
+          } else {
+            intel = emptyMatchIntel(hLite.name, aLite.name);
+          }
+          const context = competitionEventContext(competition, comp);
+          fx = buildFixture({
+            id: String(ev.id), league: slug, leagueName: competition.name, leagueShort: competition.short,
+            kickoff, status: String(st.detail ?? st.description ?? ""), statusState: state,
+            venue, home: hLite, away: aLite,
+            model: resolvedModel.model, profiles: resolvedModel.profiles, odds, live: state === "in", intel, settings,
+            neutralSite: context.neutralSite, knockout: context.knockout, leg: context.leg, tieNote: context.tieNote,
+            modelSource: resolvedModel.modelSource,
+          });
+        } else {
+          fx = {
+            id: String(ev.id), league: slug, leagueName: competition.name, leagueShort: competition.short,
+            kickoff, status: String(st.detail ?? st.description ?? ""), statusState: state,
+            venue, home: hLite, away: aLite,
+            headline: { home: 0, draw: 0, away: 0 }, lambdaHome: 0, lambdaAway: 0, eloDiff: 0,
+            bucket: "unrated", bucketLabel: "No shared prediction model available", bucketN: 0,
+            markets: [], topPicks: [], avoid: [],
+            dots: [`${competition.name}: fixture details only. No shared football prediction model is available, so no forecast or pick is shown.`],
+            risks: [], odds, bestEdge: null, marketGap: null,
+            intel: emptyMatchIntel(hLite.name, aLite.name), live: state === "in", predictionSupported: false,
+          };
+        }
+        if (state === "in" || state === "post") {
+          const hs = Number(home.score);
+          const as = Number(away.score);
+          if (Number.isFinite(hs) && Number.isFinite(as) && home.score !== undefined && away.score !== undefined) {
+            fx.homeScore = hs;
+            fx.awayScore = as;
+            fx.status = state === "in" ? `LIVE ${hs}-${as}` : `FT ${hs}-${as}`;
+          }
+        }
+        if (state === "post") {
+          fx.completedAt = new Date(Math.min(nowMs, kickoffMs + FOOTBALL_DURATION_MS)).toISOString();
+        }
+        fixtures.push(fx);
+      }
+    }
+  }));
 
   await Promise.all(leagues.map(async (lg) => {
     const events: any[] = [];
     const seen = new Set<string>();
     // Start at yesterday's IST date so matches finishing inside the previous 24 hours are picked up.
-    const dayOffsets = Array.from({ length: days + 1 }, (_, i) => i - 1);
+    const urls = dayOffsets.map((d) => `${ESPN_BASE}/soccer/${lg.espn}/scoreboard?dates=${istDateString(d, now)}`);
+    fetchedUrls.push(...urls);
     const slates = await Promise.all(
-      dayOffsets.map((d) =>
-        espnJson(`${ESPN_BASE}/soccer/${lg.espn}/scoreboard?dates=${istDateString(d, now)}`, opts.force),
-      ),
+      urls.map((url) => espnJson(url, opts.force).catch(() => null)),
     );
     for (const json of slates) {
       if (!json) continue;
@@ -641,7 +961,6 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
         }
       }
     }
-    const maps = data.espnMaps?.[lg.espn] ?? { espnToKey: {}, openToKey: {} };
     const model = data.models?.[lg.espn];
     const profiles = data.profiles?.[lg.espn];
     for (const ev of events) {
@@ -663,12 +982,12 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
       if (!home || !away) continue;
       const hName: string = home.team?.displayName ?? "Home";
       const aName: string = away.team?.displayName ?? "Away";
-      const hKey: string | undefined = maps.espnToKey?.[hName];
-      const aKey: string | undefined = maps.espnToKey?.[aName];
-      const ht = hKey ? data.teams?.[`${lg.espn}:${hKey}`] : null;
-      const at = aKey ? data.teams?.[`${lg.espn}:${aKey}`] : null;
-      const hLite: TeamLite = ht ? { ...ht } : fallbackTeam(hName, home.team?.shortDisplayName ?? hName, home.team?.abbreviation ?? "HOM");
-      const aLite: TeamLite = at ? { ...at } : fallbackTeam(aName, away.team?.shortDisplayName ?? aName, away.team?.abbreviation ?? "AWY");
+      const hShort = home.team?.shortDisplayName ?? hName;
+      const aShort = away.team?.shortDisplayName ?? aName;
+      const hAbbr = home.team?.abbreviation ?? "HOM";
+      const aAbbr = away.team?.abbreviation ?? "AWY";
+      const hLite = resolveFootballTeam(data, lg.espn, home.team, hName, hShort, hAbbr);
+      const aLite = resolveFootballTeam(data, lg.espn, away.team, aName, aShort, aAbbr);
       const odds = parseEspnOdds(comp);
       const venue = comp.venue?.fullName ?? null;
       const kickoff = ev.date ?? new Date().toISOString();
@@ -716,13 +1035,24 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
   }));
 
   fixtures.sort((a, b) => +new Date(a.kickoff) - +new Date(b.kickoff));
+  const refresh = summariseRefresh(fetchedUrls, now);
+  const leagueList = [
+    ...(data.leagues as any[]).map((l) => ({
+      espn: String(l.espn), name: l.name, short: l.short, country: l.country,
+      predictionSupported: competitionByEspn(l.espn)?.predictionSupported ?? true,
+    })),
+    ...extraComps.map((c) => ({
+      espn: c.espn as string, name: c.name, short: c.short, country: c.country, predictionSupported: c.predictionSupported,
+    })),
+  ];
   const board: FootballBoard = {
-    fetchedAt: now.toISOString(),
+    fetchedAt: refresh.lastSuccessAt ?? now.toISOString(),
     ratingsThrough: data.ratingsThrough,
-    leagues: (data.leagues as any[]).map((l) => ({ espn: l.espn, name: l.name, short: l.short, country: l.country })),
+    leagues: leagueList,
     fixtures,
     live: anyOk,
     source: "ESPN live fixtures & DraftKings odds · openfootball results · EPL closing-odds archive",
+    refresh,
   };
   const { archiveFootballBoard } = await import("./day-archive");
   await archiveFootballBoard(board).catch(() => {});

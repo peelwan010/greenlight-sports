@@ -383,6 +383,7 @@ export default function DashboardTabs({
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({ finished: null, today: null, upcoming: null });
 
@@ -395,11 +396,21 @@ export default function DashboardTabs({
         if (force) qs.set("force", "1");
         const next = await fetchBoard<SportDashboard>(`/api/dashboard?${qs.toString()}`);
         setData(next);
+        const status = next.board?.refresh?.status ?? "success";
+        if (force) {
+          setFeedback(
+            status === "success"
+              ? { tone: "ok", text: "Updated successfully — showing the latest provider data." }
+              : status === "partial"
+                ? { tone: "warn", text: "Some providers refreshed. Showing the latest available data for the rest." }
+                : { tone: "warn", text: "Refresh failed. Showing the previous data." },
+          );
+        }
         setAnnouncement(
           `Updated. ${next.counts.finished} finished, ${next.counts.today} live or within 12 hours, ${next.counts.upcoming} in 12 to 24 hours.`,
         );
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not update the dashboard");
+      } catch {
+        setError("Could not reach the live feed. Showing the last successful snapshot — try again in a moment.");
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -461,7 +472,13 @@ export default function DashboardTabs({
             {refreshing ? "Updating…" : "Refresh"}
           </button>
           <span className="label !text-[10px] !tracking-[0.06em]" role="status" aria-live="polite">
-            {refreshing ? "Updating board…" : `Updated ${formatTimeIST(data.now)}`}
+            {refreshing
+              ? "Updating board…"
+              : data.board?.refresh?.status === "failed"
+                ? `Provider unavailable · ${data.board?.refresh?.lastSuccessAt ? `last update ${formatTimeIST(data.board.refresh.lastSuccessAt)}` : "no successful update yet"}`
+                : data.board?.refresh?.status === "partial"
+                  ? `Some feeds delayed · ${data.board?.refresh?.lastSuccessAt ? `last update ${formatTimeIST(data.board.refresh.lastSuccessAt)}` : "no successful update yet"}`
+                  : `Last updated ${formatTimeIST(data.board?.refresh?.lastSuccessAt ?? data.now)}`}
           </span>
         </div>
       </div>
@@ -508,6 +525,18 @@ export default function DashboardTabs({
         })}
       </div>
 
+      {feedback && (
+        <div
+          role="status"
+          className={`mb-5 rounded-[4px] border px-4 py-3 text-[13px] ${
+            feedback.tone === "ok"
+              ? "border-[var(--accent)]/30 bg-[var(--accent)]/[0.08] text-[var(--accent)]"
+              : "border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] text-[var(--amber)]"
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
       {error && (
         <div className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">
           {error}
@@ -530,12 +559,14 @@ export default function DashboardTabs({
               initial={data.board}
               tabMode="today"
               now={Date.parse(data.now)}
+              embedded
             />
           ) : (
             <BasketballBoard
               initial={data.board}
               tabMode="today"
               now={Date.parse(data.now)}
+              embedded
             />
           ))}
         {active === "upcoming" &&
@@ -544,12 +575,14 @@ export default function DashboardTabs({
               initial={data.board}
               tabMode="upcoming"
               now={Date.parse(data.now)}
+              embedded
             />
           ) : (
             <BasketballBoard
               initial={data.board}
               tabMode="upcoming"
               now={Date.parse(data.now)}
+              embedded
             />
           ))}
       </div>

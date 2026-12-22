@@ -7,8 +7,8 @@ import { cachedResponse } from "@/lib/route-cache";
 
 export const dynamic = "force-dynamic";
 
-async function loadOverview() {
-  const { overview, footballBoard, basketballBoard } = await getOverviewWithBoards({ force: false });
+async function loadOverview(force: boolean) {
+  const { overview, footballBoard, basketballBoard } = await getOverviewWithBoards({ force });
   if (footballBoard) {
     recordFootballBoard(footballBoard).catch((e) => console.error("ledger football", e));
   }
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const force = searchParams.get("force") === "1";
   try {
-    const payload = await cachedResponse("overview", 10_000, force, loadOverview, (task) => after(task));
+    const payload = await cachedResponse("overview", 10_000, force, () => loadOverview(force), (task) => after(task));
     return NextResponse.json(payload, {
       headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=60" },
     });

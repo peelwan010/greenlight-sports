@@ -10,7 +10,10 @@ import {
 } from "./intel";
 import { computeGapProfile, gapNote as describeGap, logStat, type GapStat } from "./basketball-gap";
 import { plattCalibrate, powerNoVig } from "./odds";
+import { summariseRefresh, type BoardRefresh } from "./refresh";
 import { applyPlatt } from "./calibration";
+import { projectPlayerPregame, type PlayerProjectionSummary } from "./player-projections";
+import { loadProplineNbaMarkets } from "./propline";
 import {
   DEFAULT_PROP_RULES, DEFAULT_SETTINGS, calibrateBasketballTeam, segmentSettings,
   type ModelSettings, type PropRuleSettings,
@@ -52,26 +55,39 @@ export interface PropPick {
   team?: string;
   opp?: string;
   pos?: string;
+  /** True only when a genuine bookmaker player market matches this player, stat, side and exact line. */
+  marketVerified?: boolean;
+  /** Provider/bookmaker timestamp for the verified quote. */
+  quoteTimestamp?: string | null;
+  /** Provider event identifier for the verified quote. */
+  eventId?: string | null;
+  /** Timestamp when the provider response was successfully fetched. */
+  quoteRetrievedAt?: string | null;
+  /** Where the line came from. Model thresholds are never presented as bookmaker offerings. */
+  lineSource?: "model" | "bookmaker";
+  bookmaker?: string | null;
+  decimalOdds?: number | null;
+  source?: string;
+  /** A model projection is shown as analysis (watchlist) until a verified bookmaker market exists. */
+  actionable?: boolean;
 }
 
-export interface GapEdge {
+/** A genuine bookmaker player-prop market (one row per player, market, exact line, bookmaker and source). */
+export interface PlayerMarket {
   playerId: string;
   playerName: string;
-  team: string;
-  opp: string;
-  gameId: string;
+  matchId: string;
   stat: BballStat;
-  statLabel: string;
   line: number;
-  side: "over" | "under";
-  prob: number;
-  baselineProb: number;
-  gapLift: number;
-  mu: number;
-  baselineMu: number;
-  hitWithout: { hits: number; n: number; rate: number } | null;
-  missing: string[];
-  reason: string;
+  overOdds: number;
+  underOdds: number;
+  bookmaker: string;
+  source: string;
+  providerTimestamp?: string | null;
+  retrievedAt?: string;
+  eventHomeTeam?: string;
+  eventAwayTeam?: string;
+  commenceTime?: string;
 }
 
 export interface BballPlayer {
@@ -95,6 +111,27 @@ export interface BballPlayer {
   allProps: PropPick[];
   dots: string[];
   risks: string[];
+  projection?: PlayerProjectionSummary;
+}
+
+export interface GapEdge {
+  playerId: string;
+  playerName: string;
+  team: string;
+  opp: string;
+  gameId: string;
+  stat: BballStat;
+  statLabel: string;
+  line: number;
+  side: "over" | "under";
+  prob: number;
+  baselineProb: number;
+  gapLift: number;
+  mu: number;
+  baselineMu: number;
+  hitWithout: { hits: number; n: number; rate: number } | null;
+  missing: string[];
+  reason: string;
 }
 
 export interface BballTeamSide {
@@ -137,6 +174,15 @@ export interface BballGame {
   intel: MatchIntel;
   availabilityShift: { home: number; away: number; total: number };
   rotation: { homeMissingMinutes: number; awayMissingMinutes: number };
+  /** Strongest pre-match market that passes the recommendation qualification checks. */
+  topMarket?: import("./decision").TopMarket | null;
+  /** Full match detail kept for the expandable card when the list payload omits it. */
+  cardDetail?: {
+    markets: Selection[];
+    odds: ParsedOdds | null;
+    bestEdge: Selection | null;
+    marketGap: Selection | null;
+  };
 }
 
 export interface BballConnection {
@@ -161,6 +207,7 @@ export interface BasketballBoard {
   live: boolean;
   source: string;
   league: { avgPoints: number; sigmaTotal: number; sigmaMargin: number };
+  refresh?: BoardRefresh;
 }
 
 const STAT_LABEL: Record<BballStat, string> = { pts: "Points", reb: "Rebounds", ast: "Assists", tpm: "Threes", pra: "Pts + Reb + Ast" };
@@ -260,7 +307,59 @@ export function evaluateProp(args: {
     verdict: propVerdict(prob, blendedHit, consistency, kind, propSegmentRules(stat, settings)),
     kind, oppFactor, blendedHit,
     baselineMu, baselineProb, gapLift: prob - baselineProb, hitWithout,
+    marketVerified: false,
+    lineSource: "model",
+    bookmaker: null,
+    decimalOdds: null,
+    source: "GreenLight model projection",
+    actionable: false,
   };
+}
+
+/** Attach genuine bookmaker prices to model projections by exact player, stat, side and line. */
+export function attachPlayerMarkets(picks: PropPick[], markets: PlayerMarket[], nowMs: number = Date.now()): PropPick[] {
+  const normalizeId = (raw: unknown) => String(raw ?? "").replace(/^nba:/i, "").trim();
+  const normalizeName = (raw: unknown) => String(raw ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const MAX_QUOTE_AGE_MS = 10 * 60_000;
+  const isFresh = (m: PlayerMarket) => {
+    const stamp = Date.parse(m.providerTimestamp || m.retrievedAt || "");
+    return Number.isFinite(stamp) && Math.abs(nowMs - stamp) <= MAX_QUOTE_AGE_MS;
+  };
+  for (const pick of picks) {
+    let best: { match: PlayerMarket; price: number } | null = null;
+    for (const m of markets) {
+      const samePlayer =
+        (pick.playerId && normalizeId(m.playerId) === normalizeId(pick.playerId)) ||
+        (pick.playerName && normalizeName(m.playerName) === normalizeName(pick.playerName));
+      if (!samePlayer || m.stat !== pick.stat || Math.abs(m.line - pick.line) >= 0.01) continue;
+      if (!isFresh(m)) continue;
+      const price = pick.side === "over" ? m.overOdds : m.underOdds;
+      if (!Number.isFinite(price) || price <= 1 || price >= 1000) continue;
+      if (!best || price > best.price) best = { match: m, price };
+    }
+    if (!best) {
+      pick.marketVerified = false;
+      pick.lineSource = "model";
+      pick.bookmaker = null;
+      pick.decimalOdds = null;
+      pick.source = "GreenLight model projection";
+      pick.actionable = false;
+      pick.quoteTimestamp = null;
+      pick.eventId = null;
+      pick.quoteRetrievedAt = null;
+      continue;
+    }
+    pick.marketVerified = true;
+    pick.lineSource = "bookmaker";
+    pick.bookmaker = best.match.bookmaker;
+    pick.decimalOdds = best.price;
+    pick.source = best.match.source;
+    pick.actionable = true;
+    pick.quoteTimestamp = best.match.providerTimestamp ?? best.match.retrievedAt ?? null;
+    pick.eventId = best.match.matchId;
+    pick.quoteRetrievedAt = best.match.retrievedAt ?? null;
+  }
+  return picks;
 }
 
 export function availabilityImpact(intel: TeamIntel, rosterPlayers: any[]): { missingPoints: number; missingMinutes: number; replacement: number } {
@@ -341,6 +440,7 @@ function buildPlayerProps(args: {
   player: any; oppAbbr: string; oppName: string; teamName: string; gameId: string; data: any;
   teamIntel: TeamIntel; oppIntel: TeamIntel; missingPoints: number; missingMinutes: number; roster: any[];
   settings?: ModelSettings;
+  playerMarkets?: PlayerMarket[];
 }): BballPlayer {
   const { player, oppAbbr, oppName, teamName, gameId, data, teamIntel, roster, settings } = args;
   const logs: any[][] = player.logs26 ?? [];
@@ -405,6 +505,19 @@ function buildPlayerProps(args: {
     prop.opp = oppAbbr;
     prop.pos = player.pos;
   }
+  attachPlayerMarkets([...recommended, ...allProps], args.playerMarkets ?? []);
+  const oppDefFactor = data.teamDef?.pts?.[oppAbbr] ?? 1;
+  const projection = projectPlayerPregame(player, {
+    oppAbbr,
+    oppDefFactor,
+    paceFactor: clamp(minRatio, 0.9, 1.1),
+    minuteShift: args.missingMinutes > 0 && gapAppliedForPlayer(gap) ? clamp(args.missingMinutes * 0.12, 0, 4) : 0,
+    usageFactor: {
+      pts: clamp(gap.factors.pts ?? 1, 0.85, 1.18),
+      reb: clamp(gap.factors.reb ?? 1, 0.9, 1.12),
+      ast: clamp(gap.factors.ast ?? 1, 0.9, 1.15),
+    },
+  });
   const topRec = [...recommended].sort((a, b) => (b.prob * 0.55 + b.blendedHit * 0.3 + (b.consistency / 100) * 0.15) - (a.prob * 0.55 + a.blendedHit * 0.3 + (a.consistency / 100) * 0.15))[0];
   const dots: string[] = [];
   const risks: string[] = [];
@@ -431,8 +544,12 @@ function buildPlayerProps(args: {
     id: player.id, name: player.name, team: player.team, teamName, opp: oppAbbr, oppName, pos: player.pos,
     min: player.min, minutesLast5, minutesTrend: seasonMin ? minutesLast5 / seasonMin - 1 : 0,
     availability, teammatesOut, gameId, ppg: player.ppg, rpg: player.rpg, apg: player.apg,
-    recommended, allProps, dots, risks,
+    recommended, allProps, dots, risks, projection,
   };
+}
+
+function gapAppliedForPlayer(gap: ReturnType<typeof computeGapProfile>): boolean {
+  return Object.values(gap.factors).some((v) => Math.abs(v - 1) > 1e-9);
 }
 
 function pickScore(s: Selection): number {
@@ -452,9 +569,34 @@ function teamSide(abbrRaw: string, teamObj: any, data: any): BballTeamSide {
   return { abbr, name, short, elo: t.elo, off: t.off, def: t.def, pace: t.pace, season: t.season, last10: t.last10 ?? [] };
 }
 
+function sameTeamName(a: string, b: string): boolean {
+  const norm = (v: string) => v.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const na = norm(a);
+  const nb = norm(b);
+  if (!na || !nb) return false;
+  if (na === nb || na.includes(nb) || nb.includes(na)) return true;
+  const lastA = na.split(" ").pop();
+  const lastB = nb.split(" ").pop();
+  return Boolean(lastA && lastA.length >= 4 && lastA === lastB);
+}
+
+function marketMatchesGame(m: PlayerMarket, game: BballGame): boolean {
+  if (m.eventHomeTeam && m.eventAwayTeam) {
+    const homeOk = sameTeamName(m.eventHomeTeam, game.home.name) || sameTeamName(m.eventHomeTeam, game.home.short) || sameTeamName(m.eventHomeTeam, game.home.abbr);
+    const awayOk = sameTeamName(m.eventAwayTeam, game.away.name) || sameTeamName(m.eventAwayTeam, game.away.short) || sameTeamName(m.eventAwayTeam, game.away.abbr);
+    if (!homeOk || !awayOk) return false;
+  }
+  if (m.commenceTime) {
+    const diff = Math.abs(Date.parse(m.commenceTime) - Date.parse(game.kickoff));
+    if (Number.isFinite(diff) && diff > 36 * 60 * 60_000) return false;
+  }
+  return true;
+}
+
 export async function getBasketballBoard(opts: { force?: boolean; days?: number; now?: Date; settings?: ModelSettings } = {}): Promise<BasketballBoard> {
   const data = basketballData();
   const settings = opts.settings ?? DEFAULT_SETTINGS;
+  const proplinePromise = loadProplineNbaMarkets(!!opts.force);
   const days = opts.days ?? 3;
   const now = opts.now ?? new Date();
   const nowMs = now.getTime();
@@ -463,8 +605,11 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
   let live = false;
   // Start at yesterday's IST date so games finishing inside the previous 24 hours are picked up.
   const dayOffsets = Array.from({ length: days + 1 }, (_, i) => i - 1);
+  const fetchedUrls: string[] = [];
+  const slateUrls = dayOffsets.map((d) => `${ESPN_BASE}/basketball/nba/scoreboard?dates=${istDateString(d, now)}`);
+  fetchedUrls.push(...slateUrls);
   const slates = await Promise.all(
-    dayOffsets.map((d) => espnJson(`${ESPN_BASE}/basketball/nba/scoreboard?dates=${istDateString(d, now)}`, opts.force)),
+    slateUrls.map((url) => espnJson(url, opts.force).catch(() => null)),
   );
   for (const day of slates) {
     if (!day) continue;
@@ -545,20 +690,29 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
 
     const best = odds?.best ?? null;
     const books = odds?.bookCount || 1;
-    const priceOf = (key: "home" | "away" | "overOdds" | "underOdds" | "spreadHomeOdds" | "spreadAwayOdds", fallback: number | null, american: string | null, impliedNorm: number | null, prob: number): { dec: number | null; am: string | null; prov: string | null; implied: number | null; cal: number } => {
+    const priceOf = (key: "home" | "away" | "overOdds" | "underOdds" | "spreadHomeOdds" | "spreadAwayOdds", fallback: number | null, american: string | null, impliedNorm: number | null, prob: number): { dec: number | null; am: string | null; prov: string | null; implied: number | null; cal: number; noVig: number | null; original: string | null } => {
       const q = best?.[key] ?? null;
       const dec = q?.odds ?? fallback;
       const am = q?.american ?? american;
       const prov = q?.provider ?? odds?.provider ?? null;
-      return { dec, am, prov, implied: impliedNorm ?? (dec ? 1 / dec : null), cal: prob };
+      return {
+        dec, am, prov,
+        implied: impliedNorm ?? (dec ? 1 / dec : null),
+        cal: prob,
+        noVig: q?.noVigProb ?? impliedNorm ?? null,
+        original: q?.original ?? null,
+      };
     };
-    const mkSel = (key: string, group: string, label: string, prob: number, oddsDec: number | null, american: string | null, impliedRaw: number | null, impliedNorm: number | null, bestAm?: string | null, provider?: string | null, opening?: number | null, closing?: number | null): Selection => {
+    const mkSel = (key: string, group: string, label: string, prob: number, oddsDec: number | null, american: string | null, impliedRaw: number | null, impliedNorm: number | null, bestAm?: string | null, provider?: string | null, opening?: number | null, closing?: number | null, noVig?: number | null, original?: string | null): Selection => {
       const cal = prob;
       const s: Selection = {
         key, group, label, prob, hist: null, verdict: "neutral",
         odds: oddsDec, american, implied: impliedRaw, edge: null, ev: null,
         calibratedProb: cal, bestOdds: oddsDec, bestAmerican: bestAm ?? american, bestProvider: provider ?? null,
+        bestOriginal: original ?? null, bestNoVigProb: noVig ?? impliedNorm ?? null,
         bookCount: books, openingOdds: opening ?? null, closingOdds: closing ?? null, movementDelta: null,
+        marketVerified: oddsDec !== null && !!provider,
+        providerTimestamp: null,
       };
       if (oddsDec && impliedNorm !== null) {
         s.implied = impliedNorm;
@@ -575,8 +729,8 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     const aWinRate = away.last10.length ? away.last10.filter((g) => g.w).length / away.last10.length : 0.5;
     const qh = priceOf("home", odds?.home ?? null, odds?.homeAmerican ?? null, mlFair[0], homeWin);
     const qa = priceOf("away", odds?.away ?? null, odds?.awayAmerican ?? null, mlFair[1], 1 - homeWin);
-    const mlHome = mkSel("ml_home", "Moneyline", `${home.short} to win`, homeWin, qh.dec, qh.am, odds?.home ? 1 / odds.home : null, qh.implied, qh.am, qh.prov, odds?.opening?.home ?? null, odds?.closing?.home ?? null);
-    const mlAway = mkSel("ml_away", "Moneyline", `${away.short} to win`, 1 - homeWin, qa.dec, qa.am, odds?.away ? 1 / odds.away : null, qa.implied, qa.am, qa.prov, odds?.opening?.away ?? null, odds?.closing?.away ?? null);
+    const mlHome = mkSel("ml_home", "Moneyline", `${home.short} to win`, homeWin, qh.dec, qh.am, odds?.home ? 1 / odds.home : null, qh.implied, qh.am, qh.prov, odds?.opening?.home ?? null, odds?.closing?.home ?? null, qh.noVig, qh.original);
+    const mlAway = mkSel("ml_away", "Moneyline", `${away.short} to win`, 1 - homeWin, qa.dec, qa.am, odds?.away ? 1 / odds.away : null, qa.implied, qa.am, qa.prov, odds?.opening?.away ?? null, odds?.closing?.away ?? null, qa.noVig, qa.original);
     mlHome.hist = { hit: Math.round(hWinRate * home.last10.length), n: home.last10.length, rate: hWinRate, consistency: Math.round(hWinRate * 100 * 0.9), seasons: [] };
     mlAway.hist = { hit: Math.round(aWinRate * away.last10.length), n: away.last10.length, rate: aWinRate, consistency: Math.round(aWinRate * 100 * 0.9), seasons: [] };
     const teamRule = settings.basketballTeam;
@@ -606,8 +760,8 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
       const qsh = priceOf("spreadHomeOdds", odds.spreadHomeOdds, odds.spreadHomeAmerican, spFair[0], pHome);
       const qsa = priceOf("spreadAwayOdds", odds.spreadAwayOdds, odds.spreadAwayAmerican, spFair[1], pAway);
       markets.push(
-        mkSel("spread_home", "Spread", `${home.short} ${line > 0 ? "+" : ""}${line}`, pHome, qsh.dec, qsh.am, odds.spreadHomeOdds ? 1 / odds.spreadHomeOdds : null, qsh.implied, qsh.am, qsh.prov),
-        mkSel("spread_away", "Spread", `${away.short} ${-line > 0 ? "+" : ""}${-line}`, pAway, qsa.dec, qsa.am, odds.spreadAwayOdds ? 1 / odds.spreadAwayOdds : null, qsa.implied, qsa.am, qsa.prov),
+        mkSel("spread_home", "Spread", `${home.short} ${line > 0 ? "+" : ""}${line}`, pHome, qsh.dec, qsh.am, odds.spreadHomeOdds ? 1 / odds.spreadHomeOdds : null, qsh.implied, qsh.am, qsh.prov, undefined, undefined, qsh.noVig, qsh.original),
+        mkSel("spread_away", "Spread", `${away.short} ${-line > 0 ? "+" : ""}${-line}`, pAway, qsa.dec, qsa.am, odds.spreadAwayOdds ? 1 / odds.spreadAwayOdds : null, qsa.implied, qsa.am, qsa.prov, undefined, undefined, qsa.noVig, qsa.original),
       );
       for (const m of markets.filter((x) => x.group === "Spread" && x.odds)) {
         m.calibratedProb = calibrateBasketballTeam(m.prob, settings, "basketball_team:Spread");
@@ -627,8 +781,8 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
       const tFair = powerNoVig([odds.overOdds, odds.underOdds]);
       const qo = priceOf("overOdds", odds.overOdds, odds.overAmerican, tFair[0], pOver);
       const qu = priceOf("underOdds", odds.underOdds, odds.underAmerican, tFair[1], 1 - pOver);
-      const o = mkSel("total_over", "Total", `Over ${line}`, pOver, qo.dec, qo.am, iOver, qo.implied, qo.am, qo.prov, odds.opening?.overOdds ?? null, odds.closing?.overOdds ?? null);
-      const u = mkSel("total_under", "Total", `Under ${line}`, 1 - pOver, qu.dec, qu.am, iUnder, qu.implied, qu.am, qu.prov, odds.opening?.underOdds ?? null, odds.closing?.underOdds ?? null);
+      const o = mkSel("total_over", "Total", `Over ${line}`, pOver, qo.dec, qo.am, iOver, qo.implied, qo.am, qo.prov, odds.opening?.overOdds ?? null, odds.closing?.overOdds ?? null, qo.noVig, qo.original);
+      const u = mkSel("total_under", "Total", `Under ${line}`, 1 - pOver, qu.dec, qu.am, iUnder, qu.implied, qu.am, qu.prov, odds.opening?.underOdds ?? null, odds.closing?.underOdds ?? null, qu.noVig, qu.original);
       o.edge = o.calibratedProb - (qo.implied ?? iOver / iSum); o.ev = o.odds ? o.calibratedProb * o.odds - 1 : null;
       u.edge = u.calibratedProb - (qu.implied ?? iUnder / iSum); u.ev = u.odds ? u.calibratedProb * u.odds - 1 : null;
       o.hist = { hit: overHits, n: combined.length, rate: overRate, consistency: Math.round(overRate * 100 * 0.9), seasons: [] };
@@ -652,7 +806,10 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     }
 
     const pickPool = markets.filter((m) => m.prob >= 0.4);
-    const topPicks = [...markets].sort((a, b) => pickScore(b) - pickScore(a)).slice(0, 3);
+    const topPicks = markets
+      .filter((s) => s.odds !== null && s.marketVerified === true)
+      .sort((a, b) => pickScore(b) - pickScore(a))
+      .slice(0, 3);
     const bestEdge = markets.filter((m) => m.edge !== null).sort((a, b) => (b.edge ?? 0) * Math.min(1, b.prob * 1.4) - (a.edge ?? 0) * Math.min(1, a.prob * 1.4))[0] ?? null;
     const marketGap = bestEdge && (bestEdge.edge ?? 0) >= 0.04 && bestEdge.prob >= 0.4 ? bestEdge : null;
 
@@ -703,12 +860,14 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
   games.sort((a, b) => +new Date(a.kickoff) - +new Date(b.kickoff));
 
   // ---- player props for teams playing today ----
+  const propline = await proplinePromise;
   const players: BballPlayer[] = [];
   const teamMaxDate: Record<string, string> = {};
   for (const p of Object.values(data.players ?? {}) as any[]) {
     if (!teamMaxDate[p.team] || p.lastDate > teamMaxDate[p.team]) teamMaxDate[p.team] = p.lastDate;
   }
   for (const game of games) {
+    const gameMarkets = propline.markets.filter((m) => marketMatchesGame(m, game));
     for (const side of [game.home, game.away]) {
       const roster = (Object.values(data.players ?? {}) as any[])
         .filter((p) => p.team === side.abbr && p.games >= 5 && p.min >= 12)
@@ -725,6 +884,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
         players.push(buildPlayerProps({
           player: p, oppAbbr: opp.abbr, oppName: opp.short, teamName: side.short, gameId: game.id, data,
           teamIntel, oppIntel, missingMinutes, missingPoints, roster, settings,
+          playerMarkets: gameMarkets,
         }));
       }
     }
@@ -760,8 +920,9 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
       missing: p.teammatesOut,
       reason: r.gapNote ?? `${p.name}'s projection is raised ${Math.round(((r.mu / Math.max(r.baselineMu ?? r.mu, 0.01)) - 1) * 100)}% because a key teammate is unavailable.`,
     }));
+  // Only projections backed by a genuine bookmaker player market are actionable picks.
   const topPicks = recAll
-    .filter(({ p, r }) => r.prob >= 0.6 && r.blendedHit >= 0.56 && (!p.availability || p.availability.status === "probable"))
+    .filter(({ p, r }) => r.marketVerified === true && r.decimalOdds !== null && r.prob >= 0.6 && r.blendedHit >= 0.56 && (!p.availability || p.availability.status === "probable"))
     .sort((a, b) => (b.r.prob * 0.5 + b.r.blendedHit * 0.3 + (b.r.consistency / 100) * 0.2) - (a.r.prob * 0.5 + a.r.blendedHit * 0.3 + (a.r.consistency / 100) * 0.2))
     .slice(0, 14)
     .map(({ r }) => r);
@@ -812,13 +973,15 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
   }
   connections.splice(6);
 
+  const refresh = summariseRefresh(fetchedUrls, now);
   const board: BasketballBoard = {
-    fetchedAt: now.toISOString(),
+    fetchedAt: refresh.lastSuccessAt ?? now.toISOString(),
     ratingsThrough: data.ratingsThrough,
     games, players, topPicks, lottery, gapEdges, connections,
     live,
-    source: "ESPN live NBA slate & DraftKings odds · FanDuel player game logs (through yesterday)",
+    source: `ESPN live NBA slate & DraftKings odds · FanDuel player game logs (through yesterday)${propline.markets.length ? " · PropLine NBA player markets" : ""}`,
     league: { avgPoints: data.league.avgPoints, sigmaTotal: data.league.sigmaTotal, sigmaMargin: data.league.sigmaMargin },
+    refresh,
   };
   const { archiveBasketballBoard } = await import("./day-archive");
   await archiveBasketballBoard(board).catch(() => {});

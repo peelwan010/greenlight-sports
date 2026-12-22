@@ -16,7 +16,7 @@ export async function GET(request: Request) {
       10_000,
       force,
       async () => {
-        const result = await getSportDashboard(sport, { force: false });
+        const result = await getSportDashboard(sport, { force });
         if (result.sport === "football") {
           recordFootballBoard(result.board).catch((e) => console.error("ledger football", e));
         } else {

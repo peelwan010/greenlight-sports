@@ -4,9 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, RefreshCw, Wifi, WifiOff } from "lucide-react";
 import type { BasketballBoard, BballGame, BballPlayer, PropPick } from "@/lib/basketball";
 import type { Selection } from "@/lib/football";
-import { formatKickoff, formatTimeIST, pct } from "@/lib/format";
+import { formatKickoff, formatSeasonHistory, formatTimeIST, pct, plainPropReason, plainSelectionReason } from "@/lib/format";
 import { splitDashboardWindow } from "@/lib/tab-window";
-import { ConsistencyBar, DotList, ProbBar, SectionHead, Sparkbars, Stat, TeamBadge, VerdictPill } from "@/components/ui";
+import { ConsistencyBar, DotList, ProbBar, SectionHead, Sparkbars, Stat, TeamBadge, TopMarketPanel, VerdictPill } from "@/components/ui";
 
 type Tab = "props" | "games";
 
@@ -18,7 +18,12 @@ function StatusStrip({ board, refresh, pending }: { board: BasketballBoard; refr
         {board.live ? "Live feed connected" : "Showing snapshot"}
       </span>
       <span className="text-[12px] leading-relaxed text-[var(--faint)]">
-        Games &amp; stats fetched {formatTimeIST(board.fetchedAt)} · ratings through {board.ratingsThrough}
+        {board.refresh?.status === "failed"
+          ? `Provider unavailable · ${board.refresh.lastSuccessAt ? `last successful update ${formatTimeIST(board.refresh.lastSuccessAt)}` : "no successful update yet"}`
+          : board.refresh?.status === "partial"
+            ? `Some providers delayed · ${board.refresh.lastSuccessAt ? `last successful update ${formatTimeIST(board.refresh.lastSuccessAt)}` : "no successful update yet"}`
+            : `Games & stats updated ${formatTimeIST(board.refresh?.lastSuccessAt ?? board.fetchedAt)}`}{" "}
+        · ratings through {board.ratingsThrough}
       </span>
       <button type="button" className="btn ml-auto" onClick={refresh} disabled={pending}>
         <RefreshCw size={14} className={pending ? "animate-spin" : ""} />
@@ -37,7 +42,11 @@ function PropRow({ p }: { p: PropPick }) {
           <span className="text-[13.5px] font-semibold text-[var(--heading)]">
             {p.side === "over" ? "Over" : "Under"} {p.line} {p.statLabel}
           </span>
-          <VerdictPill verdict={p.verdict} small />
+          {p.marketVerified ? (
+            <VerdictPill verdict={p.verdict} small />
+          ) : (
+            <span className="pill pill-neutral" style={{ fontSize: 10, padding: "2px 7px" }}>Projection only</span>
+          )}
           {(p.gapLift ?? 0) >= 0.02 ? (
             <span className="mono rounded-[4px] border border-[var(--accent)]/30 bg-[var(--accent)]/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-[var(--accent)]">
               usage gap +{Math.round((p.gapLift ?? 0) * 100)}% chance
@@ -45,15 +54,29 @@ function PropRow({ p }: { p: PropPick }) {
           ) : null}
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-[var(--faint)]">
+          {p.marketVerified && p.decimalOdds != null ? (
+            <span className="text-[var(--accent)]">
+              Verified {p.bookmaker ?? "bookmaker"} · {p.decimalOdds.toFixed(2)} decimal · fresh · {p.source ?? "PropLine"}
+              {p.quoteTimestamp ? ` · updated ${formatTimeIST(p.quoteTimestamp)}` : ""}
+            </span>
+          ) : null}
           <span>
             Season hit <span className="mono text-[var(--ink)]">{pct(p.hitSeason.rate)}</span> <span className="text-[var(--faint)]">({p.hitSeason.hits}/{p.hitSeason.n} tracked)</span>
           </span>
+          {p.hitPrev ? (
+            <span className="text-[var(--faint)]">
+              · Last season <span className="mono text-[var(--ink)]">{pct(p.hitPrev.rate)}</span> ({p.hitPrev.hits}/{p.hitPrev.n})
+            </span>
+          ) : null}
           <ConsistencyBar value={p.consistency} />
           {hit ? <span className="text-[var(--faint)]">· {hit}</span> : <span className="text-[var(--faint)]">· Not enough history yet to grade this one</span>}
           {p.hitWithout ? (
             <span className="text-[var(--accent)]">· Hit {p.hitWithout.hits}/{p.hitWithout.n} ({pct(p.hitWithout.rate)}) when a key teammate sat</span>
           ) : null}
         </div>
+        <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--muted)]">
+          {plainPropReason(p)}
+        </p>
       </div>
       <div className="ml-auto text-right">
         <div className="mono text-[16px] font-bold leading-none text-[var(--heading)]">{pct(p.prob)}</div>
@@ -78,10 +101,23 @@ function PlayerCard({ player, open, onToggle }: { player: BballPlayer; open: boo
           <div className="mt-0.5 text-[12px] text-[var(--faint)]">
             {player.team} vs {player.opp} · {player.min.toFixed(1)} min/g · {player.ppg.toFixed(1)} pts · {player.rpg.toFixed(1)} reb · {player.apg.toFixed(1)} ast
           </div>
+          {player.projection ? (
+            <div className="mt-1 text-[11.5px] text-[var(--muted)]">
+              {player.projection.statusLabel} · {player.projection.pts.toFixed(1)} pts / {player.projection.reb.toFixed(1)} reb / {player.projection.ast.toFixed(1)} ast · {player.projection.pra.toFixed(1)} PRA
+            </div>
+          ) : null}
+          {top ? (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:hidden">
+              {top.marketVerified ? <VerdictPill verdict={top.verdict} small /> : <span className="pill pill-neutral" style={{ fontSize: 10, padding: "2px 7px" }}>Projection only</span>}
+              <span className="mono text-[11.5px] font-semibold text-[var(--ink)]">
+                {top.side === "over" ? "O" : "U"}{top.line} {top.statLabel} · {pct(top.prob)}
+              </span>
+            </div>
+          ) : null}
         </div>
         {top ? (
           <div className="hidden text-right sm:block">
-            <VerdictPill verdict={top.verdict} small />
+            {top.marketVerified ? <VerdictPill verdict={top.verdict} small /> : <span className="pill pill-neutral" style={{ fontSize: 10, padding: "2px 7px" }}>Projection only</span>}
             <div className="mono mt-1 text-[13px] font-semibold text-[var(--ink)]">
               {top.side === "over" ? "O" : "U"}{top.line} {top.statLabel} · {pct(top.prob)}
             </div>
@@ -106,6 +142,11 @@ function PlayerCard({ player, open, onToggle }: { player: BballPlayer; open: boo
             </div>
             <div>
               <div className="label mb-2">Why we like this pick</div>
+              {top && !top.marketVerified ? (
+                <div className="mb-3 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-3 py-2 text-[12px] text-[var(--amber)]">
+                  Model projection only — no verified bookmaker line or price is available for this player market, so this is not a bet recommendation.
+                </div>
+              ) : null}
               <DotList items={player.dots.length ? player.dots : ["No standout signals — the numbers look ordinary tonight."]} />
               {player.availability && (
                 <div className="mt-3 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-3 py-2 text-[12px] text-[var(--amber)]">
@@ -142,37 +183,52 @@ function PlayerCard({ player, open, onToggle }: { player: BballPlayer; open: boo
   );
 }
 
-function GameCard({ game, open, onToggle }: { game: BballGame; open: boolean; onToggle: () => void }) {
+export function GameCard({ game, open, onToggle, updatedAt, players = [] }: { game: BballGame; open: boolean; onToggle: () => void; updatedAt?: string | null; players?: BballPlayer[] }) {
   const homePct = game.homeWin;
   const tips = game.topPicks.filter((s) => s.verdict !== "avoid").slice(0, 5);
+  const detail = game.cardDetail;
+  const marketRows = (detail?.markets ?? game.markets).slice(0, 12);
+  const propPlayers = players
+    .map((p) => ({ name: p.name, team: p.team, props: p.allProps.filter((x) => x.verdict !== "avoid").slice(0, 4) }))
+    .filter((p) => p.props.length);
+  const statusLabel = game.statusState === "in" ? "LIVE" : game.statusState === "post" ? "Final" : "Scheduled";
   return (
     <article className="card overflow-hidden">
-      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full flex-wrap items-center gap-3 p-4 text-left hover:bg-white/[0.03]">
-        <div className="mono w-[104px] shrink-0 text-[11.5px] leading-tight text-[var(--faint)]">{formatKickoff(game.kickoff)}</div>
-        <div className="min-w-0 flex-1 space-y-1.5">
-          {[
-            { t: game.home, pred: game.predHome, win: homePct },
-            { t: game.away, pred: game.predAway, win: 1 - homePct },
-          ].map(({ t, pred, win }) => (
-            <div key={t.abbr} className="flex items-center gap-2.5">
-              <TeamBadge abbr={t.abbr} size={22} />
-              <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-[var(--heading)]">{t.name}</span>
-              <span className={`mono text-[13px] font-bold ${win >= 0.5 ? "text-[var(--accent)]" : "text-[var(--faint)]"}`}>{pct(win)}</span>
-              <span className="mono w-11 text-right text-[13px] text-[var(--ink)]">{pred.toFixed(1)}</span>
-            </div>
-          ))}
+      <button type="button" onClick={onToggle} aria-expanded={open} className="block w-full p-4 text-left hover:bg-white/[0.03]">
+        <div className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] uppercase tracking-[0.08em]">
+          <span className="label">NBA</span>
+          <span className={game.statusState === "in" ? "font-semibold text-[var(--red)]" : "text-[var(--faint)]"}>{statusLabel}</span>
         </div>
-        <div className="hidden w-40 sm:block">
-          <ProbBar
-            parts={[
-              { label: game.away.abbr, value: 1 - homePct, color: "var(--blue)" },
-              { label: game.home.abbr, value: homePct, color: "var(--accent)" },
-            ]}
-            height={6}
-          />
-          <div className="mono mt-1 text-[10.5px] text-[var(--faint)]">proj {game.predTotal.toFixed(1)} total</div>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="mono w-full text-[11.5px] leading-tight text-[var(--faint)] sm:w-[104px] sm:shrink-0">{formatKickoff(game.kickoff)}</div>
+          <div className="min-w-0 flex-1 space-y-1.5">
+            {[
+              { t: game.home, pred: game.predHome, win: homePct },
+              { t: game.away, pred: game.predAway, win: 1 - homePct },
+            ].map(({ t, pred, win }) => (
+              <div key={t.abbr} className="flex items-center gap-2.5">
+                <TeamBadge abbr={t.abbr} size={22} />
+                <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-[var(--heading)]">{t.name}</span>
+                <span className={`mono text-[13px] font-bold ${win >= 0.5 ? "text-[var(--accent)]" : "text-[var(--faint)]"}`}>{pct(win)}</span>
+                <span className="mono w-11 text-right text-[13px] text-[var(--ink)]">{pred.toFixed(1)}</span>
+              </div>
+            ))}
+          </div>
+          <div className="hidden w-40 sm:block">
+            <ProbBar
+              parts={[
+                { label: game.away.abbr, value: 1 - homePct, color: "var(--blue)" },
+                { label: game.home.abbr, value: homePct, color: "var(--accent)" },
+              ]}
+              height={6}
+            />
+            <div className="mono mt-1 text-[10.5px] text-[var(--faint)]">proj {game.predTotal.toFixed(1)} total</div>
+          </div>
+          <ChevronDown size={16} className={`shrink-0 text-[var(--faint)] transition-transform ${open ? "rotate-180" : ""}`} />
         </div>
-        <ChevronDown size={16} className={`shrink-0 text-[var(--faint)] transition-transform ${open ? "rotate-180" : ""}`} />
+        <div className="mt-3">
+          <TopMarketPanel market={game.topMarket} />
+        </div>
       </button>
       {open ? (
         <div className="border-t border-white/[0.07] p-4">
@@ -200,6 +256,31 @@ function GameCard({ game, open, onToggle }: { game: BballGame; open: boolean; on
               <DotList tone="amber" items={game.risks.length ? game.risks : ["Nothing flagged for this game."]} />
             </div>
           </div>
+          {marketRows.length ? (
+            <div className="mt-4">
+              <div className="label mb-1.5">Market prices &amp; comparisons</div>
+              <div className="rounded-[4px] border border-white/[0.07]">
+                {marketRows.map((s: Selection) => (
+                  <div key={s.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 odd:bg-white/[0.022]">
+                    <span className="text-[12.5px] font-semibold text-[var(--heading)]">{s.label}</span>
+                    <span className="mono text-[12px] text-[var(--muted)]">{pct(s.prob)}</span>
+                    {s.odds != null ? (
+                      <span className="mono ml-auto text-[12px] text-[var(--ink)]">
+                        {s.odds.toFixed(2)} {s.american ? `(${s.american})` : ""}
+                        {s.bestOdds != null && s.bestOdds > s.odds + 0.005 ? (
+                          <span className="ml-1 text-[var(--accent)]">best {s.bestOdds.toFixed(2)}{s.bestProvider ? ` · ${s.bestProvider}` : ""}</span>
+                        ) : s.bestProvider ? (
+                          <span className="ml-1 text-[var(--faint)]">{s.bestProvider}</span>
+                        ) : null}
+                      </span>
+                    ) : (
+                      <span className="ml-auto text-[11px] text-[var(--faint)]">Projection only · no verified price</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
           <div className="mt-4">
             <div className="label mb-1.5">Game predictions</div>
             <div className="rounded-[4px] border border-white/[0.07]">
@@ -209,7 +290,25 @@ function GameCard({ game, open, onToggle }: { game: BballGame; open: boolean; on
                     <span className="text-[13.5px] font-semibold text-[var(--heading)]">{s.label}</span>
                     <VerdictPill verdict={s.verdict} small />
                     <span className="mono ml-auto text-[14px] font-bold text-[var(--heading)]">{pct(s.prob)}</span>
-                    {s.american ? <span className="mono text-[12px] text-[var(--ink)]">{s.american}</span> : <span className="text-[11px] text-[var(--faint)]">no price</span>}
+                    {s.american ? (
+                      <span className="mono text-[12px] text-[var(--ink)]">
+                        {s.odds !== null ? `${s.odds.toFixed(2)} ` : ""}
+                        <span className="text-[var(--faint)]">({s.american})</span>
+                        {s.bestOdds != null && s.bestOdds > (s.odds ?? 0) + 0.005 ? (
+                          <span className="ml-1 text-[var(--accent)]">best {s.bestOdds.toFixed(2)}{s.bestProvider ? ` · ${s.bestProvider}` : ""}</span>
+                        ) : s.bestProvider ? (
+                          <span className="ml-1 text-[var(--faint)]">{s.bestProvider}</span>
+                        ) : null}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-[var(--faint)]">no price</span>
+                    )}
+                    <p className="basis-full text-[11.5px] leading-relaxed text-[var(--muted)]">
+                      {plainSelectionReason({ label: s.label, prob: s.prob, odds: s.odds, implied: s.implied, edge: s.edge })}
+                      {s.hist?.seasons?.length ? (
+                        <span className="text-[var(--faint)]"> Season history · {formatSeasonHistory(s.hist.seasons)}</span>
+                      ) : null}
+                    </p>
                   </div>
                 ))
               ) : (
@@ -217,6 +316,24 @@ function GameCard({ game, open, onToggle }: { game: BballGame; open: boolean; on
               )}
             </div>
           </div>
+          {propPlayers.length ? (
+            <div className="mt-4">
+              <div className="label mb-1.5">Player props for this game</div>
+              <div className="rounded-[4px] border border-white/[0.07]">
+                {propPlayers.map((p) => (
+                  <div key={`${p.team}-${p.name}`}>
+                    <div className="border-b border-white/[0.05] bg-white/[0.025] px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--faint)]">
+                      {p.name} · {p.team}
+                    </div>
+                    {p.props.map((x) => <PropRow key={x.key} p={x} />)}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {updatedAt ? (
+            <p className="mt-4 text-[11px] text-[var(--faint)]">Data updated {formatTimeIST(updatedAt)}</p>
+          ) : null}
         </div>
       ) : null}
     </article>
@@ -227,16 +344,20 @@ export default function BasketballBoard({
   initial,
   tabMode = "all",
   now,
+  embedded = false,
 }: {
   initial: BasketballBoard;
   tabMode?: "all" | "today" | "upcoming";
   now?: number;
+  embedded?: boolean;
 }) {
   const [board, setBoard] = useState(initial);
   const [tab, setTab] = useState<Tab>("props");
+  const [statusFilter, setStatusFilter] = useState<"all" | "pre" | "in" | "post">("all");
   const [openId, setOpenId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
   const [tick, setTick] = useState(0);
   const [mountedAt] = useState(() => Date.now());
   const [prevInitial, setPrevInitial] = useState(initial);
@@ -260,8 +381,18 @@ export default function BasketballBoard({
     try {
       const res = await fetch("/api/basketball?force=1", { cache: "no-store" });
       if (!res.ok) throw new Error("Live feed request failed");
-      setBoard(await res.json());
+      const next = (await res.json()) as BasketballBoard;
+      setBoard(next);
+      const status = next.refresh?.status ?? "success";
+      setFeedback(
+        status === "success"
+          ? { tone: "ok", text: "Updated successfully — showing the latest provider data." }
+          : status === "partial"
+            ? { tone: "warn", text: "Some providers refreshed. Showing the latest available data for the rest." }
+            : { tone: "warn", text: "Refresh failed. Previous data is being displayed." },
+      );
     } catch {
+      setFeedback({ tone: "warn", text: "Refresh failed. Showing the previous data." });
       setError("Could not reach the live feed. Showing the last snapshot — try again in a moment.");
     } finally {
       setPending(false);
@@ -280,6 +411,10 @@ export default function BasketballBoard({
   }, [board.games, tabMode, clock]);
 
   const visibleGameIds = useMemo(() => new Set(windowedGames.map((g) => g.id)), [windowedGames]);
+  const statusFilteredGames = useMemo(
+    () => windowedGames.filter((g) => statusFilter === "all" || g.statusState === statusFilter),
+    [windowedGames, statusFilter],
+  );
   const playerGame = useMemo(() => new Map(board.players.map((p) => [p.id, p.gameId])), [board.players]);
 
   const props = useMemo(
@@ -317,8 +452,20 @@ export default function BasketballBoard({
 
   return (
     <>
-      <StatusStrip board={board} refresh={refresh} pending={pending} />
-      {error && <div className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">{error}</div>}
+      {!embedded && <StatusStrip board={board} refresh={refresh} pending={pending} />}
+      {!embedded && feedback && (
+        <div
+          role="status"
+          className={`mb-5 rounded-[4px] border px-4 py-3 text-[13px] ${
+            feedback.tone === "ok"
+              ? "border-[var(--accent)]/30 bg-[var(--accent)]/[0.08] text-[var(--accent)]"
+              : "border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] text-[var(--amber)]"
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+      {!embedded && error && <div className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">{error}</div>}
 
       <div className="mb-7 flex flex-wrap items-center gap-3">
         <div className="flex gap-1.5">
@@ -409,12 +556,12 @@ export default function BasketballBoard({
           <SectionHead
             eyebrow="Game predictions"
             title={
-              windowedGames.length
+              statusFilteredGames.length
                 ? tabMode === "today"
-                  ? `${windowedGames.length} live or starting within 12 hours`
+                  ? `${statusFilteredGames.length} live or starting within 12 hours`
                   : tabMode === "upcoming"
-                    ? `${windowedGames.length} game${windowedGames.length === 1 ? "" : "s"} in 12–24 hours`
-                    : `${windowedGames.length} upcoming game${windowedGames.length === 1 ? "" : "s"}`
+                    ? `${statusFilteredGames.length} game${statusFilteredGames.length === 1 ? "" : "s"} in 12–24 hours`
+                    : `${statusFilteredGames.length} upcoming game${statusFilteredGames.length === 1 ? "" : "s"}`
                 : tabMode === "today"
                   ? "No live or imminent games"
                   : tabMode === "upcoming"
@@ -423,12 +570,25 @@ export default function BasketballBoard({
             }
             sub="Simulated games using team strength, with predicted scores and win chances. Open a game to see the picks and the reasoning."
           />
-          <div className="space-y-3">
-            {windowedGames.map((g) => (
-              <GameCard key={g.id} game={g} open={openId === g.id} onToggle={() => setOpenId(openId === g.id ? null : g.id)} />
+          <div className="mb-4 flex flex-wrap items-center gap-1.5">
+            {([
+              ["all", "All", windowedGames.length],
+              ["pre", "Pregame", windowedGames.filter((g) => g.statusState === "pre").length],
+              ["in", "Live", windowedGames.filter((g) => g.statusState === "in").length],
+              ["post", "Finished", windowedGames.filter((g) => g.statusState === "post").length],
+            ] as const).map(([id, label, n]) => (
+              <button key={id} type="button" onClick={() => setStatusFilter(id)} className={`chip ${statusFilter === id ? "chip-active" : ""}`} aria-pressed={statusFilter === id}>
+                {label}
+                <span className={`mono text-[10.5px] ${statusFilter === id ? "text-[var(--on-accent)]/70" : "text-[var(--faint)]"}`}>{n}</span>
+              </button>
             ))}
           </div>
-          {!windowedGames.length && (
+          <div className="space-y-3">
+            {statusFilteredGames.map((g) => (
+              <GameCard key={g.id} game={g} open={openId === g.id} onToggle={() => setOpenId(openId === g.id ? null : g.id)} updatedAt={board.fetchedAt} players={board.players.filter((p) => p.gameId === g.id)} />
+            ))}
+          </div>
+          {!statusFilteredGames.length && (
             <div className="card p-8 text-center">
               <p className="text-[15px] font-semibold text-[var(--heading)]">Nothing scheduled in this window</p>
               <p className="mx-auto mt-2 max-w-md text-[13px] leading-relaxed text-[var(--muted)]">

@@ -6,12 +6,14 @@ import { RefreshCw } from "lucide-react";
 import type { OverviewDashboard } from "@/lib/dashboard-window";
 import type { Fixture, FootballBoard } from "@/lib/football";
 import type { BasketballBoard, BballGame, PropPick } from "@/lib/basketball";
-import { formatKickoff, formatTimeIST, pct } from "@/lib/format";
+import { formatKickoff, formatTimeIST, pct, plainPropReason } from "@/lib/format";
 import { ProbBar, SectionHead, VerdictPill } from "@/components/ui";
-import type { Decision, Opportunity } from "@/lib/decision";
+import { DECISION_LABEL, type Decision, type Opportunity } from "@/lib/decision";
 import { fetchBoard } from "@/lib/fetch-board";
 import BoardPending from "./BoardPending";
 import { FinishedPanel } from "./DashboardTabs";
+import { FixtureCard } from "./FootballBoard";
+import { GameCard } from "./BasketballBoard";
 
 type TabKey = "finished" | "today" | "upcoming";
 
@@ -22,14 +24,14 @@ const TABS: { key: TabKey; label: string; hint: string }[] = [
 ];
 
 const DECISION_CLASS: Record<Decision, string> = {
-  BET: "pill pill-green",
-  LEAN: "pill pill-lean",
+  STRONG: "pill pill-green",
+  POTENTIAL: "pill pill-lean",
+  WATCHLIST: "pill pill-neutral",
   "NO BET": "pill pill-neutral",
 };
 
 function DecisionPill({ d }: { d: Decision }) {
-  const LABEL: Record<Decision, string> = { BET: "Good pick", LEAN: "Worth a look", "NO BET": "Pass" };
-  return <span className={DECISION_CLASS[d]}>{LABEL[d]}</span>;
+  return <span className={DECISION_CLASS[d]}>{DECISION_LABEL[d]}</span>;
 }
 
 function OpportunityCard({ o }: { o: Opportunity }) {
@@ -106,8 +108,9 @@ function Dashboard({ opportunities, football, basketball, stale, models }: {
   stale: boolean;
   models: { football: string; basketball: string };
 }) {
-  const bettable = opportunities.filter((o) => o.decision === "BET");
-  const leans = opportunities.filter((o) => o.decision === "LEAN");
+  const bettable = opportunities.filter((o) => o.decision === "STRONG");
+  const leans = opportunities.filter((o) => o.decision === "POTENTIAL");
+  const watchlist = opportunities.filter((o) => o.decision === "WATCHLIST");
   const [statusOpen, setStatusOpen] = useState(false);
 
   return (
@@ -121,12 +124,20 @@ function Dashboard({ opportunities, football, basketball, stale, models }: {
         {opportunities.length === 0 ? (
           <p className="card-soft p-5 text-[13px] text-[var(--muted)]">No selections available yet. Live feeds may still be loading — refresh in a moment.</p>
         ) : bettable.length + leans.length === 0 ? (
-          <p className="card-soft p-5 text-[13px] text-[var(--amber)]">No pick is worth backing right now. The available odds do not give enough reward for the risk. That is a decision, not a failure.</p>
+          <p className="card-soft p-5 text-[13px] text-[var(--amber)]">No strong or potential opportunity meets GreenLight&apos;s requirements right now. The available prices do not give enough reward for the risk after accounting for uncertainty. That is a decision, not a failure.</p>
         ) : (
           <div className="grid gap-4">
             {[...bettable, ...leans].slice(0, 6).map((o) => <OpportunityCard key={o.id} o={o} />)}
           </div>
         )}
+        {watchlist.length > 0 ? (
+          <div className="mt-4">
+            <div className="label !text-[10px]">Watchlist · not recommendations</div>
+            <div className="mt-2 grid gap-4">
+              {watchlist.slice(0, 4).map((o) => <OpportunityCard key={o.id} o={o} />)}
+            </div>
+          </div>
+        ) : null}
       </section>
 
       <details className="group mt-12 rounded-[4px] border border-white/[0.07] bg-white/[0.015]" aria-label="Data and model status">
@@ -161,98 +172,63 @@ function Dashboard({ opportunities, football, basketball, stale, models }: {
   );
 }
 
-function LeagueRows({ fixtures }: { fixtures: Fixture[] }) {
-  const grouped = new Map<string, Fixture[]>();
-  for (const fx of fixtures) {
-    const list = grouped.get(fx.leagueShort) ?? [];
-    if (list.length < 2) list.push(fx);
-    grouped.set(fx.leagueShort, list);
-  }
-  const rows = [...grouped.values()].flat().slice(0, 6);
+function LeagueRows({
+  fixtures,
+  openId,
+  onToggle,
+  updatedAt,
+}: {
+  fixtures: Fixture[];
+  openId: string | null;
+  onToggle: (id: string) => void;
+  updatedAt?: string | null;
+}) {
+  const rows = fixtures.slice(0, 6);
   if (rows.length === 0) {
     return <p className="card-soft p-4 text-[13px] text-[var(--muted)]">No football fixtures in this window. Check back closer to kick-off.</p>;
   }
+  const groups = new Map<string, Fixture[]>();
+  for (const fx of rows) {
+    const key = fx.leagueShort || fx.leagueName || "Other";
+    const list = groups.get(key);
+    if (list) list.push(fx);
+    else groups.set(key, [fx]);
+  }
   return (
-    <div className="card divide-y divide-white/[0.06]">
-      {rows.map((fx) => {
-        const pick = fx.topPicks[0] ?? null;
-        const h = pick?.hist ?? null;
-        return (
-          <div key={fx.id} className="p-4 sm:p-5">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="label">{fx.leagueShort}</span>
-              <span className="mono text-[11.5px] text-[var(--muted)]">{formatKickoff(fx.kickoff)}</span>
-            </div>
-            <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <div className="text-[14.5px] font-semibold text-[var(--heading)]">
-                {fx.home.short} <span className="text-[var(--faint)]">vs</span> {fx.away.short}
-              </div>
-              {pick ? (
-                <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-                  <span className="font-semibold text-[var(--ink)]">{pick.label}</span>
-                  <span className="mono text-[var(--accent)]">{pct(pick.prob)}</span>
-                  <VerdictPill verdict={pick.verdict} small />
-                </div>
-              ) : null}
-            </div>
-            <div className="mt-3">
-              <ProbBar
-                height={6}
-                parts={[
-                  { label: "Home", value: fx.headline.home, color: "var(--accent)" },
-                  { label: "Draw", value: fx.headline.draw, color: "var(--slate)" },
-                  { label: "Away", value: fx.headline.away, color: "var(--blue)" },
-                ]}
-              />
-            </div>
-            {pick && h ? (
-              <p className="mt-3 text-[12px] leading-relaxed text-[var(--ink)]">
-                <span className="mono text-[var(--heading)]">
-                  {h.hit}/{h.n} ({pct(h.rate)})
-                </span>{" "}
-                in this strength band across {h.seasons.length} season{h.seasons.length === 1 ? "" : "s"}.
-              </p>
-            ) : null}
-            {fx.dots[0] ? <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--muted)]">{fx.dots[0]}</p> : null}
+    <div className="grid gap-5">
+      {[...groups.entries()].map(([league, list]) => (
+        <section key={league} aria-label={league}>
+          <div className="label mb-2 text-[var(--faint)]">{league}</div>
+          <div className="grid gap-3">
+            {list.map((fx) => (
+              <FixtureCard key={fx.id} fx={fx} open={openId === `f:${fx.id}`} onToggle={() => onToggle(`f:${fx.id}`)} updatedAt={updatedAt} />
+            ))}
           </div>
-        );
-      })}
+        </section>
+      ))}
     </div>
   );
 }
 
-function GameRows({ games }: { games: BballGame[] }) {
-  if (games.length === 0) {
+function GameRows({
+  games,
+  openId,
+  onToggle,
+  updatedAt,
+}: {
+  games: BballGame[];
+  openId: string | null;
+  onToggle: (id: string) => void;
+  updatedAt?: string | null;
+}) {
+  const rows = games.slice(0, 6);
+  if (rows.length === 0) {
     return <p className="card-soft p-4 text-[13px] text-[var(--muted)]">No basketball games in this window. Check back closer to tip-off.</p>;
   }
   return (
-    <div className="card divide-y divide-white/[0.06]">
-      {games.slice(0, 6).map((g) => (
-        <div key={g.id} className="p-4 sm:p-5">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="label">NBA</span>
-            <span className="mono text-[11.5px] text-[var(--muted)]">{formatKickoff(g.kickoff)}</span>
-          </div>
-          <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <div className="text-[14.5px] font-semibold text-[var(--heading)]">
-              {g.away.short} <span className="text-[var(--faint)]">at</span> {g.home.short}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-              <span className="font-semibold text-[var(--ink)]">{g.home.short} win {pct(g.homeWin)}</span>
-              <span className="mono text-[var(--muted)]">proj {Math.round(g.predAway)}–{Math.round(g.predHome)}</span>
-            </div>
-          </div>
-          <div className="mt-3">
-            <ProbBar
-              height={6}
-              parts={[
-                { label: g.away.short, value: 1 - g.homeWin, color: "var(--blue)" },
-                { label: g.home.short, value: g.homeWin, color: "var(--accent)" },
-              ]}
-            />
-          </div>
-          {g.dots[0] ? <p className="mt-2 text-[12px] leading-relaxed text-[var(--muted)]">{g.dots[0]}</p> : null}
-        </div>
+    <div className="grid gap-3">
+      {rows.map((g) => (
+        <GameCard key={g.id} game={g} open={openId === `b:${g.id}`} onToggle={() => onToggle(`b:${g.id}`)} updatedAt={updatedAt} />
       ))}
     </div>
   );
@@ -279,11 +255,15 @@ function PropRows({ picks }: { picks: PropPick[] }) {
                 {p.side === "over" ? "Over" : "Under"} {p.line} {p.statLabel}
               </span>
               <span className="mono text-[var(--accent)]">{pct(p.prob)}</span>
-              <VerdictPill verdict={p.verdict} small />
+              {p.marketVerified ? (
+                <VerdictPill verdict={p.verdict} small />
+              ) : (
+                <span className="pill pill-neutral" style={{ fontSize: 10, padding: "2px 7px" }}>Projection only</span>
+              )}
             </div>
           </div>
           <p className="mt-2.5 text-[12px] leading-relaxed text-[var(--ink)]">
-            Went over this mark in{" "}
+            Went {p.side} this mark in{" "}
             <span className="mono text-[var(--heading)]">
               {p.hitSeason.hits}/{p.hitSeason.n} ({pct(p.hitSeason.rate)})
             </span>{" "}
@@ -298,9 +278,18 @@ function PropRows({ picks }: { picks: PropPick[] }) {
                 last season
               </>
             ) : null}
+            {p.hitLast10?.n ? (
+              <>
+                {" "}
+                · last 10:{" "}
+                <span className="mono text-[var(--heading)]">
+                  {p.hitLast10.hits}/{p.hitLast10.n} ({pct(p.hitLast10.rate)})
+                </span>
+              </>
+            ) : null}
             .
           </p>
-          {p.gapNote ? <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--muted)]">{p.gapNote}</p> : null}
+          <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--muted)]">{plainPropReason(p)}</p>
         </div>
       ))}
     </div>
@@ -323,7 +312,9 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const [openMatchId, setOpenMatchId] = useState<string | null>(null);
   const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({ finished: null, today: null, upcoming: null });
 
   const refresh = useCallback(async (force = false) => {
@@ -332,11 +323,22 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
     try {
       const next = await fetchBoard<OverviewDashboard>(`/api/overview${force ? "?force=1" : ""}`);
       setData(next);
+      const status = next.refresh?.status ?? "success";
+      if (force) {
+        setFeedback(
+          status === "success"
+            ? { tone: "ok", text: "Updated successfully — showing the latest provider data." }
+            : status === "partial"
+              ? { tone: "warn", text: "Some providers refreshed. Showing the latest available data for the rest." }
+              : { tone: "warn", text: "Refresh failed. Showing the previous data." },
+        );
+      }
       setAnnouncement(
         `Updated. ${next.counts.finished} finished, ${next.counts.today} live or within 12 hours, ${next.counts.upcoming} in 12 to 24 hours.`,
       );
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not update the overview");
+    } catch {
+      setFeedback({ tone: "warn", text: "Refresh failed. Showing the previous data." });
+      setError("Could not reach the live feed. Showing the last successful snapshot — try again in a moment.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -414,7 +416,13 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
             {refreshing ? "Updating…" : "Refresh"}
           </button>
           <span className="label !text-[10px] !tracking-[0.06em]" role="status" aria-live="polite">
-            {refreshing ? "Updating board…" : `Updated ${formatTimeIST(data.now)}`}
+            {refreshing
+              ? "Updating board…"
+              : data.refresh?.status === "failed"
+                ? `Provider unavailable · ${data.refresh?.lastSuccessAt ? `last update ${formatTimeIST(data.refresh.lastSuccessAt)}` : "no successful update yet"}`
+                : data.refresh?.status === "partial"
+                  ? `Some feeds delayed · ${data.refresh?.lastSuccessAt ? `last update ${formatTimeIST(data.refresh.lastSuccessAt)}` : "no successful update yet"}`
+                  : `Last updated ${formatTimeIST(data.refresh?.lastSuccessAt ?? data.now)}`}
           </span>
         </div>
       </div>
@@ -461,6 +469,18 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
         })}
       </div>
 
+      {feedback && (
+        <div
+          role="status"
+          className={`mb-5 rounded-[4px] border px-4 py-3 text-[13px] ${
+            feedback.tone === "ok"
+              ? "border-[var(--accent)]/30 bg-[var(--accent)]/[0.08] text-[var(--accent)]"
+              : "border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] text-[var(--amber)]"
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
       {error && (
         <div className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">
           {error}
@@ -499,7 +519,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
                 }
               />
               {footballBoard ? (
-                <LeagueRows fixtures={fToday} />
+                <LeagueRows fixtures={fToday} openId={openMatchId} onToggle={(id) => setOpenMatchId(openMatchId === id ? null : id)} updatedAt={footballBoard.fetchedAt} />
               ) : (
                 <p className="card-soft p-5 text-[13px] leading-relaxed text-[var(--amber)]">Live football data could not be loaded just now. Refresh this page to try again.</p>
               )}
@@ -522,7 +542,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
                 <p className="card-soft p-5 text-[13px] leading-relaxed text-[var(--amber)]">Live basketball data could not be loaded just now. Refresh this page to try again.</p>
               )}
               <div className="mt-6">
-                <GameRows games={bTodayGames} />
+                <GameRows games={bTodayGames} openId={openMatchId} onToggle={(id) => setOpenMatchId(openMatchId === id ? null : id)} updatedAt={basketballBoard?.fetchedAt} />
               </div>
             </section>
           </>
@@ -541,7 +561,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
                 }
               />
               {footballBoard ? (
-                <LeagueRows fixtures={fUpcoming} />
+                <LeagueRows fixtures={fUpcoming} openId={openMatchId} onToggle={(id) => setOpenMatchId(openMatchId === id ? null : id)} updatedAt={footballBoard.fetchedAt} />
               ) : (
                 <p className="card-soft p-5 text-[13px] leading-relaxed text-[var(--amber)]">Live football data could not be loaded just now. Refresh this page to try again.</p>
               )}
@@ -558,7 +578,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
                 }
               />
               {basketballBoard ? (
-                <GameRows games={bUpcomingGames} />
+                <GameRows games={bUpcomingGames} openId={openMatchId} onToggle={(id) => setOpenMatchId(openMatchId === id ? null : id)} updatedAt={basketballBoard.fetchedAt} />
               ) : (
                 <p className="card-soft p-5 text-[13px] leading-relaxed text-[var(--amber)]">Live basketball data could not be loaded just now. Refresh this page to try again.</p>
               )}

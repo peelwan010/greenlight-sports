@@ -20,6 +20,7 @@ import type { Opportunity } from "./decision";
 import { anyEspnStale } from "./espn";
 import { BASKETBALL_MODEL_VERSION, FOOTBALL_MODEL_VERSION } from "./ledger";
 import { loadSettings, type ModelSettings } from "./model-settings";
+import { combineRefresh, type BoardRefresh } from "./refresh";
 
 export interface DashboardCounts {
   finished: number;
@@ -96,6 +97,7 @@ export interface OverviewDashboard {
   counts: DashboardCounts;
   stale: boolean;
   models: { football: string; basketball: string };
+  refresh?: BoardRefresh;
 }
 
 export async function buildFootballDashboard(board: FootballBoard, now: Date, db?: D1Like | null): Promise<FootballDashboard> {
@@ -251,6 +253,7 @@ export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean;
       },
       stale: anyEspnStale(),
       models: { football: FOOTBALL_MODEL_VERSION, basketball: BASKETBALL_MODEL_VERSION },
+      refresh: combineRefresh([footballBoard?.refresh, basketballBoard?.refresh], now),
     },
     footballBoard,
     basketballBoard,

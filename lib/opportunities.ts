@@ -1,6 +1,6 @@
 import type { FootballBoard, Selection } from "./football";
 import type { BasketballBoard, BballGame, PropPick } from "./basketball";
-import { evaluateOpportunity, rankOpportunities, type Opportunity, type Reliability } from "./decision";
+import { evaluateOpportunity, rankOpportunities, TOP_MARKET_LABEL, type Opportunity, type Reliability, type TopMarket, type TopMarketStatus } from "./decision";
 import { fairOdds } from "./odds";
 
 const FOOTBALL_MAIN_GROUPS = new Set(["Match result", "Total goals", "Both teams to score", "Handicap", "Double chance"]);
@@ -16,17 +16,21 @@ function footballReliability(s: Selection): Reliability {
   if (FOOTBALL_WEAK.has(s.key)) {
     return { level: "weak", label: "goals model, checked on past matches", n, hitRate: rate };
   }
+  if (n !== null && n >= 50 && FOOTBALL_MAIN_GROUPS.has(s.group)) {
+    return { level: "weak", label: "market checked on past matches", n, hitRate: rate };
+  }
   return { level: "untested", label: "no past-results record yet", n, hitRate: rate };
 }
 
-function footballOpp(board: FootballBoard, fixture: FootballBoard["fixtures"][number], s: Selection): Opportunity {
+function footballOpp(board: FootballBoard, fixture: FootballBoard["fixtures"][number], s: Selection, now: Date): Opportunity {
   const hasRatings = !fixture.home.missing && !fixture.away.missing;
   const flags: string[] = [];
-  if (!FOOTBALL_VALIDATED.has(s.key) && !FOOTBALL_WEAK.has(s.key)) flags.push("untested-market");
+  if (footballReliability(s).level === "untested") flags.push("untested-market");
   if (!hasRatings) flags.push("missing-ratings");
+  const timestamp = board.fetchedAt ?? null;
   const quote = s.bestOdds !== null
-    ? { best: s.bestOdds, american: s.bestAmerican, provider: s.bestProvider, opening: s.openingOdds, bookCount: s.bookCount }
-    : (s.odds !== null ? { best: s.odds, american: s.american, provider: null, opening: s.openingOdds } : null);
+    ? { best: s.bestOdds, american: s.bestAmerican, provider: s.bestProvider, original: s.bestOriginal, noVigProb: s.bestNoVigProb, timestamp, opening: s.openingOdds, bookCount: s.bookCount }
+    : (s.odds !== null ? { best: s.odds, american: s.american, provider: null, original: null, noVigProb: null, timestamp, opening: s.openingOdds } : null);
   const dataQuality = hasRatings ? 1 : 0.6;
   return evaluateOpportunity({
     id: `fb:${fixture.id}:${s.key}`,
@@ -42,7 +46,7 @@ function footballOpp(board: FootballBoard, fixture: FootballBoard["fixtures"][nu
     reliability: footballReliability(s),
     dataQuality,
     flags,
-  });
+  }, now);
 }
 
 function basketballMarketOpp(
@@ -51,10 +55,12 @@ function basketballMarketOpp(
   reliability: Reliability,
   flags: string[] = [],
   dataQuality = 1,
+  timestamp: string | null = null,
+  now: Date = new Date(),
 ): Opportunity {
   const quote = s.bestOdds !== null
-    ? { best: s.bestOdds, american: s.bestAmerican, provider: s.bestProvider, opening: s.openingOdds, bookCount: s.bookCount }
-    : (s.odds !== null ? { best: s.odds, american: s.american, provider: null, opening: s.openingOdds } : null);
+    ? { best: s.bestOdds, american: s.bestAmerican, provider: s.bestProvider, original: s.bestOriginal, noVigProb: s.bestNoVigProb, timestamp, opening: s.openingOdds, bookCount: s.bookCount }
+    : (s.odds !== null ? { best: s.odds, american: s.american, provider: null, original: null, noVigProb: null, timestamp, opening: s.openingOdds } : null);
   return evaluateOpportunity({
     id: `bb:${game.id}:${s.key}`,
     sport: "basketball",
@@ -69,16 +75,28 @@ function basketballMarketOpp(
     reliability,
     dataQuality,
     flags,
-  });
+  }, now);
 }
 
 const PROP_BACKTEST_N: Record<string, number> = { pts: 25705, reb: 20564, ast: 20564, pra: 20564, tpm: 20564 };
 
-function propOpp(board: BasketballBoard, pick: PropPick, index: number): Opportunity {
+function propOpp(board: BasketballBoard, pick: PropPick, index: number, now: Date): Opportunity {
   const playerName = pick.playerName ?? board.players.find((p) => p.id === pick.playerId)?.name ?? "Player";
   const team = pick.team ?? "";
   const opp = pick.opp ?? "";
-  const flags = ["gap-unvalidated", "no-odds"];
+  const quoteTimestamp = pick.quoteTimestamp ?? null;
+  const quoteAge = quoteTimestamp ? now.getTime() - Date.parse(quoteTimestamp) : NaN;
+  const freshVerified =
+    pick.marketVerified === true &&
+    pick.decimalOdds !== null &&
+    pick.decimalOdds !== undefined &&
+    pick.decimalOdds > 1 &&
+    Boolean(pick.bookmaker) &&
+    Number.isFinite(quoteAge) &&
+    quoteAge >= 0 &&
+    quoteAge <= 30 * 60_000;
+  const flags: string[] = [];
+  if (!freshVerified) flags.push("no-odds");
   if (pick.gapApplied || pick.gapLift) flags.push("gap-unvalidated");
   const n = PROP_BACKTEST_N[pick.stat] ?? null;
   return evaluateOpportunity({
@@ -92,13 +110,121 @@ function propOpp(board: BasketballBoard, pick: PropPick, index: number): Opportu
     selection: `${playerName} ${pick.side} ${pick.line} ${pick.statLabel}`,
     rawProb: pick.prob,
     calibratedProb: pick.calibratedProb,
-    quote: null,
+    quote: freshVerified
+      ? {
+          best: pick.decimalOdds!,
+          american: null,
+          provider: pick.bookmaker ?? pick.source ?? null,
+          original: null,
+          noVigProb: null,
+          timestamp: quoteTimestamp,
+        }
+      : null,
     reliability: { level: "weak", label: "checked on past player games", n, hitRate: null },
     dataQuality: 0.8,
     flags,
     injuryStatus: null,
     gapLift: pick.gapLift ?? null,
-  });
+  }, now);
+}
+
+function topMarketFrom(
+  opps: Opportunity[],
+  options: {
+    hasMarketData: boolean;
+    modelOnly?: { group: string; selection: string; modelProb: number } | null;
+    histories?: Record<string, { season: string; hits: number; n: number; rate: number }[]>;
+  },
+): TopMarket {
+  const ranked = rankOpportunities(opps);
+  const best = ranked[0];
+  if (!options.hasMarketData || !best || best.odds === null) {
+    const selection = options.modelOnly?.selection ?? best?.selection ?? "No priced selection";
+    return {
+      group: options.modelOnly?.group ?? best?.market ?? "Match result",
+      selection,
+      modelProb: options.modelOnly?.modelProb ?? best?.calibratedProb ?? 0,
+      decision: null,
+      status: "MARKET_DATA_UNAVAILABLE",
+      statusLabel: TOP_MARKET_LABEL.MARKET_DATA_UNAVAILABLE,
+      reason: "No verified bookmaker price is available for this match, so no recommendation can be made. The model view is shown for analysis only.",
+      odds: null,
+      provider: null,
+      quoteTimestamp: null,
+      seasons: options.histories?.[selection] ?? [],
+    };
+  }
+  const status: TopMarketStatus =
+    best.decision === "STRONG" ? "BEST_BET"
+      : best.decision === "POTENTIAL" ? "POTENTIAL"
+        : best.decision === "WATCHLIST" ? "WATCHLIST"
+          : "NO_QUALIFYING";
+  const reason =
+    status === "BEST_BET" ? "Fresh verified price, positive edge after uncertainty, and a checked track record."
+      : status === "POTENTIAL" ? "Fresh verified price and a positive cautious edge, but not strong enough to be a best bet."
+        : status === "WATCHLIST" ? "Positive value against a verified price, but the edge is too small or too uncertain to act on."
+          : (best.risks[0] ?? "No selection passes the recommendation checks at the available prices.");
+  return {
+    group: best.market,
+    selection: best.selection,
+    modelProb: best.calibratedProb,
+    decision: best.decision === "STRONG" || best.decision === "POTENTIAL" ? best.decision : null,
+    status,
+    statusLabel: TOP_MARKET_LABEL[status],
+    reason,
+    odds: best.odds,
+    provider: best.provider,
+    quoteTimestamp: best.quoteTimestamp,
+    seasons: options.histories?.[best.selection] ?? [],
+  };
+}
+
+/** The strongest pre-match selection that passes the same checks as the main opportunity list. */
+export function bestFootballTopMarket(board: FootballBoard, fixture: FootballBoard["fixtures"][number], now: Date = new Date()): TopMarket | null {
+  if (fixture.statusState !== "pre" || fixture.predictionSupported === false) return null;
+  const main = fixture.markets.filter((s) => s.verdict !== "avoid" && FOOTBALL_MAIN_GROUPS.has(s.group));
+  const priced = main.filter((s) => s.odds !== null);
+  const list = priced.map((s) => footballOpp(board, fixture, s, now));
+  const modelBest = [...main].sort((a, b) => b.calibratedProb - a.calibratedProb)[0];
+  const histories: Record<string, { season: string; hits: number; n: number; rate: number }[]> = {};
+  for (const s of main) {
+    if (s.hist?.seasons?.length) histories[s.label] = s.hist.seasons;
+  }
+  if (!priced.length) {
+    return topMarketFrom(list, {
+      hasMarketData: false,
+      modelOnly: modelBest ? { group: modelBest.group, selection: modelBest.label, modelProb: modelBest.calibratedProb } : null,
+      histories,
+    });
+  }
+  return topMarketFrom(list, { hasMarketData: true, histories });
+}
+
+function basketballReliability(group: string): Reliability {
+  if (group === "Moneyline") {
+    return { level: "weak", label: "team rating model, checked on past NBA games", n: 830, hitRate: 0.6578 };
+  }
+  return { level: "weak", label: "team rating model, checked on past NBA games", n: 830, hitRate: null };
+}
+
+export function bestBasketballTopMarket(board: BasketballBoard, game: BballGame, now: Date = new Date()): TopMarket | null {
+  if (game.statusState !== "pre") return null;
+  const main = game.markets.filter((s) => s.group === "Moneyline" || s.group === "Spread" || s.group === "Total");
+  const priced = main.filter((s) => s.odds !== null);
+  const list = priced.map((s) => basketballMarketOpp(game, s, basketballReliability(s.group), [], 1, board.fetchedAt ?? null, now));
+  const modelBest = [...main].sort((a, b) => b.calibratedProb - a.calibratedProb)[0];
+  const histories: Record<string, { season: string; hits: number; n: number; rate: number }[]> = {};
+  for (const s of main) {
+    if (s.hist?.seasons?.length) histories[s.label] = s.hist.seasons;
+  }
+  if (!priced.length) {
+    return topMarketFrom(list, {
+      hasMarketData: false,
+      modelOnly: modelBest ? { group: modelBest.group, selection: modelBest.label, modelProb: modelBest.calibratedProb } : null,
+      histories,
+    });
+  }
+  return topMarketFrom(list, { hasMarketData: true, histories });
 }
 
 export function buildOpportunities(args: { football: FootballBoard | null; basketball: BasketballBoard | null; now?: Date; horizonDays?: number }): Opportunity[] {
@@ -108,28 +234,29 @@ export function buildOpportunities(args: { football: FootballBoard | null; baske
 
   if (args.football) {
     for (const fx of args.football.fixtures) {
+      if (fx.statusState !== "pre") continue;
       const t = Date.parse(fx.kickoff);
-      if (Number.isFinite(t) && (t <= now.getTime() - 2 * 3600 * 1000 || t > now.getTime() + horizon)) continue;
+      if (!Number.isFinite(t) || t <= now.getTime() || t > now.getTime() + horizon) continue;
       for (const s of fx.markets) {
         if (!FOOTBALL_MAIN_GROUPS.has(s.group)) continue;
         if (s.odds === null) continue;
-        list.push(footballOpp(args.football, fx, s));
+        list.push(footballOpp(args.football, fx, s, now));
       }
     }
   }
 
   if (args.basketball) {
     for (const g of args.basketball.games) {
-      if (g.statusState === "post" || g.statusState === "in") continue;
+      if (g.statusState !== "pre") continue;
       const t = Date.parse(g.kickoff);
-      if (Number.isFinite(t) && (t < now.getTime() - 2 * 3600 * 1000 || t > now.getTime() + horizon)) continue;
+      if (!Number.isFinite(t) || t <= now.getTime() || t > now.getTime() + horizon) continue;
       for (const s of g.markets) {
         if ((s.group === "Moneyline" || s.group === "Spread" || s.group === "Total") && s.odds !== null) {
-          list.push(basketballMarketOpp(g, s, { level: "untested", label: "no past-results record yet", n: null, hitRate: null }, ["untested-market"]));
+          list.push(basketballMarketOpp(g, s, basketballReliability(s.group), [], 1, args.basketball.fetchedAt ?? null, now));
         }
       }
     }
-    for (const [i, p] of args.basketball.topPicks.slice(0, 12).entries()) list.push(propOpp(args.basketball, p, i));
+    for (const [i, p] of args.basketball.topPicks.slice(0, 12).entries()) list.push(propOpp(args.basketball, p, i, now));
   }
 
   return rankOpportunities(list);
@@ -169,8 +296,9 @@ export function buildWatchlist(args: { football: FootballBoard | null; basketbal
   const items: WatchItem[] = [];
   if (args.football) {
     for (const fx of args.football.fixtures) {
+      if (fx.statusState !== "pre") continue;
       const t = Date.parse(fx.kickoff);
-      if (Number.isFinite(t) && (t <= now.getTime() - 2 * 3600 * 1000 || t > now.getTime() + horizon)) continue;
+      if (!Number.isFinite(t) || t <= now.getTime() || t > now.getTime() + horizon) continue;
       for (const s of fx.markets) {
         if (!FOOTBALL_MAIN_GROUPS.has(s.group)) continue;
         const prob = s.calibratedProb;
@@ -215,9 +343,9 @@ export function buildWatchlist(args: { football: FootballBoard | null; basketbal
   }
   if (args.basketball) {
     for (const g of args.basketball.games) {
-      if (g.statusState === "post" || g.statusState === "in") continue;
+      if (g.statusState !== "pre") continue;
       const t = Date.parse(g.kickoff);
-      if (Number.isFinite(t) && (t < now.getTime() - 2 * 3600 * 1000 || t > now.getTime() + horizon)) continue;
+      if (!Number.isFinite(t) || t <= now.getTime() || t > now.getTime() + horizon) continue;
       for (const s of g.markets) {
         if (!(s.group === "Moneyline" || s.group === "Spread" || s.group === "Total")) continue;
         if (s.odds !== null) continue;
@@ -241,6 +369,9 @@ export function buildWatchlist(args: { football: FootballBoard | null; basketbal
     }
     for (const [i, p] of args.basketball.topPicks.slice(0, 12).entries()) {
       const playerName = p.playerName ?? args.basketball.players.find((pl) => pl.id === p.playerId)?.name ?? "Player";
+      const quoteFresh = p.marketVerified === true && p.decimalOdds != null && p.quoteTimestamp
+        ? Math.abs(now.getTime() - Date.parse(p.quoteTimestamp)) <= 30 * 60_000
+        : false;
       items.push({
         id: `propw:${p.playerId ?? playerName}:${p.stat}:${p.line}:${p.side}:${i}`,
         sport: "basketball",
@@ -252,9 +383,13 @@ export function buildWatchlist(args: { football: FootballBoard | null; basketbal
         selection: `${playerName} ${p.side} ${p.line} ${p.statLabel}`,
         modelProb: p.calibratedProb,
         fairOdds: fairOdds(p.calibratedProb),
-        reason: p.gapLift ? "Our minutes model expects more from him than usual; no odds attached" : "Our player projection is above the listed line; no odds attached",
-        suggestedLine: `Line ${p.line} ${p.side} ${p.statLabel}`,
-        status: watchStatus("", false, now),
+        reason: quoteFresh
+          ? `Verified ${p.bookmaker ?? p.source ?? "bookmaker"} price is available to compare`
+          : p.gapLift ? "Our minutes model expects more from him than usual; no verified odds attached" : "Our player projection is above the listed line; no verified odds attached",
+        suggestedLine: quoteFresh
+          ? `Line ${p.line} ${p.side} ${p.statLabel} · ${p.decimalOdds!.toFixed(2)} decimal`
+          : `Line ${p.line} ${p.side} ${p.statLabel}`,
+        status: watchStatus("", quoteFresh, now),
       });
     }
   }

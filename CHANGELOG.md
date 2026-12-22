@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-22 — Coverage, refresh reliability, card redesign and intelligence plan
+
+### Added
+- Shared PropLine daily request guard in D1 (`migrations/0009_provider_quota.sql`, `reserveProplineQuota` in `lib/propline.ts`): an atomic single-statement upsert prevents separate Worker instances and simultaneous requests from overshooting the 900/day safety limit, with a documented per-process fallback when D1 is unavailable.
+- Competition registry (`lib/competitions.ts`) with eight model leagues plus cup, continental and international competitions.
+- Shared football predictions across all provider-backed competitions: domestic cups reuse their country's league model, continental and international competitions use the pooled eight-league model, and teams are matched across leagues by ESPN identity. Unrated teams use an explicit fallback rating with lower evidence-quality labels; neutral venues, knockout ties and two-leg aggregate context from ESPN are shown without changing the existing league algorithms. Competitions with no provider (for example `por.taca_de_portugal`) remain unsupported.
+- Prominent "GreenLight's top market" panel on collapsed football and basketball cards, powered by the shared qualification rules and showing "No qualifying opportunity" when nothing qualifies.
+- Fixture search and Live / Upcoming / Finished filters on Football, while keeping competition grouping and kickoff ordering.
+- Quantitative Intelligence 2.0 framework document (`docs/QUANTITATIVE_INTELLIGENCE_2_0.md`).
+- Refresh feedback on boards: success, partial or failed, with the last successful update timestamp preserved.
+
+### Changed
+- Manual Refresh bypasses provider caches end to end; failed requests no longer advance the successful-update timestamp and failures without a cached snapshot are reported as failed.
+- Expanded match cards show decimal odds with best-price/provider comparisons, plus neutral-venue, knockout/90-minute and evidence-quality labels when they apply.
+- Visual pass to dark navy carbon tokens, lime accent, 12px cards and 4px controls with consistent contrast.
+
 ## 2026-12-21 — Live freshness, bookmaker independence and rolling model record
 
 ### Added
