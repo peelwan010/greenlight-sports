@@ -59,7 +59,9 @@ function present(res, extra = {}) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
+let debugError = "";
 async function fetchOrigin(request, env, page = false) {
+  debugError = "";
   const headers = new Headers(request.headers);
   headers.delete("host");
   const retryable = request.method === "GET" || request.method === "HEAD";
@@ -74,8 +76,13 @@ async function fetchOrigin(request, env, page = false) {
       if (request.method !== "GET" && request.method !== "HEAD") init.body = request.body;
       const r = await env.GREENLIGHT.fetch(new Request(request.url, { ...init, signal: controller.signal }));
       if (r.status < 500) return r;
-      try { await r.arrayBuffer(); } catch {}
-    } catch {
+      try {
+        debugError = r.status + " " + (await r.text()).slice(0, 500);
+      } catch {
+        debugError = String(r.status);
+      }
+    } catch (e) {
+      debugError = e instanceof Error ? e.message : String(e);
       // Timeout or network failure: retry for idempotent requests.
     } finally {
       clearTimeout(timer);
@@ -198,7 +205,7 @@ const worker = {
       }
     }
     if (page) return retryPage();
-    return new Response("Upstream temporarily unavailable", { status: 503, headers: { "retry-after": "2" } });
+    return new Response("Upstream temporarily unavailable :: " + debugError, { status: 503, headers: { "retry-after": "2" } });
   },
 };
 
