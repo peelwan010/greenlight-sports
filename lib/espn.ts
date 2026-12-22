@@ -52,10 +52,32 @@ export function anyEspnStale(): boolean {
   return staleSince.size > 0;
 }
 
+const ESPN_HEADERS = {
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  Accept: "application/json",
+};
+
+/** Run async work with a fixed concurrency limit, preserving input order. */
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 function providerKey(url: string): string {
   try {
     const u = new URL(url);
-    return `${u.host}${u.pathname.split("/").slice(0, 5).join("/")}`;
+    // Scope per sport/league/endpoint so one failing endpoint cannot open the breaker for every feed.
+    const parts = u.pathname.split("/").filter(Boolean);
+    const endpoint = parts.slice(0, 6).join("/");
+    return `${u.host}/${endpoint}`;
   } catch {
     return url;
   }
@@ -160,13 +182,18 @@ async function fetchEspn(url: string, force: boolean): Promise<any | null> {
       const res = await fetch(
         url,
         force
-          ? { cache: "no-store", signal: AbortSignal.timeout(6000) }
-          : { next: { revalidate: 20 }, signal: AbortSignal.timeout(6000) } as RequestInit,
+          ? { cache: "no-store", headers: ESPN_HEADERS, signal: AbortSignal.timeout(6000) }
+          : { next: { revalidate: 20 }, headers: ESPN_HEADERS, signal: AbortSignal.timeout(6000) } as RequestInit,
       );
       if (res.status === 429) {
         const retryAfter = Number(res.headers?.get?.("retry-after"));
         const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 15 * 60_000) : BREAKER_COOLDOWN_MS;
         openBreaker(provider, waitMs);
+        break;
+      }
+      if (res.status === 403) {
+        // Akamai rate limiting: retrying immediately makes the block worse.
+        recordFailure(provider);
         break;
       }
       if (!res.ok) throw new Error(String(res.status));

@@ -1,5 +1,5 @@
 import { basketballData } from "./data";
-import { ESPN_BASE, espnJson, istDateString, parseCompetitors, parseEspnOdds, type ParsedOdds } from "./espn";
+import { ESPN_BASE, espnJson, istDateString, mapLimit, parseCompetitors, parseEspnOdds, type ParsedOdds } from "./espn";
 import { BBALL_DURATION_MS, FINISHED_WINDOW_MS } from "./tab-window";
 import { clamp, mean, phi, stdev, weightedMean } from "./math";
 import { pct, type Verdict } from "./format";
@@ -608,9 +608,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
   const fetchedUrls: string[] = [];
   const slateUrls = dayOffsets.map((d) => `${ESPN_BASE}/basketball/nba/scoreboard?dates=${istDateString(d, now)}`);
   fetchedUrls.push(...slateUrls);
-  const slates = await Promise.all(
-    slateUrls.map((url) => espnJson(url, opts.force).catch(() => null)),
-  );
+  const slates = await mapLimit(slateUrls, 2, (url) => espnJson(url, opts.force).catch(() => null));
   for (const day of slates) {
     if (!day) continue;
     live = true;
@@ -622,18 +620,18 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     }
   }
   const summaries = new Map<string, any>();
-  await Promise.all(
-    events.map(async (ev) => {
-      const comp = ev.competitions?.[0];
-      if (!comp) return;
-      const st = ev.status?.type ?? comp.status?.type ?? {};
-      if (String(st.state ?? "pre") !== "pre") return;
-      const kickoffMs = Date.parse(ev.date ?? "");
-      if (!Number.isFinite(kickoffMs) || kickoffMs <= nowMs || kickoffMs > nowMs + 2 * 24 * 3600 * 1000) return;
-      const summary = await espnJson(`${ESPN_BASE}/basketball/nba/summary?event=${ev.id}`, opts.force).catch(() => null);
-      summaries.set(String(ev.id), summary);
-    }),
-  );
+  const summaryEvents = events.filter((ev) => {
+    const comp = ev.competitions?.[0];
+    if (!comp) return false;
+    const st = ev.status?.type ?? comp.status?.type ?? {};
+    if (String(st.state ?? "pre") !== "pre") return false;
+    const kickoffMs = Date.parse(ev.date ?? "");
+    return Number.isFinite(kickoffMs) && kickoffMs > nowMs && kickoffMs <= nowMs + 2 * 24 * 3600 * 1000;
+  });
+  await mapLimit(summaryEvents, 3, async (ev) => {
+    const summary = await espnJson(`${ESPN_BASE}/basketball/nba/summary?event=${ev.id}`, opts.force).catch(() => null);
+    summaries.set(String(ev.id), summary);
+  });
   const games: BballGame[] = [];
   const teamNames: Record<string, { name: string; short: string }> = {};
   const gameByTeam: Record<string, { gameId: string; opp: string; oppName: string }> = {};

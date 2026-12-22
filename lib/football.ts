@@ -1,5 +1,5 @@
 import { footballData } from "./data";
-import { ESPN_BASE, espnJson, istDateString, parseCompetitors, parseEspnOdds, type ParsedOdds } from "./espn";
+import { ESPN_BASE, espnJson, istDateString, mapLimit, parseCompetitors, parseEspnOdds, type ParsedOdds } from "./espn";
 import { FINISHED_WINDOW_MS, FOOTBALL_DURATION_MS } from "./tab-window";
 import {
   availabilityWeight, buildSoccerIntel, emptyMatchIntel, parseRosterInjuries, summarizeAvailability,
@@ -839,12 +839,12 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
   let anyOk = false;
   const dayOffsets = Array.from({ length: days + 1 }, (_, i) => i - 1);
 
-  await Promise.all(extraComps.map(async (competition) => {
+  await Promise.resolve(mapLimit(extraComps, 2, async (competition) => {
     const slug = competition.espn as string;
     const resolvedModel = resolveCompetitionModel(data, competition);
     const urls = dayOffsets.map((d) => `${ESPN_BASE}/soccer/${slug}/scoreboard?dates=${istDateString(d, now)}`);
     fetchedUrls.push(...urls);
-    const slates = await Promise.all(urls.map((url) => espnJson(url, opts.force).catch(() => null)));
+    const slates = await mapLimit(urls, 2, (url) => espnJson(url, opts.force).catch(() => null));
     const seen = new Set<string>();
     for (const json of slates) {
       if (!json) continue;
@@ -885,11 +885,15 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
           const aId = away.team?.id ? String(away.team.id) : null;
           let intel: MatchIntel;
           if (state === "pre") {
-            const [summary, homeInjuries, awayInjuries] = await Promise.all([
-              espnJson(`${ESPN_BASE}/soccer/${slug}/summary?event=${ev.id}`, opts.force).catch(() => null),
-              hId ? fetchSoccerTeamInjuries(slug, hId, opts.force) : Promise.resolve([]),
-              aId ? fetchSoccerTeamInjuries(slug, aId, opts.force) : Promise.resolve([]),
-            ]);
+            const [summary, homeInjuries, awayInjuries] = await mapLimit(
+              [
+                () => espnJson(`${ESPN_BASE}/soccer/${slug}/summary?event=${ev.id}`, opts.force).catch(() => null),
+                () => (hId ? fetchSoccerTeamInjuries(slug, hId, opts.force) : Promise.resolve([])),
+                () => (aId ? fetchSoccerTeamInjuries(slug, aId, opts.force) : Promise.resolve([])),
+              ],
+              2,
+              (task) => task(),
+            );
             intel = buildSoccerIntel({
               summary,
               home: { abbr: hAbbr, teamId: hId },
@@ -942,15 +946,13 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
     }
   }));
 
-  await Promise.all(leagues.map(async (lg) => {
+  await Promise.resolve(mapLimit(leagues, 2, async (lg) => {
     const events: any[] = [];
     const seen = new Set<string>();
     // Start at yesterday's IST date so matches finishing inside the previous 24 hours are picked up.
     const urls = dayOffsets.map((d) => `${ESPN_BASE}/soccer/${lg.espn}/scoreboard?dates=${istDateString(d, now)}`);
     fetchedUrls.push(...urls);
-    const slates = await Promise.all(
-      urls.map((url) => espnJson(url, opts.force).catch(() => null)),
-    );
+    const slates = await mapLimit(urls, 2, (url) => espnJson(url, opts.force).catch(() => null));
     for (const json of slates) {
       if (!json) continue;
       anyOk = true;
@@ -995,11 +997,15 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
       const aId = away.team?.id ? String(away.team.id) : null;
       let intel;
       if (state === "pre") {
-        const [summary, homeInjuries, awayInjuries] = await Promise.all([
-          espnJson(`${ESPN_BASE}/soccer/${lg.espn}/summary?event=${ev.id}`, opts.force).catch(() => null),
-          hId ? fetchSoccerTeamInjuries(lg.espn, hId, opts.force) : Promise.resolve([]),
-          aId ? fetchSoccerTeamInjuries(lg.espn, aId, opts.force) : Promise.resolve([]),
-        ]);
+        const [summary, homeInjuries, awayInjuries] = await mapLimit(
+          [
+            () => espnJson(`${ESPN_BASE}/soccer/${lg.espn}/summary?event=${ev.id}`, opts.force).catch(() => null),
+            () => (hId ? fetchSoccerTeamInjuries(lg.espn, hId, opts.force) : Promise.resolve([])),
+            () => (aId ? fetchSoccerTeamInjuries(lg.espn, aId, opts.force) : Promise.resolve([])),
+          ],
+          2,
+          (task) => task(),
+        );
         intel = buildSoccerIntel({
           summary,
           home: { abbr: home.team?.abbreviation ?? hLite.abbr, teamId: hId },
