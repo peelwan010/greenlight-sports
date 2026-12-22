@@ -14,8 +14,12 @@ export async function GET(req: NextRequest) {
       const snap = await loadProplineNbaMarkets(true);
       return NextResponse.json({ ok: true, stage, markets: snap.markets.length, error: snap.error, stale: snap.stale });
     }
-    const board = await getBasketballBoard({ force: true });
-    return NextResponse.json({ ok: true, stage, refresh: board.refresh, games: board.games.length });
+    const board = await getBasketballBoard({
+      force: true,
+      skipPropline: stage === "nopline",
+      skipArchive: stage === "noarchive",
+    });
+    return NextResponse.json({ ok: true, stage, refresh: board.refresh, games: board.games.length, players: board.players.length });
   } catch (e) {
     return NextResponse.json({
       ok: false,

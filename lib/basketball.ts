@@ -593,10 +593,12 @@ function marketMatchesGame(m: PlayerMarket, game: BballGame): boolean {
   return true;
 }
 
-export async function getBasketballBoard(opts: { force?: boolean; days?: number; now?: Date; settings?: ModelSettings } = {}): Promise<BasketballBoard> {
+export async function getBasketballBoard(opts: { force?: boolean; days?: number; now?: Date; settings?: ModelSettings; skipPropline?: boolean; skipArchive?: boolean } = {}): Promise<BasketballBoard> {
   const data = basketballData();
   const settings = opts.settings ?? DEFAULT_SETTINGS;
-  const proplinePromise = loadProplineNbaMarkets(!!opts.force);
+  const proplinePromise = opts.skipPropline
+    ? Promise.resolve({ markets: [], fetchedAt: null, stale: true, error: "skipped" })
+    : loadProplineNbaMarkets(!!opts.force);
   const days = opts.days ?? 3;
   const now = opts.now ?? new Date();
   const nowMs = now.getTime();
@@ -981,7 +983,9 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     league: { avgPoints: data.league.avgPoints, sigmaTotal: data.league.sigmaTotal, sigmaMargin: data.league.sigmaMargin },
     refresh,
   };
-  const { archiveBasketballBoard } = await import("./day-archive");
-  await archiveBasketballBoard(board).catch(() => {});
+  if (!opts.skipArchive) {
+    const { archiveBasketballBoard } = await import("./day-archive");
+    await archiveBasketballBoard(board).catch(() => {});
+  }
   return board;
 }
