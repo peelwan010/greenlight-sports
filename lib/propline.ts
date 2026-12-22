@@ -32,14 +32,14 @@ const DAILY_REQUEST_GUARD = 900;
 const FAILURE_BACKOFF_MS = 30_000;
 
 let cache: { at: number; snapshot: ProplineSnapshot } | null = null;
-let inFlight: Promise<ProplineSnapshot> | null = null;
+let inFlightUntil = 0;
 let failureUntil = 0;
 let quota = { day: "", used: 0 };
 let quotaScope: "shared" | "process" = "process";
 
 export function clearProplineCache(): void {
   cache = null;
-  inFlight = null;
+  inFlightUntil = 0;
   failureUntil = 0;
   quota = { day: "", used: 0 };
   quotaScope = "process";
@@ -178,33 +178,40 @@ export async function loadProplineNbaMarkets(force = false, nowMs: number = Date
   if (!force && failureUntil > nowMs) return failureSnapshot("PropLine temporarily paused after a failed request");
   const key = proplineApiKey();
   if (!key) return failureSnapshot("PropLine API key not configured");
-  if (inFlight) return inFlight;
-  const retrievedAt = new Date(nowMs).toISOString();
-  inFlight = (async () => {
-    try {
-      const reservation = await reserveProplineQuota(await resolveLedgerDb(), nowMs);
-      if (!reservation.allowed) return failureSnapshot("PropLine daily request guard reached");
-      const url = `${PROPLINE_BASE}/sports/basketball_nba/odds?markets=${PROPLINE_MARKETS.join(",")}`;
-      const res = await fetch(url, {
-        headers: { Accept: "application/json", "X-API-Key": key },
-        cache: "no-store",
-        signal: AbortSignal.timeout(12_000),
-      });
-      if (!res.ok) throw new Error(`PropLine HTTP ${res.status}`);
-      const payload = await res.json();
-      const markets = parseProplineOdds(payload, retrievedAt);
-      if (!markets.length) throw new Error("PropLine returned no exact player markets");
-      const snapshot: ProplineSnapshot = { markets, fetchedAt: retrievedAt, stale: false, error: null };
-      cache = { at: nowMs, snapshot };
-      failureUntil = 0;
-      return snapshot;
-    } catch (e) {
-      const message = e instanceof Error ? e.message : "PropLine request failed";
-      failureUntil = nowMs + FAILURE_BACKOFF_MS;
-      return failureSnapshot(message);
-    } finally {
-      inFlight = null;
+  if (inFlightUntil > Date.now()) {
+    const deadline = Date.now() + 12_000;
+    while (inFlightUntil > Date.now() && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
     }
-  })();
-  return inFlight;
+    if (cache) return cache.snapshot;
+    if (inFlightUntil > Date.now()) return failureSnapshot("PropLine request still in progress");
+  }
+  inFlightUntil = Date.now() + 12_500;
+  const retrievedAt = new Date(nowMs).toISOString();
+  // No shared in-flight promise: on Cloudflare Workers an I/O promise belongs to the
+  // request that started it, and handing it to another request throws.
+  try {
+    const reservation = await reserveProplineQuota(await resolveLedgerDb(), nowMs);
+    if (!reservation.allowed) return failureSnapshot("PropLine daily request guard reached");
+    const url = `${PROPLINE_BASE}/sports/basketball_nba/odds?markets=${PROPLINE_MARKETS.join(",")}`;
+    const res = await fetch(url, {
+      headers: { Accept: "application/json", "X-API-Key": key },
+      cache: "no-store",
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) throw new Error(`PropLine HTTP ${res.status}`);
+    const payload = await res.json();
+    const markets = parseProplineOdds(payload, retrievedAt);
+    if (!markets.length) throw new Error("PropLine returned no exact player markets");
+    const snapshot: ProplineSnapshot = { markets, fetchedAt: retrievedAt, stale: false, error: null };
+    cache = { at: nowMs, snapshot };
+    failureUntil = 0;
+    return snapshot;
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "PropLine request failed";
+    failureUntil = nowMs + FAILURE_BACKOFF_MS;
+    return failureSnapshot(message);
+  } finally {
+    inFlightUntil = 0;
+  }
 }
