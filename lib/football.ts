@@ -1,5 +1,5 @@
 import { footballData } from "./data";
-import { ESPN_BASE, espnJson, istDateString, mapLimit, parseCompetitors, parseEspnOdds, type ParsedOdds } from "./espn";
+import { ESPN_BASE, espnCachedJson, espnJson, espnSnapshotTimes, istDateString, mapLimit, parseCompetitors, parseEspnOdds, type ParsedOdds } from "./espn";
 import { FINISHED_WINDOW_MS, FOOTBALL_DURATION_MS } from "./tab-window";
 import {
   availabilityWeight, buildSoccerIntel, emptyMatchIntel, parseRosterInjuries, summarizeAvailability,
@@ -13,6 +13,11 @@ import { summariseRefresh, type BoardRefresh } from "./refresh";
 import { loadProplineSoccerOdds, proplineSoccerKey, type ProplineFixtureOdds } from "./propline";
 import { softnessWeight, staleLineSignal, footballCorrelatedPairs } from "./market-edges";
 import { simulateFootball, hashSeed } from "./monte-carlo";
+
+// ESPN rate-limits bursts (HTTP 403) once a build fires more than ~60 requests, so each build
+// fetches a capped slice of scoreboards and intel and serves the rest from snapshots.
+const SCOREBOARD_FETCH_BUDGET = 32;
+const INTEL_FETCH_BUDGET = 16;
 
 function normalizeFixtureTeam(raw: string): string {
   return String(raw ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -860,11 +865,13 @@ export function buildFixture(args: {
 
 const soccerInjuryCache = new Map<string, { at: number; players: AvailabilityPlayer[] }>();
 
-async function fetchSoccerTeamInjuries(league: string, teamId: string, force?: boolean): Promise<AvailabilityPlayer[]> {
+async function fetchSoccerTeamInjuries(
+  league: string, teamId: string, force?: boolean, budget?: { remaining: number },
+): Promise<AvailabilityPlayer[]> {
   const key = `${league}:${teamId}`;
   const hit = soccerInjuryCache.get(key);
   if (!force && hit && Date.now() - hit.at < 6 * 3600_000) return hit.players;
-  const json = await espnJson(`${ESPN_BASE}/soccer/${league}/teams/${teamId}/roster`, force).catch(() => null);
+  const json = await espnJson(`${ESPN_BASE}/soccer/${league}/teams/${teamId}/roster`, force, budget).catch(() => null);
   if (!json) return [];
   const players = parseRosterInjuries(json);
   soccerInjuryCache.set(key, { at: Date.now(), players });
@@ -887,7 +894,8 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
   const fetchedUrls: string[] = [];
   let anyOk = false;
   let usedProplineOdds = false;
-  const dayOffsets = Array.from({ length: days + 1 }, (_, i) => i - 1);
+  // Yesterday, today and tomorrow in IST cover every dashboard window (−24h … +24h).
+  const dayOffsets = Array.from({ length: Math.min(days, 2) + 1 }, (_, i) => i - 1);
   const proplineByLeague = new Map<string, ProplineFixtureOdds[]>();
   const proplineSlugs = [...new Set([
     ...extraComps.map((c) => c.espn as string),
@@ -898,12 +906,20 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
     if (snap?.fixtures.length) proplineByLeague.set(slug, snap.fixtures);
   }));
 
-  await Promise.resolve(mapLimit(extraComps, 2, async (competition) => {
+  const snapshotTimes = await espnSnapshotTimes(`${ESPN_BASE}/soccer/%/scoreboard%`);
+  const stalestSnapshot = (espn: string | null) => Math.min(
+    ...dayOffsets.map((d) => snapshotTimes.get(`${ESPN_BASE}/soccer/${espn}/scoreboard?dates=${istDateString(d, now)}`) ?? 0),
+  );
+  const extraOrder = [...extraComps].sort((a, b) => stalestSnapshot(a.espn) - stalestSnapshot(b.espn));
+  const scoreboardBudget = { remaining: SCOREBOARD_FETCH_BUDGET };
+  const intelBudget = { remaining: INTEL_FETCH_BUDGET };
+
+  const fetchExtraComps = () => Promise.resolve(mapLimit(extraOrder, 2, async (competition) => {
     const slug = competition.espn as string;
     const resolvedModel = resolveCompetitionModel(data, competition);
     const urls = dayOffsets.map((d) => `${ESPN_BASE}/soccer/${slug}/scoreboard?dates=${istDateString(d, now)}`);
     fetchedUrls.push(...urls);
-    const slates = await mapLimit(urls, 2, (url) => espnJson(url, opts.force).catch(() => null));
+    const slates = await mapLimit(urls, 2, (url) => espnJson(url, opts.force, scoreboardBudget).catch(() => null));
     const seen = new Set<string>();
     for (const json of slates) {
       if (!json) continue;
@@ -948,9 +964,9 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
           if (state === "pre") {
             const [summary, homeInjuries, awayInjuries] = await mapLimit(
               [
-                () => espnJson(`${ESPN_BASE}/soccer/${slug}/summary?event=${ev.id}`, opts.force).catch(() => null),
-                () => (hId ? fetchSoccerTeamInjuries(slug, hId, opts.force) : Promise.resolve([])),
-                () => (aId ? fetchSoccerTeamInjuries(slug, aId, opts.force) : Promise.resolve([])),
+                () => espnJson(`${ESPN_BASE}/soccer/${slug}/summary?event=${ev.id}`, opts.force, intelBudget).catch(() => null),
+                () => (hId ? fetchSoccerTeamInjuries(slug, hId, opts.force, intelBudget) : Promise.resolve([])),
+                () => (aId ? fetchSoccerTeamInjuries(slug, aId, opts.force, intelBudget) : Promise.resolve([])),
               ],
               2,
               (task) => task(),
@@ -1013,7 +1029,7 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
     // Start at yesterday's IST date so matches finishing inside the previous 24 hours are picked up.
     const urls = dayOffsets.map((d) => `${ESPN_BASE}/soccer/${lg.espn}/scoreboard?dates=${istDateString(d, now)}`);
     fetchedUrls.push(...urls);
-    const slates = await mapLimit(urls, 2, (url) => espnJson(url, opts.force).catch(() => null));
+    const slates = await mapLimit(urls, 2, (url) => espnJson(url, opts.force, scoreboardBudget).catch(() => null));
     for (const json of slates) {
       if (!json) continue;
       anyOk = true;
@@ -1062,9 +1078,9 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
       if (state === "pre") {
         const [summary, homeInjuries, awayInjuries] = await mapLimit(
           [
-            () => espnJson(`${ESPN_BASE}/soccer/${lg.espn}/summary?event=${ev.id}`, opts.force).catch(() => null),
-            () => (hId ? fetchSoccerTeamInjuries(lg.espn, hId, opts.force) : Promise.resolve([])),
-            () => (aId ? fetchSoccerTeamInjuries(lg.espn, aId, opts.force) : Promise.resolve([])),
+            () => espnJson(`${ESPN_BASE}/soccer/${lg.espn}/summary?event=${ev.id}`, opts.force, intelBudget).catch(() => null),
+            () => (hId ? fetchSoccerTeamInjuries(lg.espn, hId, opts.force, intelBudget) : Promise.resolve([])),
+            () => (aId ? fetchSoccerTeamInjuries(lg.espn, aId, opts.force, intelBudget) : Promise.resolve([])),
           ],
           2,
           (task) => task(),
@@ -1102,6 +1118,8 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
       fixtures.push(fx);
     }
   }));
+
+  await fetchExtraComps();
 
   fixtures.sort((a, b) => +new Date(a.kickoff) - +new Date(b.kickoff));
   const refresh = summariseRefresh(fetchedUrls, now);

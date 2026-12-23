@@ -174,6 +174,39 @@ describe("football prediction coverage across competitions", () => {
     expect(board.leagues.find((l) => l.espn === "uefa.champions")).toMatchObject({ predictionSupported: true });
   });
 
+  it("fetches model leagues first and only lists yesterday-to-tomorrow scoreboards", async () => {
+    const now = new Date("2026-12-23T18:00:00Z");
+    mockedEspnJson.mockResolvedValue(null);
+    await getFootballBoard({ league: "all", now, force: true });
+
+    const scoreboardCalls = mockedEspnJson.mock.calls
+      .map(([url]) => url as string)
+      .filter((url) => url.includes("/scoreboard?"));
+    expect(scoreboardCalls).toHaveLength(fixtureCompetitions().length * 3);
+
+    const modelLeagues = new Set(Object.keys(football.models));
+    const firstCalls = scoreboardCalls.slice(0, modelLeagues.size * 3);
+    for (const url of firstCalls) {
+      expect(modelLeagues.has(url.match(/\/soccer\/([^/]+)\/scoreboard/)![1])).toBe(true);
+    }
+    // Every scoreboard call shares one per-build fetch budget.
+    const budgets = mockedEspnJson.mock.calls
+      .filter(([url]) => (url as string).includes("/scoreboard?"))
+      .map(([, , budget]) => budget);
+    expect(budgets.every((b) => b && typeof b.remaining === "number")).toBe(true);
+    expect(new Set(budgets).size).toBe(1);
+  });
+
+  it("serves cached ESPN data without a network call once the fetch budget is spent", async () => {
+    const actual = await vi.importActual<typeof import("./espn")>("./espn");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+    const url = "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard?dates=20261223";
+    const result = await actual.espnJson(url, true, { remaining: 0 });
+    expect(result).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
   it("only puts selections with verified bookmaker prices into topPicks", () => {
     const ucl = resolveCompetitionModel(football, competitionByEspn("uefa.champions"))!;
     const home = resolveFootballTeam(football, "uefa.champions", { id: "244" }, "Real Betis", "Betis", "BET");

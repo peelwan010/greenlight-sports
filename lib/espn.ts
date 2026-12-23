@@ -131,6 +131,36 @@ async function writeSnapshot(url: string, payload: any, at: string): Promise<voi
   }
 }
 
+/** Serve the newest cached copy without touching the network. */
+export async function espnCachedJson(url: string): Promise<any | null> {
+  if (lastGood.has(url)) return lastGood.get(url);
+  const snap = await readSnapshot(url);
+  if (!snap) return null;
+  lastGood.set(url, snap.payload);
+  lastGoodAt.set(url, snap.at);
+  return snap.payload;
+}
+
+/** Snapshot fetch times (epoch ms), keyed by URL, used to rotate refreshes stalest-first. */
+export async function espnSnapshotTimes(likePattern: string): Promise<Map<string, number>> {
+  const times = new Map<string, number>();
+  try {
+    const db = await snapshotDb();
+    if (!db) return times;
+    const res = await db
+      .prepare("SELECT url, fetched_at FROM feed_snapshots WHERE url LIKE ?")
+      .bind(likePattern)
+      .all<{ url: string; fetched_at: string }>();
+    for (const row of res?.results ?? []) {
+      const at = Date.parse(row.fetched_at);
+      if (Number.isFinite(at)) times.set(row.url, at);
+    }
+  } catch {
+    // Ordering falls back to declaration order when the snapshot table is unavailable.
+  }
+  return times;
+}
+
 function markStale(url: string, at: string | null): void {
   if (!staleSince.has(url)) staleSince.set(url, new Date().toISOString());
   if (at && !lastGoodAt.has(url)) lastGoodAt.set(url, at);
@@ -225,12 +255,16 @@ async function fetchEspn(url: string, force: boolean): Promise<any | null> {
  * performs I/O belongs to the request that started it, so handing it to another
  * request throws and returned intermittent 500s. Concurrent callers each fetch.
  */
-export async function espnJson(url: string, force = false): Promise<any | null> {
+export async function espnJson(url: string, force = false, budget?: { remaining: number }): Promise<any | null> {
   const now = Date.now();
   const provider = providerKey(url);
   const breaker = breakers.get(provider);
   if (breaker && breaker.openUntil > now) return serveSnapshot(url);
   if (!force && (freshUntil.get(url) ?? 0) > now && lastGood.has(url)) return lastGood.get(url);
+  if (budget) {
+    if (budget.remaining <= 0) return espnCachedJson(url);
+    budget.remaining -= 1;
+  }
   return fetchEspn(url, force);
 }
 
