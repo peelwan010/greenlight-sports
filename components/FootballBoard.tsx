@@ -233,6 +233,37 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
         </div>
       </div>
 
+      {fx.monteCarlo ? (
+        <details className="mt-4 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3">
+          <summary className="label cursor-pointer list-none py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+            Monte Carlo simulation details · {fx.monteCarlo.samples} runs
+          </summary>
+          <div className="mt-2 grid grid-cols-2 gap-2 text-center sm:grid-cols-5">
+            <div>
+              <div className="label">Home win (sim)</div>
+              <div className="mono mt-1 text-[13px] text-[var(--heading)]">{pct(fx.monteCarlo.homeWin)}</div>
+            </div>
+            <div>
+              <div className="label">Draw (sim)</div>
+              <div className="mono mt-1 text-[13px] text-[var(--heading)]">{pct(fx.monteCarlo.draw)}</div>
+            </div>
+            <div>
+              <div className="label">Away win (sim)</div>
+              <div className="mono mt-1 text-[13px] text-[var(--heading)]">{pct(fx.monteCarlo.awayWin)}</div>
+            </div>
+            <div>
+              <div className="label">Over 2.5 / BTTS</div>
+              <div className="mono mt-1 text-[13px] text-[var(--heading)]">{pct(fx.monteCarlo.over25)} / {pct(fx.monteCarlo.btts)}</div>
+            </div>
+            <div>
+              <div className="label">Mean score (sim)</div>
+              <div className="mono mt-1 text-[13px] text-[var(--heading)]">{fx.monteCarlo.meanHome.toFixed(2)}–{fx.monteCarlo.meanAway.toFixed(2)}</div>
+            </div>
+          </div>
+          <p className="mt-2 text-[11px] text-[var(--faint)]">Seeded simulation of the same Dixon-Coles score model, shown for inspection only — the main numbers above use exact probabilities.</p>
+        </details>
+      ) : null}
+
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
         <div className="label">Every prediction for this match · big % = more likely to happen</div>
         <div className="hide-scroll-x flex max-w-full flex-wrap gap-1.5">

@@ -258,7 +258,8 @@ export function evaluateOpportunity(input: OpportunityInput, now: Date = new Dat
   if (!priceVerified && odds !== null && !priceStale && !priceOutOfRange && !providerMissing && !implausibleGap && input.dataQuality < 0.65) {
     risks.push("Price not fully verified because some data is missing");
   }
-  for (const f of flags) if (!f.startsWith("gap-") && f.includes("-")) risks.push(f.replace(/-/g, " "));
+  if (flags.includes("line-moving-with-model")) reasons.push("Market line has been moving in the same direction as the model");
+  for (const f of flags) if (!f.startsWith("gap-") && f !== "line-moving-with-model" && f.includes("-")) risks.push(f.replace(/-/g, " "));
 
   const kellyCap = underdog ? 0.02 : 0.05;
   const stakePct = decision === "STRONG" && odds !== null ? fractionalKelly(p, odds, 0.25, kellyCap) : 0;

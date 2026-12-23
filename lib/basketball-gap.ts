@@ -1,5 +1,6 @@
 import { availabilityWeight, type AvailabilityStatus, type TeamIntel } from "./intel";
 import { clamp, mean } from "./math";
+import { roleBeneficiaryWeights } from "./market-edges";
 
 export type GapStat = "pts" | "reb" | "ast" | "tpm" | "pra";
 
@@ -116,13 +117,16 @@ export function computeGapProfile(player: any, roster: any[], teamIntel: TeamInt
     const teammate = roster.find((p) => p.team === player.team && String(p.id) === m.id);
     if (!teammate) continue;
     const draw = clamp(m.ppg / 20, 0.35, 1.5) * clamp(m.min / 32, 0.45, 1.2) * playerRole;
+    const roleWeights = roleBeneficiaryWeights(teammate, player);
     for (const stat of GAP_STATS) {
       const split = splitWithout(player, teammate, stat);
       const empiricalDelta = split
         ? clamp(((split.withoutMean - split.withMean) / Math.max(split.withMean, STAT_FLOOR[stat])) * (split.nWithout / (split.nWithout + 4)), -0.2, 0.55)
         : 0;
+      // Role share: a guard inherits assists/threes, a big inherits rebounds, wings inherit scoring.
+      const roleWeight = stat === "pra" ? (roleWeights.pts + roleWeights.reb + roleWeights.ast) / 3 : roleWeights[stat];
       // Measured with/without splits dominate; the generic role bump only supplements them (or carries the estimate when the sample is too small).
-      const genericDelta = (split ? 0.3 : 1) * STAT_GENERIC[stat] * draw;
+      const genericDelta = (split ? 0.3 : 1) * STAT_GENERIC[stat] * draw * roleWeight;
       const delta = clamp(m.weight * (genericDelta + empiricalDelta), -0.15, 0.4);
       factors[stat] += delta;
       contributions.push({

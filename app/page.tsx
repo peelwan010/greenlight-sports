@@ -24,9 +24,6 @@ export default function Home() {
           <Link href="/football" prefetch={false} className="btn btn-primary">
             See today&apos;s tips
           </Link>
-          <Link href="/record" prefetch={false} className="btn">
-            How it&apos;s scored
-          </Link>
         </div>
       </section>
 

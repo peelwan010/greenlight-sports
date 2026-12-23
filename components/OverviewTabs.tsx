@@ -9,6 +9,7 @@ import type { BasketballBoard, BballGame, PropPick } from "@/lib/basketball";
 import { formatKickoff, formatTimeIST, pct, plainPropReason } from "@/lib/format";
 import { ProbBar, SectionHead, VerdictPill } from "@/components/ui";
 import { DECISION_LABEL, type Decision, type Opportunity } from "@/lib/decision";
+import { rankTopPicks } from "@/lib/opportunities";
 import { fetchBoard } from "@/lib/fetch-board";
 import BoardPending from "./BoardPending";
 import { FinishedPanel } from "./DashboardTabs";
@@ -108,36 +109,31 @@ function Dashboard({ opportunities, football, basketball, stale, models }: {
   stale: boolean;
   models: { football: string; basketball: string };
 }) {
-  const bettable = opportunities.filter((o) => o.decision === "STRONG");
-  const leans = opportunities.filter((o) => o.decision === "POTENTIAL");
-  const watchlist = opportunities.filter((o) => o.decision === "WATCHLIST");
+  const topPicks = rankTopPicks(opportunities, 6);
   const [statusOpen, setStatusOpen] = useState(false);
 
   return (
     <>
-      <section className="mt-2" aria-label="Top picks">
+      <section className="mt-2" aria-label="Best bets">
         <SectionHead
-          eyebrow="Top picks"
-          title="Top picks"
-          sub="Our strongest and most reliable picks right now, based on how often similar calls have landed and how complete the data is."
+          eyebrow="Best bets right now"
+          title="Best bets right now"
+          sub="Ranked by cautious edge, evidence and data quality — strongest calls first, capped at two picks per match so one game cannot fill the list."
         />
         {opportunities.length === 0 ? (
           <p className="card-soft p-5 text-[13px] text-[var(--muted)]">No selections available yet. Live feeds may still be loading — refresh in a moment.</p>
-        ) : bettable.length + leans.length === 0 ? (
+        ) : topPicks.length === 0 ? (
           <p className="card-soft p-5 text-[13px] text-[var(--amber)]">No strong or potential opportunity meets GreenLight&apos;s requirements right now. The available prices do not give enough reward for the risk after accounting for uncertainty. That is a decision, not a failure.</p>
         ) : (
           <div className="grid gap-4">
-            {[...bettable, ...leans].slice(0, 6).map((o) => <OpportunityCard key={o.id} o={o} />)}
+            {topPicks.map((o, i) => (
+              <div key={o.id}>
+                <div className="label mb-1 !text-[10px] text-[var(--accent)]">Best bet #{i + 1}</div>
+                <OpportunityCard o={o} />
+              </div>
+            ))}
           </div>
         )}
-        {watchlist.length > 0 ? (
-          <div className="mt-4">
-            <div className="label !text-[10px]">Watchlist · not recommendations</div>
-            <div className="mt-2 grid gap-4">
-              {watchlist.slice(0, 4).map((o) => <OpportunityCard key={o.id} o={o} />)}
-            </div>
-          </div>
-        ) : null}
       </section>
 
       <details className="group mt-12 rounded-[4px] border border-white/[0.07] bg-white/[0.015]" aria-label="Data and model status">

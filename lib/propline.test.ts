@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { attachPlayerMarkets, type PlayerMarket, type PropPick } from "./basketball";
+import { attachPlayerMarkets, evaluateAvailableLines, playerMarketLines, type PlayerMarket, type PropPick } from "./basketball";
 import {
   clearProplineCache,
   loadProplineNbaMarkets,
+  loadProplineSoccerOdds,
+  parseProplineSoccerOdds,
+  proplineSoccerKey,
   parseProplineOdds,
   proplineQuota,
   proplineQuotaScope,
@@ -221,6 +224,7 @@ describe("PropLine cache and failure handling", () => {
     const headers = fetchMock.mock.calls[0][1].headers;
     expect(headers["X-API-Key"]).toBe("test-key");
     expect(fetchMock.mock.calls[0][0]).not.toContain("test-key");
+    expect(fetchMock.mock.calls[0][0]).toContain("bookmakers=draftkings,fanduel,betmgm");
     expect(proplineQuota(NOW)).toEqual({ day: "2026-12-22", used: 1, limit: 900 });
 
     const cached = await loadProplineNbaMarkets(false, NOW + 30_000);
@@ -332,5 +336,138 @@ describe.runIf(process.env.PROPLINE_LIVE_TEST === "1")("PropLine live integratio
     expect(attached.decimalOdds).toBeGreaterThan(1);
     expect(attached.eventId).toBe(fresh.matchId);
     expect(attached.source).toBe("PropLine");
+  }, 30_000);
+});
+
+describe("available bookmaker line selection", () => {
+  const NOW = Date.parse("2026-12-22T18:00:00Z");
+
+  function market(overrides: Partial<PlayerMarket>): PlayerMarket {
+    return {
+      playerId: "nba:203076",
+      playerName: "Test Player",
+      matchId: "event-1",
+      stat: "pts",
+      line: 14.5,
+      overOdds: 1.9,
+      underOdds: 1.9,
+      bookmaker: "DraftKings",
+      source: "PropLine",
+      providerTimestamp: new Date(NOW - 60_000).toISOString(),
+      ...overrides,
+    };
+  }
+
+  it("lists only fresh lines offered for the matching player and stat", () => {
+    const markets = [
+      market({ line: 16.5, overOdds: 4.5, underOdds: 1.18 }),
+      market({ line: 14.5 }),
+      market({ line: 14.5, bookmaker: "FanDuel" }),
+      market({ line: 10.5, providerTimestamp: new Date(NOW - 30 * 60_000).toISOString() }),
+      market({ line: 6.5, stat: "reb" }),
+      market({ line: 13.5, playerName: "Other Player", playerId: "nba:999" }),
+    ];
+    expect(playerMarketLines(markets, { id: "nba:203076", name: "Test Player" }, "pts", NOW)).toEqual([14.5, 16.5]);
+  });
+
+  it("recommends an offered bookmaker line and side with confidence instead of an unavailable model line", () => {
+    const markets = [
+      market({ line: 14.5, overOdds: 1.9, underOdds: 1.9 }),
+      market({ line: 16.5, overOdds: 4.5, underOdds: 1.18, bookmaker: "FanDuel" }),
+      market({ line: 10.5, providerTimestamp: new Date(NOW - 30 * 60_000).toISOString() }),
+    ];
+    const lines = playerMarketLines(markets, { id: "nba:203076", name: "Test Player" }, "pts", NOW);
+    const result = evaluateAvailableLines({
+      stat: "pts",
+      lines,
+      mu: 10,
+      sd: 3,
+      series: [10, 11, 9, 10, 12, 10, 11, 10],
+      prevSeries: [10, 10, 11, 9, 10, 12],
+      oppFactor: 1,
+      playerId: "nba:203076",
+      playerName: "Test Player",
+      markets,
+      nowMs: NOW,
+    });
+    expect(result.rec).toBeTruthy();
+    expect(result.rec!.line).toBe(14.5);
+    expect(result.rec!.side).toBe("under");
+    expect(result.rec!.prob).toBeGreaterThan(0.5);
+    expect(result.rec!.marketVerified).toBe(true);
+    expect(result.rec!.lineSource).toBe("bookmaker");
+    expect(result.rec!.decimalOdds).toBeGreaterThan(1);
+    expect(result.all.map((p) => p.line).sort((a, b) => a - b)).toEqual([14.5, 16.5]);
+    expect(result.all.every((p) => p.marketVerified)).toBe(true);
+  });
+});
+
+describe("PropLine soccer odds", () => {
+  it("maps football competitions to PropLine sport keys", () => {
+    expect(proplineSoccerKey("eng.1")).toBe("soccer_epl");
+    expect(proplineSoccerKey("uefa.champions")).toBe("soccer_uefa_champions_league");
+    expect(proplineSoccerKey("unknown.league")).toBeNull();
+  });
+
+  it("parses h2h, main totals and main spread with best prices across books", () => {
+    const payload = [
+      {
+        id: "evt-1",
+        home_team: "Arsenal",
+        away_team: "Chelsea",
+        commence_time: "2026-12-24T15:00:00Z",
+        bookmakers: [
+          {
+            key: "draftkings",
+            markets: [
+              { key: "h2h", line_type: "main", outcomes: [
+                { name: "Arsenal", price: 120 }, { name: "Draw", price: 240 }, { name: "Chelsea", price: 230 },
+              ] },
+              { key: "totals", line_type: "main", outcomes: [
+                { name: "Over", point: 2.5, price: -110 }, { name: "Under", point: 2.5, price: -110 },
+              ] },
+              { key: "spreads", line_type: "main", outcomes: [
+                { name: "Arsenal", side: "home", point: -0.5, price: -105 }, { name: "Chelsea", side: "away", point: 0.5, price: -115 },
+              ] },
+            ],
+          },
+          {
+            key: "fanduel",
+            markets: [
+              { key: "h2h", line_type: "main", outcomes: [
+                { name: "Arsenal", price: 130 }, { name: "Draw", price: 230 }, { name: "Chelsea", price: 220 },
+              ] },
+              { key: "totals", line_type: "main", outcomes: [
+                { name: "Over", point: 2.5, price: 105 }, { name: "Under", point: 2.5, price: -125 },
+              ] },
+            ],
+          },
+        ],
+      },
+    ];
+    const fixtures = parseProplineSoccerOdds(payload, "2026-12-23T18:00:00Z");
+    expect(fixtures).toHaveLength(1);
+    const fx = fixtures[0];
+    expect(fx.homeTeam).toBe("Arsenal");
+    expect(fx.awayTeam).toBe("Chelsea");
+    expect(fx.odds.provider).toBe("PropLine");
+    expect(fx.odds.bookCount).toBe(2);
+    expect(fx.odds.home).toBeGreaterThan(1);
+    expect(fx.odds.draw).toBeGreaterThan(1);
+    expect(fx.odds.away).toBeGreaterThan(1);
+    expect(fx.odds.totalLine).toBe(2.5);
+    expect(fx.odds.spreadHomeLine).toBe(-0.5);
+    expect(fx.odds.best?.home?.odds).toBeGreaterThan(fx.odds.home ?? 0);
+    expect(fx.odds.best?.overOdds?.odds).toBeGreaterThan(fx.odds.overOdds ?? 0);
+  });
+
+  it.skipIf(!process.env.PROPLINE_LIVE_TEST)("loads live EPL odds from PropLine", async () => {
+    clearProplineCache();
+    const snap = await loadProplineSoccerOdds("eng.1", true);
+    expect(snap.fixtures.length).toBeGreaterThan(0);
+    const fx = snap.fixtures.find((f) => f.odds.home != null || f.odds.totalLine != null);
+    expect(fx).toBeTruthy();
+    expect(fx!.odds.provider).toBe("PropLine");
+    expect(fx!.odds.bookCount).toBeGreaterThan(0);
   }, 30_000);
 });

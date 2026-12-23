@@ -42,6 +42,16 @@ function PropRow({ p }: { p: PropPick }) {
           <span className="text-[13.5px] font-semibold text-[var(--heading)]">
             {p.side === "over" ? "Over" : "Under"} {p.line} {p.statLabel}
           </span>
+          {(() => {
+            const seenOn = p.marketVerified
+              ? (p.bookmakers && p.bookmakers.length ? p.bookmakers : p.bookmaker ? [p.bookmaker] : [])
+              : [];
+            return seenOn.length ? (
+              <span className="text-[10px] leading-tight text-[var(--faint)]" title="Bookmakers showing this exact line">
+                {seenOn.join(" · ")}
+              </span>
+            ) : null;
+          })()}
           {p.marketVerified ? (
             <VerdictPill verdict={p.verdict} small />
           ) : (
@@ -56,7 +66,7 @@ function PropRow({ p }: { p: PropPick }) {
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-[var(--faint)]">
           {p.marketVerified && p.decimalOdds != null ? (
             <span className="text-[var(--accent)]">
-              Verified {p.bookmaker ?? "bookmaker"} · {p.decimalOdds.toFixed(2)} decimal · fresh · {p.source ?? "PropLine"}
+              Verified price {p.decimalOdds.toFixed(2)} decimal · fresh · {p.source ?? "PropLine"}
               {p.quoteTimestamp ? ` · updated ${formatTimeIST(p.quoteTimestamp)}` : ""}
             </span>
           ) : null}
@@ -80,7 +90,7 @@ function PropRow({ p }: { p: PropPick }) {
       </div>
       <div className="ml-auto text-right">
         <div className="mono text-[16px] font-bold leading-none text-[var(--heading)]">{pct(p.prob)}</div>
-        <div className="mt-1 text-[10px] uppercase tracking-wider text-[var(--faint)]">chance</div>
+        <div className="mt-1 text-[10px] uppercase tracking-wider text-[var(--faint)]">confidence</div>
       </div>
     </div>
   );
@@ -170,7 +180,9 @@ function PlayerCard({ player, open, onToggle }: { player: BballPlayer; open: boo
             </div>
           </div>
           <div className="mt-4">
-            <div className="label mb-1.5">All lines for {player.name.split(" ").slice(-1)[0]}</div>
+            <div className="label mb-1.5">
+          {player.allProps.some((p) => p.marketVerified) ? "Available bookmaker lines & confidence for" : "All lines for"} {player.name.split(" ").slice(-1)[0]}
+        </div>
             <div className="rounded-[4px] border border-white/[0.07]">
               {player.allProps.filter((p) => p.verdict !== "avoid").slice(0, 10).map((p) => (
                 <PropRow key={p.key} p={p} />
@@ -330,6 +342,32 @@ export function GameCard({ game, open, onToggle, updatedAt, players = [] }: { ga
                 ))}
               </div>
             </div>
+          ) : null}
+          {game.monteCarlo ? (
+            <details className="mt-4 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3">
+              <summary className="mono cursor-pointer list-none py-1 text-[11px] uppercase tracking-wider text-[var(--muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+                Monte Carlo simulation details · {game.monteCarlo.samples} runs
+              </summary>
+              <div className="mt-2 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+                <div>
+                  <div className="label">Home win (sim)</div>
+                  <div className="mono mt-1 text-[13px] text-[var(--heading)]">{pct(game.monteCarlo.homeWin)}</div>
+                </div>
+                <div>
+                  <div className="label">Mean margin</div>
+                  <div className="mono mt-1 text-[13px] text-[var(--heading)]">{game.monteCarlo.meanMargin > 0 ? "+" : ""}{game.monteCarlo.meanMargin.toFixed(1)}</div>
+                </div>
+                <div>
+                  <div className="label">Mean total</div>
+                  <div className="mono mt-1 text-[13px] text-[var(--heading)]">{game.monteCarlo.meanTotal.toFixed(1)}</div>
+                </div>
+                <div>
+                  <div className="label">Total range (10–90%)</div>
+                  <div className="mono mt-1 text-[13px] text-[var(--heading)]">{game.monteCarlo.totalP10.toFixed(1)}–{game.monteCarlo.totalP90.toFixed(1)}</div>
+                </div>
+              </div>
+              <p className="mt-2 text-[11px] text-[var(--faint)]">Seeded simulation of the same normal margin/total model, shown for inspection only — the main numbers above use exact probabilities.</p>
+            </details>
           ) : null}
           {updatedAt ? (
             <p className="mt-4 text-[11px] text-[var(--faint)]">Data updated {formatTimeIST(updatedAt)}</p>

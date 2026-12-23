@@ -553,6 +553,8 @@ export interface Slice {
   /** Closing line value where closing odds exist: mean(closing implied prob - implied prob at the odds taken). */
   meanClv: number | null;
   closingN: number;
+  /** Share of settled priced picks that took a better price than the closing line. */
+  beatCloseRate?: number | null;
   calibration: CalibrationBin[];
 }
 
@@ -569,7 +571,7 @@ const clip = (p: number) => Math.min(1 - eps, Math.max(eps, p));
  * out of the skill scores; half wins and half losses are scored at 0.75/0.25.
  */
 export function evaluateRows(rows: EvalRow[], useCalibrated = false): Slice {
-  let n = 0, hits = 0, pushes = 0, halfWins = 0, halfLosses = 0, sumP = 0, brier = 0, logLoss = 0, stake = 0, returned = 0, clvSum = 0, closingN = 0;
+  let n = 0, hits = 0, pushes = 0, halfWins = 0, halfLosses = 0, sumP = 0, brier = 0, logLoss = 0, stake = 0, returned = 0, clvSum = 0, closingN = 0, beatClose = 0;
   const bins = Array.from({ length: 10 }, () => ({ n: 0, p: 0, y: 0 }));
   for (const r of rows) {
     const y = r.outcome as Outcome | null | undefined;
@@ -598,6 +600,7 @@ export function evaluateRows(rows: EvalRow[], useCalibrated = false): Slice {
       const closingImplied = r.closingOddsImplied ?? (r.closingOddsDecimal && r.closingOddsDecimal > 1 ? 1 / r.closingOddsDecimal : null);
       if (closingImplied !== null && closingImplied !== undefined) {
         clvSum += closingImplied - 1 / r.oddsDecimal!;
+        if (1 / r.oddsDecimal! < closingImplied) beatClose++;
         closingN++;
       }
     }
@@ -606,7 +609,7 @@ export function evaluateRows(rows: EvalRow[], useCalibrated = false): Slice {
     .map((b, i) => ({ bin: `${i * 10}-${i * 10 + 10}%`, n: b.n, meanProb: b.n ? b.p / b.n : 0, observed: b.n ? b.y / b.n : 0 }))
     .filter((b) => b.n > 0);
   if (!n) {
-    return { n: 0, hits: 0, hitRate: null, pushes, halfWins: 0, halfLosses: 0, meanProb: null, brier: null, logLoss: null, ece: null, stake: 0, returned: 0, roi: null, meanClv: null, closingN: 0, calibration };
+    return { n: 0, hits: 0, hitRate: null, pushes, halfWins: 0, halfLosses: 0, meanProb: null, brier: null, logLoss: null, ece: null, stake: 0, returned: 0, roi: null, meanClv: null, closingN: 0, beatCloseRate: null, calibration };
   }
   const ece = bins.reduce((acc, b) => (b.n ? acc + (b.n / n) * Math.abs(b.p / b.n - b.y / b.n) : acc), 0);
   return {
@@ -625,6 +628,7 @@ export function evaluateRows(rows: EvalRow[], useCalibrated = false): Slice {
     roi: stake > 0 ? returned / stake - 1 : null,
     meanClv: closingN > 0 ? clvSum / closingN : null,
     closingN,
+    beatCloseRate: closingN > 0 ? beatClose / closingN : null,
     calibration,
   };
 }

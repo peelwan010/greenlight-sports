@@ -13,6 +13,10 @@ import { plattCalibrate, powerNoVig } from "./odds";
 import { summariseRefresh, type BoardRefresh } from "./refresh";
 import { applyPlatt } from "./calibration";
 import { projectPlayerPregame, type PlayerProjectionSummary } from "./player-projections";
+import { softnessWeight, staleLineSignal, correlatedPropPairs, type CorrelatedPair } from "./market-edges";
+import { forecastMinutes } from "./minutes-model";
+import { simulateBasketball, hashSeed } from "./monte-carlo";
+import { fitCovariance } from "./covariance";
 import { loadProplineNbaMarkets } from "./propline";
 import {
   DEFAULT_PROP_RULES, DEFAULT_SETTINGS, calibrateBasketballTeam, segmentSettings,
@@ -66,10 +70,18 @@ export interface PropPick {
   /** Where the line came from. Model thresholds are never presented as bookmaker offerings. */
   lineSource?: "model" | "bookmaker";
   bookmaker?: string | null;
+  /** Every bookmaker whose live feed quoted this exact player, stat, side and line. */
+  bookmakers?: string[];
   decimalOdds?: number | null;
   source?: string;
   /** A model projection is shown as analysis (watchlist) until a verified bookmaker market exists. */
   actionable?: boolean;
+  /** Quote predates the current lineup-gap news window (bookmakers usually take 15–30 min to reprice props). */
+  staleNewsLine?: boolean;
+  /** Percentage price improvement from taking the best bookmaker price over the worst one for this exact line. */
+  priceShoppingLift?: number;
+  /** Number of bookmakers quoting this exact player, stat and line. */
+  bookCount?: number;
 }
 
 /** A genuine bookmaker player-prop market (one row per player, market, exact line, bookmaker and source). */
@@ -112,6 +124,9 @@ export interface BballPlayer {
   dots: string[];
   risks: string[];
   projection?: PlayerProjectionSummary;
+  minutesForecast?: { expected: number; low: number; high: number };
+  /** Fitted same-player stat correlations from this player's own game logs. */
+  statCorrelation?: Partial<Record<BballStat, Partial<Record<BballStat, number>>>>;
 }
 
 export interface GapEdge {
@@ -164,6 +179,8 @@ export interface BballGame {
   predTotal: number;
   predMargin: number;
   homeWin: number;
+  /** Seeded Monte Carlo simulation of the normal team model (diagnostic, analytic values remain canonical). */
+  monteCarlo?: { samples: number; homeWin: number; meanMargin: number; meanTotal: number; totalP10: number; totalP90: number };
   odds: ParsedOdds | null;
   markets: Selection[];
   topPicks: Selection[];
@@ -310,37 +327,142 @@ export function evaluateProp(args: {
     marketVerified: false,
     lineSource: "model",
     bookmaker: null,
+    bookmakers: [],
     decimalOdds: null,
     source: "GreenLight model projection",
     actionable: false,
   };
 }
 
+const MAX_QUOTE_AGE_MS = 10 * 60_000;
+
+const normalizeMarketId = (raw: unknown) => String(raw ?? "").replace(/^nba:/i, "").trim();
+const normalizeMarketName = (raw: unknown) => String(raw ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+function isFreshPlayerMarket(m: PlayerMarket, nowMs: number): boolean {
+  const stamp = Date.parse(m.providerTimestamp || m.retrievedAt || "");
+  return Number.isFinite(stamp) && Math.abs(nowMs - stamp) <= MAX_QUOTE_AGE_MS;
+}
+
+function marketMatchesPlayer(m: PlayerMarket, playerId?: string, playerName?: string): boolean {
+  const id = playerId ? normalizeMarketId(playerId) : "";
+  const name = playerName ? normalizeMarketName(playerName) : "";
+  const mId = normalizeMarketId(m.playerId);
+  const mName = normalizeMarketName(m.playerName);
+  return Boolean((id && mId && id === mId) || (name && mName && name === mName));
+}
+
+/** Fresh bookmaker lines actually offered for this player and stat. */
+export function playerMarketLines(
+  markets: PlayerMarket[],
+  player: { id?: string; name?: string },
+  stat: BballStat,
+  nowMs: number = Date.now(),
+): number[] {
+  const lines = new Set<number>();
+  for (const m of markets) {
+    if (m.stat !== stat || !isFreshPlayerMarket(m, nowMs)) continue;
+    if (!marketMatchesPlayer(m, player.id, player.name)) continue;
+    if (Number.isFinite(m.line) && m.line > 0) lines.add(m.line);
+  }
+  return [...lines].sort((a, b) => a - b);
+}
+
+/**
+ * Evaluate every bookmaker-offered line for a player and pick the best priced
+ * side. Lines come from the bookmaker, never from the model threshold.
+ */
+export function evaluateAvailableLines(args: {
+  stat: BballStat; lines: number[]; mu: number; sd: number; series: number[]; prevSeries: number[];
+  oppFactor: number; baselineMu?: number; withoutSeries?: number[]; settings?: ModelSettings;
+  playerId?: string; playerName?: string; markets: PlayerMarket[]; nowMs?: number;
+}): { rec: PropPick | null; all: PropPick[] } {
+  const nowMs = args.nowMs ?? Date.now();
+  const lines = [...new Set(args.lines)].filter((line) => Number.isFinite(line) && line > 0).sort((a, b) => a - b);
+  if (!lines.length) return { rec: null, all: [] };
+  const evaluated = lines.map((line) => {
+    const pick = evaluateProp({
+      stat: args.stat, line, mu: args.mu, sd: args.sd, series: args.series, prevSeries: args.prevSeries,
+      oppFactor: args.oppFactor, kind: "alt", baselineMu: args.baselineMu, withoutSeries: args.withoutSeries, settings: args.settings,
+    });
+    pick.playerId = args.playerId;
+    pick.playerName = args.playerName;
+    return pick;
+  });
+  attachPlayerMarkets(evaluated, args.markets, nowMs);
+  const verified = evaluated.filter((p) => p.marketVerified === true && p.decimalOdds != null);
+  if (!verified.length) return { rec: null, all: evaluated };
+  const valueScore = (p: PropPick) => {
+    const implied = 1 / (p.decimalOdds ?? 1);
+    const edge = (p.calibratedProb ?? p.prob) - implied;
+    // Prefer softer markets (assists, rebounds, threes) where bookmaker margins are wider than points.
+    return (edge + p.prob * 0.12 + (p.consistency / 100) * 0.05) * softnessWeight(args.stat);
+  };
+  const best = [...verified].sort((a, b) => valueScore(b) - valueScore(a) || b.prob - a.prob)[0];
+  return { rec: { ...best, kind: "recommended" }, all: evaluated };
+}
+
+/** Same-player correlated prop pairs across the board (books price each leg separately). */
+export function basketballCorrelatedPairs(players: BballPlayer[]): CorrelatedPair[] {
+  const statsByPlayer = new Map(players.map((p) => [p.id, p.statCorrelation ?? null]));
+  const picks = players.flatMap((p) => p.recommended.filter((r) => r.marketVerified === true).map((r) => ({
+    playerId: p.id, playerName: p.name, stat: r.stat, statLabel: r.statLabel, side: r.side,
+    line: r.line, mu: r.mu, sd: r.sd, prob: r.prob, calibratedProb: r.calibratedProb,
+  })));
+  return correlatedPropPairs(picks, (playerId, a, b) => {
+    const table = statsByPlayer.get(playerId);
+    return table?.[a as BballStat]?.[b as BballStat] ?? null;
+  });
+}
+
 /** Attach genuine bookmaker prices to model projections by exact player, stat, side and line. */
 export function attachPlayerMarkets(picks: PropPick[], markets: PlayerMarket[], nowMs: number = Date.now()): PropPick[] {
-  const normalizeId = (raw: unknown) => String(raw ?? "").replace(/^nba:/i, "").trim();
-  const normalizeName = (raw: unknown) => String(raw ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-  const MAX_QUOTE_AGE_MS = 10 * 60_000;
-  const isFresh = (m: PlayerMarket) => {
-    const stamp = Date.parse(m.providerTimestamp || m.retrievedAt || "");
-    return Number.isFinite(stamp) && Math.abs(nowMs - stamp) <= MAX_QUOTE_AGE_MS;
+  const index = new Map<string, PlayerMarket[]>();
+  const addKey = (key: string, m: PlayerMarket) => {
+    const list = index.get(key);
+    if (list) list.push(m);
+    else index.set(key, [m]);
   };
+  for (const m of markets) {
+    if (!isFreshPlayerMarket(m, nowMs)) continue;
+    const lineKey = `${m.stat}|${Math.round(m.line * 100)}`;
+    const id = normalizeMarketId(m.playerId);
+    const name = normalizeMarketName(m.playerName);
+    if (id) addKey(`id:${id}|${lineKey}`, m);
+    if (name) addKey(`name:${name}|${lineKey}`, m);
+  }
   for (const pick of picks) {
     let best: { match: PlayerMarket; price: number } | null = null;
-    for (const m of markets) {
-      const samePlayer =
-        (pick.playerId && normalizeId(m.playerId) === normalizeId(pick.playerId)) ||
-        (pick.playerName && normalizeName(m.playerName) === normalizeName(pick.playerName));
-      if (!samePlayer || m.stat !== pick.stat || Math.abs(m.line - pick.line) >= 0.01) continue;
-      if (!isFresh(m)) continue;
+    let worstPrice: number | null = null;
+    let bookCount = 0;
+    const bookmakerSet = new Set<string>();
+    const lineKey = `${pick.stat}|${Math.round(pick.line * 100)}`;
+    const pid = pick.playerId ? normalizeMarketId(pick.playerId) : "";
+    const pname = pick.playerName ? normalizeMarketName(pick.playerName) : "";
+    const candidates: PlayerMarket[] = [];
+    const seen = new Set<PlayerMarket>();
+    for (const list of [pid ? index.get(`id:${pid}|${lineKey}`) : undefined, pname ? index.get(`name:${pname}|${lineKey}`) : undefined]) {
+      if (!list) continue;
+      for (const m of list) {
+        if (seen.has(m)) continue;
+        seen.add(m);
+        candidates.push(m);
+      }
+    }
+    for (const m of candidates) {
+      if (Math.abs(m.line - pick.line) >= 0.01) continue;
       const price = pick.side === "over" ? m.overOdds : m.underOdds;
       if (!Number.isFinite(price) || price <= 1 || price >= 1000) continue;
+      bookCount++;
+      if (m.bookmaker) bookmakerSet.add(m.bookmaker);
+      worstPrice = worstPrice === null ? price : Math.min(worstPrice, price);
       if (!best || price > best.price) best = { match: m, price };
     }
     if (!best) {
       pick.marketVerified = false;
       pick.lineSource = "model";
       pick.bookmaker = null;
+      pick.bookmakers = [];
       pick.decimalOdds = null;
       pick.source = "GreenLight model projection";
       pick.actionable = false;
@@ -352,12 +474,15 @@ export function attachPlayerMarkets(picks: PropPick[], markets: PlayerMarket[], 
     pick.marketVerified = true;
     pick.lineSource = "bookmaker";
     pick.bookmaker = best.match.bookmaker;
+    pick.bookmakers = [...bookmakerSet].sort((a, b) => a.localeCompare(b));
     pick.decimalOdds = best.price;
     pick.source = best.match.source;
     pick.actionable = true;
     pick.quoteTimestamp = best.match.providerTimestamp ?? best.match.retrievedAt ?? null;
     pick.eventId = best.match.matchId;
     pick.quoteRetrievedAt = best.match.retrievedAt ?? null;
+    pick.bookCount = bookCount;
+    pick.priceShoppingLift = bookCount > 1 && worstPrice && worstPrice > 0 ? (best.price / worstPrice - 1) * 100 : 0;
   }
   return picks;
 }
@@ -441,14 +566,25 @@ function buildPlayerProps(args: {
   teamIntel: TeamIntel; oppIntel: TeamIntel; missingPoints: number; missingMinutes: number; roster: any[];
   settings?: ModelSettings;
   playerMarkets?: PlayerMarket[];
+  predMargin?: number;
+  restDays?: number | null;
+  nowMs?: number;
 }): BballPlayer {
   const { player, oppAbbr, oppName, teamName, gameId, data, teamIntel, roster, settings } = args;
+  const nowMs = args.nowMs ?? Date.now();
   const logs: any[][] = player.logs26 ?? [];
   const prevLogs: any[][] = player.logs25 ?? [];
   const mins = logs.map((r) => Number(r[2]) || 0);
   const seasonMin = mean(mins) || player.min || 1;
   const minutesLast5 = mins.length >= 5 ? mean(mins.slice(-5)) : seasonMin;
-  const minRatio = clamp(minutesLast5 / Math.max(seasonMin, 1), 0.85, 1.15);
+  const minutesForecast = forecastMinutes({
+    recentMinutes: mins.slice(-10),
+    seasonMean: seasonMin,
+    isStarter: Boolean((player as any).starter) || minutesLast5 >= 24,
+    restDays: args.restDays ?? teamIntel.restDays ?? null,
+    predMargin: args.predMargin ?? 0,
+  });
+  const minRatio = clamp(minutesForecast.expected / Math.max(seasonMin, 1), 0.8, 1.15);
   const availability = teamIntel.injuries.find((p) => p.id === String(player.id) || p.name.toLowerCase() === String(player.name).toLowerCase()) ?? null;
   const gap = computeGapProfile(player, roster, teamIntel);
   const teammatesOut = gap.missing.map((p) => p.name);
@@ -471,13 +607,33 @@ function buildPlayerProps(args: {
     const { rec, mu, sd, mainLine, baselineMu } = recommendPlayerProp({ stat, series, prevSeries, oppFactor: factor, gapFactor, minRatio, withoutSeries, floors, settings });
     rec.gapNote = describeGap(gap, stat as GapStat, player.name);
     rec.gapApplied = gapApplied;
+    const offeredLines = playerMarketLines(args.playerMarkets ?? [], { id: player.id, name: player.name }, stat, nowMs);
+    const marketEvaluation = offeredLines.length
+      ? evaluateAvailableLines({
+          stat, lines: offeredLines, mu, sd, series, prevSeries, oppFactor: factor, baselineMu, withoutSeries, settings,
+          playerId: player.id, playerName: player.name, markets: args.playerMarkets ?? [], nowMs,
+        })
+      : null;
+
+    if (marketEvaluation?.rec) {
+      const chosen = marketEvaluation.rec;
+      chosen.gapNote = rec.gapNote;
+      chosen.gapApplied = gapApplied;
+      recommended.push(chosen);
+      for (const p of marketEvaluation.all) {
+        p.gapNote = rec.gapNote;
+        allProps.push(p);
+      }
+      continue;
+    }
+
     recommended.push(rec);
 
-    // Alt lines around the fair line, both sides shown via the stronger side
+    // No fresh bookmaker line for this stat: show model thresholds as analysis only.
     for (let delta = -2; delta <= 2; delta++) {
       const line = mainLine + delta;
       if (line < 0.5) continue;
-      const p = evaluateProp({ stat, line, mu, sd, series, prevSeries, oppFactor: factor, kind: delta === 0 ? "alt" : "alt", baselineMu, withoutSeries, settings });
+      const p = evaluateProp({ stat, line, mu, sd, series, prevSeries, oppFactor: factor, kind: "alt", baselineMu, withoutSeries, settings });
       p.gapNote = rec.gapNote;
       allProps.push(p);
     }
@@ -505,12 +661,26 @@ function buildPlayerProps(args: {
     prop.opp = oppAbbr;
     prop.pos = player.pos;
   }
-  attachPlayerMarkets([...recommended, ...allProps], args.playerMarkets ?? []);
+  attachPlayerMarkets([...recommended, ...allProps], args.playerMarkets ?? [], nowMs);
+  for (const prop of [...recommended, ...allProps]) {
+    const raw = prop.quoteRetrievedAt ?? prop.quoteTimestamp ?? null;
+    const quotedAt = raw ? Date.parse(raw) : NaN;
+    const quoteAgeMin = Number.isFinite(quotedAt) ? Math.max(0, (nowMs - quotedAt) / 60000) : null;
+    const implied = prop.decimalOdds ? 1 / prop.decimalOdds : null;
+    const modelEdge = implied !== null ? (prop.calibratedProb ?? prop.prob) - implied : null;
+    prop.staleNewsLine = staleLineSignal({ quoteAgeMin, gapApplied: Boolean(prop.gapApplied), modelEdge, movementDelta: null }).staleAfterNews;
+  }
   const oppDefFactor = data.teamDef?.pts?.[oppAbbr] ?? 1;
+  const teams = (data.teams ?? {}) as Record<string, { pace?: number }>;
+  const myPace = Number(teams[player.team]?.pace) || 1;
+  const oppPace = Number(teams[oppAbbr]?.pace) || 1;
+  const paceValues = Object.values(teams).map((t) => Number(t.pace)).filter((x) => Number.isFinite(x) && x > 0);
+  const leaguePace = paceValues.length ? mean(paceValues) : 1;
+  const paceFactor = leaguePace > 0 ? clamp(((myPace + oppPace) / 2) / leaguePace, 0.9, 1.1) : 1;
   const projection = projectPlayerPregame(player, {
     oppAbbr,
     oppDefFactor,
-    paceFactor: clamp(minRatio, 0.9, 1.1),
+    paceFactor,
     minuteShift: args.missingMinutes > 0 && gapAppliedForPlayer(gap) ? clamp(args.missingMinutes * 0.12, 0, 4) : 0,
     usageFactor: {
       pts: clamp(gap.factors.pts ?? 1, 0.85, 1.18),
@@ -518,13 +688,18 @@ function buildPlayerProps(args: {
       ast: clamp(gap.factors.ast ?? 1, 0.9, 1.15),
     },
   });
-  const topRec = [...recommended].sort((a, b) => (b.prob * 0.55 + b.blendedHit * 0.3 + (b.consistency / 100) * 0.15) - (a.prob * 0.55 + a.blendedHit * 0.3 + (a.consistency / 100) * 0.15))[0];
+  const propScore = (p: PropPick) => p.prob * 0.55 + p.blendedHit * 0.3 + (p.consistency / 100) * 0.15;
+  const topRec = [...recommended].sort((a, b) => Number(Boolean(b.marketVerified)) - Number(Boolean(a.marketVerified)) || propScore(b) - propScore(a))[0];
   const dots: string[] = [];
   const risks: string[] = [];
   if (topRec) {
     dots.push(`Projection: ${player.name} averages ${player.ppg} points / ${player.rpg} rebounds / ${player.apg} assists this season; we expect ${topRec.mu.toFixed(1)} ${topRec.statLabel.toLowerCase()} vs ${oppName} (this opponent allows ${((topRec.oppFactor - 1) * 100 >= 0 ? "+" : "")}${((topRec.oppFactor - 1) * 100).toFixed(1)}% compared with the league average).`);
     dots.push(`Past results: ${topRec.side === "over" ? "Over" : "Under"} ${topRec.line} ${topRec.statLabel} landed ${topRec.hitSeason.hits}/${topRec.hitSeason.n} this season (${pct(topRec.hitSeason.rate)}), ${topRec.hitLast10.hits}/${topRec.hitLast10.n} in the last 10${topRec.hitPrev ? `, ${pct(topRec.hitPrev.rate)} last season` : ""}.`);
     dots.push(`Our chance of clearing this mark: ${pct(topRec.prob)} (projection ± ${topRec.sd.toFixed(1)}); consistency score ${topRec.consistency}/100.`);
+    if (topRec.marketVerified) {
+      const offered = playerMarketLines(args.playerMarkets ?? [], { id: player.id, name: player.name }, topRec.stat, nowMs);
+      if (offered.length) dots.push(`Bookmaker lines available for ${topRec.statLabel.toLowerCase()}: ${offered.join(", ")}. Recommended line is ${topRec.side === "over" ? "Over" : "Under"} ${topRec.line} at ${topRec.decimalOdds?.toFixed(2)} decimal${topRec.bookmaker ? ` (${topRec.bookmaker})` : ""}.`);
+    }
     if (Math.abs(minutesLast5 - seasonMin) >= 1.2 || gap.factors.pts > 1.015) {
       const bits = [`Playing time: ${minutesLast5.toFixed(1)} minutes over the last 5 games vs ${seasonMin.toFixed(1)} on the season`];
       if (gap.factors.pts > 1.015) bits.push(`expected scoring raised ${Math.round((gap.factors.pts - 1) * 100)}% because of the gap left by ${gap.missing.map((m) => `${m.name} (${m.status})`).slice(0, 2).join(" / ")}`);
@@ -537,14 +712,34 @@ function buildPlayerProps(args: {
     }
     if (player.min < 22) risks.push(`Playing-time risk: ${player.name} averages only ${player.min} minutes — a change in rotation can move the projection by 2–3 points.`);
     if (topRec.hitSeason.n < 10) risks.push("Small sample this season (fewer than 10 games) — last season's rate carries more weight.");
-    risks.push("No player odds are available in the free feed, so this is our projection and consistency check only.");
+    if (topRec.marketVerified) {
+      risks.push(`The bookmaker line and price are verified${topRec.bookmaker ? ` with ${topRec.bookmaker}` : ""}; lines and prices can move before tip-off.`);
+    } else {
+      risks.push("No verified bookmaker price is available for this player right now, so this is our projection and consistency check only.");
+    }
     risks.push("Early foul trouble or a one-sided game can cut minutes; player picks are less predictable than full-game picks.");
+  }
+  const statOrder: BballStat[] = ["pts", "reb", "ast", "tpm", "pra"];
+  const statRows = logs.map((r) => statOrder.map((st) => logStat(r, st)));
+  const fit = fitCovariance(statRows);
+  let statCorrelation: Partial<Record<BballStat, Partial<Record<BballStat, number>>>> | undefined;
+  if (fit) {
+    statCorrelation = {};
+    for (let i = 0; i < statOrder.length; i++) {
+      const row: Partial<Record<BballStat, number>> = {};
+      for (let j = 0; j < statOrder.length; j++) {
+        if (i !== j) row[statOrder[j]] = fit.correlation[i][j];
+      }
+      statCorrelation[statOrder[i]] = row;
+    }
   }
   return {
     id: player.id, name: player.name, team: player.team, teamName, opp: oppAbbr, oppName, pos: player.pos,
     min: player.min, minutesLast5, minutesTrend: seasonMin ? minutesLast5 / seasonMin - 1 : 0,
     availability, teammatesOut, gameId, ppg: player.ppg, rpg: player.rpg, apg: player.apg,
     recommended, allProps, dots, risks, projection,
+    minutesForecast: { expected: Math.round(minutesForecast.expected * 10) / 10, low: Math.round(minutesForecast.low * 10) / 10, high: Math.round(minutesForecast.high * 10) / 10 },
+    statCorrelation,
   };
 }
 
@@ -569,10 +764,11 @@ function teamSide(abbrRaw: string, teamObj: any, data: any): BballTeamSide {
   return { abbr, name, short, elo: t.elo, off: t.off, def: t.def, pace: t.pace, season: t.season, last10: t.last10 ?? [] };
 }
 
-function sameTeamName(a: string, b: string): boolean {
-  const norm = (v: string) => v.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-  const na = norm(a);
-  const nb = norm(b);
+function normTeamText(v: string): string {
+  return v.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function teamNamesMatchNorm(na: string, nb: string): boolean {
   if (!na || !nb) return false;
   if (na === nb || na.includes(nb) || nb.includes(na)) return true;
   const lastA = na.split(" ").pop();
@@ -580,25 +776,36 @@ function sameTeamName(a: string, b: string): boolean {
   return Boolean(lastA && lastA.length >= 4 && lastA === lastB);
 }
 
-function marketMatchesGame(m: PlayerMarket, game: BballGame): boolean {
-  if (m.eventHomeTeam && m.eventAwayTeam) {
-    const homeOk = sameTeamName(m.eventHomeTeam, game.home.name) || sameTeamName(m.eventHomeTeam, game.home.short) || sameTeamName(m.eventHomeTeam, game.home.abbr);
-    const awayOk = sameTeamName(m.eventAwayTeam, game.away.name) || sameTeamName(m.eventAwayTeam, game.away.short) || sameTeamName(m.eventAwayTeam, game.away.abbr);
-    if (!homeOk || !awayOk) return false;
-  }
-  if (m.commenceTime) {
-    const diff = Math.abs(Date.parse(m.commenceTime) - Date.parse(game.kickoff));
-    if (Number.isFinite(diff) && diff > 36 * 60 * 60_000) return false;
-  }
-  return true;
+function buildMarketMatcher(game: BballGame): (m: PlayerMarket) => boolean {
+  const cache = new Map<string, string>();
+  const norm = (raw: string) => {
+    let v = cache.get(raw);
+    if (v === undefined) {
+      v = normTeamText(raw);
+      cache.set(raw, v);
+    }
+    return v;
+  };
+  const homeNorm = [game.home.name, game.home.short, game.home.abbr].filter(Boolean).map(norm);
+  const awayNorm = [game.away.name, game.away.short, game.away.abbr].filter(Boolean).map(norm);
+  const matchesAny = (cand: string, team: string[]) => team.some((t) => teamNamesMatchNorm(cand, t));
+  const kickoffMs = Date.parse(game.kickoff);
+  return (m: PlayerMarket) => {
+    if (m.eventHomeTeam && m.eventAwayTeam) {
+      if (!matchesAny(norm(m.eventHomeTeam), homeNorm) || !matchesAny(norm(m.eventAwayTeam), awayNorm)) return false;
+    }
+    if (m.commenceTime) {
+      const diff = Math.abs(Date.parse(m.commenceTime) - kickoffMs);
+      if (Number.isFinite(diff) && diff > 36 * 60 * 60_000) return false;
+    }
+    return true;
+  };
 }
 
-export async function getBasketballBoard(opts: { force?: boolean; days?: number; now?: Date; settings?: ModelSettings; skipPropline?: boolean; skipArchive?: boolean } = {}): Promise<BasketballBoard> {
+export async function getBasketballBoard(opts: { force?: boolean; days?: number; now?: Date; settings?: ModelSettings } = {}): Promise<BasketballBoard> {
   const data = basketballData();
   const settings = opts.settings ?? DEFAULT_SETTINGS;
-  const proplinePromise = opts.skipPropline
-    ? Promise.resolve({ markets: [], fetchedAt: null, stale: true, error: "skipped" })
-    : loadProplineNbaMarkets(!!opts.force);
+  const proplinePromise = loadProplineNbaMarkets(!!opts.force);
   const days = opts.days ?? 3;
   const now = opts.now ?? new Date();
   const nowMs = now.getTime();
@@ -848,7 +1055,12 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
       homeHtScore: null,
       awayHtScore: null,
       completedAt: state === "post" ? new Date(Math.min(nowMs, kickoffMs + BBALL_DURATION_MS)).toISOString() : null,
-      home, away, predHome, predAway, predTotal, predMargin, homeWin, odds, markets, topPicks, dots, risks, bestEdge, marketGap, intel,
+      home, away, predHome, predAway, predTotal, predMargin, homeWin,
+      monteCarlo: simulateBasketball({
+        marginMean: predMargin, marginSd: lg.sigmaMargin, totalMean: predTotal, totalSd: lg.sigmaTotal,
+        n: 1200, seed: hashSeed(String(ev.id)),
+      }),
+      odds, markets, topPicks, dots, risks, bestEdge, marketGap, intel,
       availabilityShift: {
         home: Math.round((rawPredHome - predHome) * 10) / 10,
         away: Math.round((rawPredAway - predAway) * 10) / 10,
@@ -867,7 +1079,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     if (!teamMaxDate[p.team] || p.lastDate > teamMaxDate[p.team]) teamMaxDate[p.team] = p.lastDate;
   }
   for (const game of games) {
-    const gameMarkets = propline.markets.filter((m) => marketMatchesGame(m, game));
+    const gameMarkets = propline.markets.filter(buildMarketMatcher(game));
     for (const side of [game.home, game.away]) {
       const roster = (Object.values(data.players ?? {}) as any[])
         .filter((p) => p.team === side.abbr && p.games >= 5 && p.min >= 12)
@@ -885,6 +1097,9 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
           player: p, oppAbbr: opp.abbr, oppName: opp.short, teamName: side.short, gameId: game.id, data,
           teamIntel, oppIntel, missingMinutes, missingPoints, roster, settings,
           playerMarkets: gameMarkets,
+          predMargin: game.predMargin,
+          restDays: teamIntel.restDays,
+          nowMs,
         }));
       }
     }
@@ -983,9 +1198,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     league: { avgPoints: data.league.avgPoints, sigmaTotal: data.league.sigmaTotal, sigmaMargin: data.league.sigmaMargin },
     refresh,
   };
-  if (!opts.skipArchive) {
-    const { archiveBasketballBoard } = await import("./day-archive");
-    await archiveBasketballBoard(board).catch(() => {});
-  }
+  const { archiveBasketballBoard } = await import("./day-archive");
+  await archiveBasketballBoard(board).catch(() => {});
   return board;
 }

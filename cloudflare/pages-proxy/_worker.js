@@ -16,7 +16,7 @@ const API_TTL_S = 15;
 const STALE_MAX_MS = 24 * 60 * 60 * 1000;
 const ATTEMPTS = 2;
 const PAGE_ATTEMPTS = 3;
-const ORIGIN_TIMEOUT_MS = 8000;
+const ORIGIN_TIMEOUT_MS = 13000;
 const PAGE_ORIGIN_TIMEOUT_MS = 12000;
 const RETRY_BACKOFF_MS = 400;
 
@@ -59,9 +59,7 @@ function present(res, extra = {}) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-let debugError = "";
 async function fetchOrigin(request, env, page = false) {
-  debugError = "";
   const headers = new Headers(request.headers);
   headers.delete("host");
   const retryable = request.method === "GET" || request.method === "HEAD";
@@ -76,13 +74,8 @@ async function fetchOrigin(request, env, page = false) {
       if (request.method !== "GET" && request.method !== "HEAD") init.body = request.body;
       const r = await env.GREENLIGHT.fetch(new Request(request.url, { ...init, signal: controller.signal }));
       if (r.status < 500) return r;
-      try {
-        debugError = r.status + " " + (await r.text()).slice(0, 500);
-      } catch {
-        debugError = String(r.status);
-      }
-    } catch (e) {
-      debugError = e instanceof Error ? e.message : String(e);
+      try { await r.arrayBuffer(); } catch {}
+    } catch {
       // Timeout or network failure: retry for idempotent requests.
     } finally {
       clearTimeout(timer);
@@ -205,7 +198,7 @@ const worker = {
       }
     }
     if (page) return retryPage();
-    return new Response("Upstream temporarily unavailable :: " + debugError, { status: 503, headers: { "retry-after": "2" } });
+    return new Response("Upstream temporarily unavailable", { status: 503, headers: { "retry-after": "2" } });
   },
 };
 

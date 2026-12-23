@@ -81,6 +81,7 @@ function slimProp(prop: PropPick): PropPick {
     marketVerified: prop.marketVerified,
     lineSource: prop.lineSource,
     bookmaker: prop.bookmaker ?? null,
+    bookmakers: prop.bookmakers ?? [],
     decimalOdds: roundNumber(prop.decimalOdds ?? null, 3),
     source: prop.source,
     actionable: prop.actionable,

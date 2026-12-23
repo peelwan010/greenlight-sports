@@ -410,6 +410,7 @@ export default function DashboardTabs({
           `Updated. ${next.counts.finished} finished, ${next.counts.today} live or within 12 hours, ${next.counts.upcoming} in 12 to 24 hours.`,
         );
       } catch {
+        if (force) setFeedback({ tone: "warn", text: "Refresh failed. Showing the previous data." });
         setError("Could not reach the live feed. Showing the last successful snapshot — try again in a moment.");
       } finally {
         setLoading(false);

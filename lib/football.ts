@@ -10,6 +10,42 @@ import { pct, type Verdict } from "./format";
 import { powerNoVig } from "./odds";
 import { competitionByEspn, fixtureCompetitions, predictionCompetitions } from "./competitions";
 import { summariseRefresh, type BoardRefresh } from "./refresh";
+import { loadProplineSoccerOdds, proplineSoccerKey, type ProplineFixtureOdds } from "./propline";
+import { softnessWeight, staleLineSignal, footballCorrelatedPairs } from "./market-edges";
+import { simulateFootball, hashSeed } from "./monte-carlo";
+
+function normalizeFixtureTeam(raw: string): string {
+  return String(raw ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/\b(fc|cf|sc|ac|afc|cd|sv|sk|fk|nk|if|bk|club|de|la|the)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function fixtureTeamsMatch(a: string, b: string): boolean {
+  const na = normalizeFixtureTeam(a);
+  const nb = normalizeFixtureTeam(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (na.length >= 4 && nb.length >= 4 && (na.includes(nb) || nb.includes(na))) return true;
+  return (na.split(" ").pop() ?? "") === (nb.split(" ").pop() ?? "") && (na.split(" ").pop() ?? "").length >= 4;
+}
+
+function matchProplineFixtureOdds(
+  fixtures: ProplineFixtureOdds[] | undefined,
+  home: string,
+  away: string,
+  kickoff: string,
+): { odds: ParsedOdds; eventId: string } | null {
+  if (!fixtures?.length) return null;
+  const t = Date.parse(kickoff);
+  for (const fx of fixtures) {
+    const ft = Date.parse(fx.commenceTime);
+    if (Number.isFinite(t) && Number.isFinite(ft) && Math.abs(t - ft) > 6 * 3600 * 1000) continue;
+    if (!fixtureTeamsMatch(home, fx.homeTeam) || !fixtureTeamsMatch(away, fx.awayTeam)) continue;
+    const odds = { ...fx.odds, details: `PropLine event ${fx.id}` };
+    return { odds, eventId: fx.id };
+  }
+  return null;
+}
 import {
   DEFAULT_FOOTBALL_RULES, DEFAULT_SETTINGS, calibrateFootball, segmentSettings,
   type FootballRuleSettings, type ModelSettings,
@@ -116,6 +152,8 @@ export interface Fixture {
   tieNote?: string | null;
   /** Strongest pre-match market that passes the recommendation qualification checks. */
   topMarket?: import("./decision").TopMarket | null;
+  /** Seeded Monte Carlo simulation of the Dixon-Coles score distribution (diagnostic). */
+  monteCarlo?: { samples: number; homeWin: number; draw: number; awayWin: number; over25: number; btts: number; meanHome: number; meanAway: number };
 }
 
 export interface FootballBoard {
@@ -637,11 +675,21 @@ export function competitionEventContext(competition: any, comp: any): {
   return { neutralSite, knockout, leg, tieNote };
 }
 
+/** Correlated football outcomes priced separately by bookmakers, from the model's own score matrix. */
+export function footballFixtureCorrelations(lh: number, la: number) {
+  return footballCorrelatedPairs(lh, la);
+}
+
+/** Edge signal when a model edge combines with quote freshness and line movement. */
+export function footballStaleLineFlags(args: { quoteAgeMin: number | null; availabilityAdjusted: boolean; modelEdge: number | null; movementDelta: number | null }) {
+  return staleLineSignal({ quoteAgeMin: args.quoteAgeMin, gapApplied: args.availabilityAdjusted, modelEdge: args.modelEdge, movementDelta: args.movementDelta });
+}
+
 export function pickScore(s: Selection): number {
   const histRate = s.hist?.rate ?? 0.5;
   const cons = s.hist?.consistency ?? 50;
   const edgeBoost = s.edge !== null ? clamp(s.edge * 2, -0.06, 0.08) : 0;
-  return s.prob * 0.6 + histRate * 0.25 + (cons / 100) * 0.15 + edgeBoost;
+  return (s.prob * 0.6 + histRate * 0.25 + (cons / 100) * 0.15 + edgeBoost) * softnessWeight(s.key);
 }
 
 export function footballAvailabilityImpact(intel: TeamIntel): { attackDrop: number; defenseDrop: number } {
@@ -806,6 +854,7 @@ export function buildFixture(args: {
     bucketLabel: BUCKET_LABELS[bucket] ?? bucket, bucketN: bucketProf?.n ?? 0,
     markets: sels, topPicks, avoid, dots, risks, odds: args.odds, bestEdge, marketGap, intel, live: args.live,
     predictionSupported: true, evidenceQuality, neutralSite, knockout: Boolean(args.knockout), modelSource: args.modelSource, tieNote: args.tieNote ?? null,
+    monteCarlo: simulateFootball(lh, la, model.rho ?? 0, 1200, hashSeed(`${args.id}|${home.short}|${away.short}`)),
   };
 }
 
@@ -837,7 +886,17 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
   const fixtures: Fixture[] = [];
   const fetchedUrls: string[] = [];
   let anyOk = false;
+  let usedProplineOdds = false;
   const dayOffsets = Array.from({ length: days + 1 }, (_, i) => i - 1);
+  const proplineByLeague = new Map<string, ProplineFixtureOdds[]>();
+  const proplineSlugs = [...new Set([
+    ...extraComps.map((c) => c.espn as string),
+    ...leagues.map((l) => String(l.espn)),
+  ])].filter((slug) => proplineSoccerKey(slug));
+  await Promise.resolve(mapLimit(proplineSlugs, 3, async (slug) => {
+    const snap = await loadProplineSoccerOdds(slug, opts.force).catch(() => null);
+    if (snap?.fixtures.length) proplineByLeague.set(slug, snap.fixtures);
+  }));
 
   await Promise.resolve(mapLimit(extraComps, 2, async (competition) => {
     const slug = competition.espn as string;
@@ -876,7 +935,9 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
         const aAbbr = away.team?.abbreviation ?? "AWY";
         const hLite = resolveFootballTeam(data, slug, home.team, hName, hShort, hAbbr);
         const aLite = resolveFootballTeam(data, slug, away.team, aName, aShort, aAbbr);
-        const odds = parseEspnOdds(comp);
+        const proplineMatch = matchProplineFixtureOdds(proplineByLeague.get(slug), hName, aName, ev.date ?? "");
+        if (proplineMatch) usedProplineOdds = true;
+        const odds = proplineMatch?.odds ?? parseEspnOdds(comp);
         const kickoff = ev.date ?? new Date().toISOString();
         const venue = comp.venue?.fullName ?? null;
         let fx: Fixture;
@@ -990,7 +1051,9 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
       const aAbbr = away.team?.abbreviation ?? "AWY";
       const hLite = resolveFootballTeam(data, lg.espn, home.team, hName, hShort, hAbbr);
       const aLite = resolveFootballTeam(data, lg.espn, away.team, aName, aShort, aAbbr);
-      const odds = parseEspnOdds(comp);
+      const proplineMatch = matchProplineFixtureOdds(proplineByLeague.get(String(lg.espn)), hName, aName, ev.date ?? "");
+      if (proplineMatch) usedProplineOdds = true;
+      const odds = proplineMatch?.odds ?? parseEspnOdds(comp);
       const venue = comp.venue?.fullName ?? null;
       const kickoff = ev.date ?? new Date().toISOString();
       const hId = home.team?.id ? String(home.team.id) : null;
@@ -1057,7 +1120,9 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
     leagues: leagueList,
     fixtures,
     live: anyOk,
-    source: "ESPN live fixtures & DraftKings odds · openfootball results · EPL closing-odds archive",
+    source: usedProplineOdds
+      ? "ESPN live fixtures · PropLine soccer odds (DraftKings / FanDuel / BetMGM) · openfootball results · EPL closing-odds archive"
+      : "ESPN live fixtures & DraftKings odds · openfootball results · EPL closing-odds archive",
     refresh,
   };
   const { archiveFootballBoard } = await import("./day-archive");

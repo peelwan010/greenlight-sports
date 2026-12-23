@@ -2,6 +2,7 @@ import type { FootballBoard, Selection } from "./football";
 import type { BasketballBoard, BballGame, PropPick } from "./basketball";
 import { evaluateOpportunity, rankOpportunities, TOP_MARKET_LABEL, type Opportunity, type Reliability, type TopMarket, type TopMarketStatus } from "./decision";
 import { fairOdds } from "./odds";
+import { staleLineSignal } from "./market-edges";
 
 const FOOTBALL_MAIN_GROUPS = new Set(["Match result", "Total goals", "Both teams to score", "Handicap", "Double chance"]);
 const FOOTBALL_VALIDATED = new Set(["home", "draw", "away"]);
@@ -27,6 +28,15 @@ function footballOpp(board: FootballBoard, fixture: FootballBoard["fixtures"][nu
   const flags: string[] = [];
   if (footballReliability(s).level === "untested") flags.push("untested-market");
   if (!hasRatings) flags.push("missing-ratings");
+  if (s.bestOdds !== null) {
+    const movement = s.movementDelta ?? null;
+    flags.push(...staleLineSignal({
+      quoteAgeMin: null,
+      gapApplied: false,
+      modelEdge: s.calibratedProb - 1 / s.bestOdds,
+      movementDelta: movement,
+    }).flags);
+  }
   const timestamp = board.fetchedAt ?? null;
   const quote = s.bestOdds !== null
     ? { best: s.bestOdds, american: s.bestAmerican, provider: s.bestProvider, original: s.bestOriginal, noVigProb: s.bestNoVigProb, timestamp, opening: s.openingOdds, bookCount: s.bookCount }
@@ -98,6 +108,17 @@ function propOpp(board: BasketballBoard, pick: PropPick, index: number, now: Dat
   const flags: string[] = [];
   if (!freshVerified) flags.push("no-odds");
   if (pick.gapApplied || pick.gapLift) flags.push("gap-unvalidated");
+  if (pick.marketVerified === true && pick.decimalOdds && pick.decimalOdds > 1) {
+    const ageMin = Number.isFinite(quoteAge) ? quoteAge / 60_000 : null;
+    const implied = 1 / pick.decimalOdds!;
+    const signal = staleLineSignal({
+      quoteAgeMin: ageMin,
+      gapApplied: Boolean(pick.gapApplied || pick.gapLift),
+      modelEdge: (pick.calibratedProb ?? pick.prob) - implied,
+      movementDelta: null,
+    });
+    flags.push(...signal.flags);
+  }
   const n = PROP_BACKTEST_N[pick.stat] ?? null;
   return evaluateOpportunity({
     id: `prop:${pick.playerId ?? playerName}:${pick.stat}:${pick.line}:${pick.side}:${index}`,
@@ -118,6 +139,7 @@ function propOpp(board: BasketballBoard, pick: PropPick, index: number, now: Dat
           original: null,
           noVigProb: null,
           timestamp: quoteTimestamp,
+          bookCount: pick.bookCount,
         }
       : null,
     reliability: { level: "weak", label: "checked on past player games", n, hitRate: null },
@@ -260,6 +282,44 @@ export function buildOpportunities(args: { football: FootballBoard | null; baske
   }
 
   return rankOpportunities(list);
+}
+
+/**
+ * Rank the strongest actionable calls for the Overview "Top picks" list:
+ * STRONG before POTENTIAL, then cautious expected value, sensible probability,
+ * proven evidence and data quality. Caps picks per match and per sport so the
+ * top list is never dominated by one game or one market.
+ */
+export function rankTopPicks(opportunities: Opportunity[], limit = 6): Opportunity[] {
+  const quality = (o: Opportunity) => {
+    const tier = o.decision === "STRONG" ? 1 : 0;
+    const cautiousEv = Math.max(-0.1, Math.min(0.2, o.conservativeEv ?? 0));
+    const ev = Math.max(0, Math.min(0.2, o.ev ?? 0));
+    const sensibleProb = Math.max(0, Math.min(1, (o.calibratedProb - 0.35) / 0.35));
+    const evidence = Math.max(0, Math.min(1, (o.reliability.n ?? 0) / 100));
+    return tier * 0.5 + cautiousEv * 2 + ev * 0.5 + sensibleProb * 0.12 + evidence * 0.1 + (o.dataQuality - 0.5) * 0.1 - o.uncertainty * 0.5;
+  };
+  const sorted = opportunities
+    .filter((o) => o.decision === "STRONG" || o.decision === "POTENTIAL")
+    .sort((a, b) => quality(b) - quality(a));
+  const out: Opportunity[] = [];
+  const perMatch = new Map<string, number>();
+  const perSport = new Map<string, number>();
+  for (const o of sorted) {
+    if (out.length >= limit) break;
+    if ((perMatch.get(o.match) ?? 0) >= 2) continue;
+    if ((perSport.get(o.sport) ?? 0) >= 4) continue;
+    out.push(o);
+    perMatch.set(o.match, (perMatch.get(o.match) ?? 0) + 1);
+    perSport.set(o.sport, (perSport.get(o.sport) ?? 0) + 1);
+  }
+  if (out.length < limit) {
+    for (const o of sorted) {
+      if (out.length >= limit) break;
+      if (!out.includes(o)) out.push(o);
+    }
+  }
+  return out;
 }
 
 export type WatchStatus = "Not currently available" | "Odds available" | "Expired";
