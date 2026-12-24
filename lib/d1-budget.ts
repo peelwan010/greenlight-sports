@@ -9,8 +9,38 @@ export function d1DailyWriteLimit(): number {
   return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : D1_DEFAULT_DAILY_WRITE_LIMIT;
 }
 
-export function d1WriteBudgetPolicy(): DailyBudgetPolicy {
-  return { provider: "d1_writes", planLimit: d1DailyWriteLimit(), regularShare: 0.5, utilization: 0.99 };
+export const D1_HISTORY_DAYS = 7;
+export const D1_LIVE_FLOOR = 10_000;
+export const D1_LIVE_CUSHION = 1.25;
+
+export function d1AdaptiveLiveLimit(totalLimit: number, peakLiveUsed: number): number {
+  const cap = Math.floor(totalLimit * 0.5);
+  const floor = Math.min(D1_LIVE_FLOOR, cap);
+  const peak = Number.isFinite(peakLiveUsed) && peakLiveUsed > 0 ? peakLiveUsed : 0;
+  return Math.min(cap, Math.max(floor, Math.ceil(peak * D1_LIVE_CUSHION)));
+}
+
+export function d1WriteBudgetPolicy(liveLimit?: number): DailyBudgetPolicy {
+  const planLimit = d1DailyWriteLimit();
+  const total = Math.floor(planLimit * 0.99);
+  const live = liveLimit === undefined ? Math.floor(total * 0.5) : Math.min(total, Math.max(0, Math.floor(liveLimit)));
+  return { provider: "d1_writes", planLimit, regularShare: total > 0 ? (total - live) / total : 0.5, liveLimit: live, utilization: 0.99 };
+}
+
+export async function resolveD1WriteBudgetPolicy(db: D1Like | null, nowMs: number = Date.now()): Promise<DailyBudgetPolicy> {
+  const total = Math.floor(d1DailyWriteLimit() * 0.99);
+  if (!db) return d1WriteBudgetPolicy(d1AdaptiveLiveLimit(total, 0));
+  const endDay = new Date(nowMs).toISOString().slice(0, 10);
+  const startDay = new Date(nowMs - D1_HISTORY_DAYS * 86_400_000).toISOString().slice(0, 10);
+  try {
+    const row = await db.prepare(
+      `SELECT COALESCE(MAX(live_used), 0) AS peak FROM provider_quota
+       WHERE provider = 'd1_writes' AND day >= ? AND day < ?`,
+    ).bind(startDay, endDay).first<{ peak?: number }>();
+    return d1WriteBudgetPolicy(d1AdaptiveLiveLimit(total, Number(row?.peak ?? 0)));
+  } catch {
+    return d1WriteBudgetPolicy();
+  }
 }
 
 /** After 23:00 UTC regular work may use whatever the live reserve did not spend. */
@@ -40,16 +70,18 @@ export async function reserveD1WritesBudget(
   opts: { live: boolean; catchUp?: boolean; nowMs?: number },
 ): Promise<D1BudgetReservation> {
   if (!db || rows <= 0) {
-    const allocation = allocateDailyBudget(d1DailyWriteLimit(), 0.5, 0.99);
-    const regularCap = opts.catchUp ? catchUpRegularCap(allocation.regular) : allocation.regular;
+    const total = Math.floor(d1DailyWriteLimit() * 0.99);
+    const policyAllocation = allocateDailyBudget(d1DailyWriteLimit(), 0.5, 0.99, d1AdaptiveLiveLimit(total, 0));
+    const regularCap = opts.catchUp ? catchUpRegularCap(policyAllocation.regular) : policyAllocation.regular;
     return {
-      allowed: true, totalLimit: allocation.total, regularLimit: allocation.regular, liveLimit: allocation.live,
+      allowed: true, totalLimit: policyAllocation.total, regularLimit: policyAllocation.regular, liveLimit: policyAllocation.live,
       used: 0, regularUsed: 0, regularCap, available: Math.max(0, regularCap - 1),
     };
   }
   const nowMs = opts.nowMs ?? Date.now();
   const borrowLive = !opts.live && d1LiveReserveReleased(nowMs);
-  const reservation = await reserveDailyBudget(db, d1WriteBudgetPolicy(), {
+  const policy = await resolveD1WriteBudgetPolicy(db, nowMs);
+  const reservation = await reserveDailyBudget(db, policy, {
     bucket: opts.live ? "live" : "regular",
     liveActive: opts.live,
     borrowLive,

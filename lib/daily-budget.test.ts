@@ -120,10 +120,27 @@ describe("D1 write budget", () => {
   it("reserves and refunds live D1 rows through the shared counter", async () => {
     const db = sqliteDb();
     const reserved = await reserveD1WritesBudget(db, 40, { live: true, nowMs: NOW });
-    expect(reserved).toMatchObject({ allowed: true, used: 41, totalLimit: 99_000, regularLimit: 49_500, liveLimit: 49_500 });
+    expect(reserved).toMatchObject({ allowed: true, used: 41, totalLimit: 99_000, regularLimit: 89_000, liveLimit: 10_000 });
     await refundD1WritesBudget(db, 25, { live: true, nowMs: NOW });
     const next = await reserveD1WritesBudget(db, 1, { live: true, nowMs: NOW });
     expect(next).toMatchObject({ allowed: true, used: 18 });
+  });
+
+  it("sizes the live D1 reserve from the last 7 completed days", async () => {
+    const db = sqliteDb();
+    await db.prepare(
+      `INSERT INTO provider_quota (provider, day, used, regular_used, live_used, live_until, updated_at)
+       VALUES ('d1_writes', '2026-12-20', 40000, 20000, 20000, 0, '2026-12-20T23:59:00Z')`,
+    ).run();
+    const withinCushion = await reserveD1WritesBudget(db, 1, { live: true, nowMs: NOW });
+    expect(withinCushion).toMatchObject({ totalLimit: 99_000, liveLimit: 25_000, regularLimit: 74_000 });
+
+    await db.prepare(
+      `INSERT INTO provider_quota (provider, day, used, regular_used, live_used, live_until, updated_at)
+       VALUES ('d1_writes', '2026-12-21', 70000, 20000, 50000, 0, '2026-12-21T23:59:00Z')`,
+    ).run();
+    const capped = await reserveD1WritesBudget(db, 1, { live: true, nowMs: NOW });
+    expect(capped).toMatchObject({ totalLimit: 99_000, liveLimit: 49_500, regularLimit: 49_500 });
   });
 
   it("records migration 0014 in d1_migrations so a later deploy does not re-apply it", async () => {

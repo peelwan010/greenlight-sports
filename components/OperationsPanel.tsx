@@ -141,7 +141,7 @@ export default function OperationsPanel() {
       title: "Daily budget split",
       detail:
         budget && snapshot.migrationReady
-          ? `PropLine ${budget.proplineUsed}/${budget.proplineLimit} · D1 ${budget.d1Used.toLocaleString()}/${budget.d1Limit.toLocaleString()} today (regular ${budget.d1RegularUsed.toLocaleString()}/${budget.d1RegularLimit.toLocaleString()}).${pausedNote}`
+          ? `PropLine ${budget.proplineUsed}/${budget.proplineLimit} · D1 ${budget.d1Used.toLocaleString()}/${budget.d1Limit.toLocaleString()} today (regular ${budget.d1RegularUsed.toLocaleString()}/${budget.d1RegularLimit.toLocaleString()}; split auto-sizes daily).${pausedNote}`
           : "Budget migration is not active; guarded writes are refused.",
       tone: budgetTone,
       action:

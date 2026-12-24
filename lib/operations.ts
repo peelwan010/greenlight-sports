@@ -1,6 +1,6 @@
 import type { D1Like } from "./ledger-store";
 import { allocateDailyBudget, catchUpRegularCap } from "./daily-budget";
-import { budgetMigrationState, d1LiveReserveReleased, d1WriteBudgetPolicy } from "./d1-budget";
+import { budgetMigrationState, d1LiveReserveReleased, resolveD1WriteBudgetPolicy } from "./d1-budget";
 import { DAILY_REQUEST_GUARD } from "./propline";
 
 export interface OperationsBudget {
@@ -57,8 +57,8 @@ export async function readOperationsBudget(db: D1Like | null, nowMs: number): Pr
       if (!row) return 0;
       return Math.max(0, Number(row.used ?? 0), Number(row.regular_used ?? 0) + Number(row.live_used ?? 0));
     };
-    const d1Policy = d1WriteBudgetPolicy();
-    const allocation = allocateDailyBudget(d1Policy.planLimit, d1Policy.regularShare, d1Policy.utilization);
+    const d1Policy = await resolveD1WriteBudgetPolicy(db, nowMs);
+    const allocation = allocateDailyBudget(d1Policy.planLimit, d1Policy.regularShare, d1Policy.utilization, d1Policy.liveLimit);
     const d1Limit = allocation.total;
     const d1RegularLimit = allocation.regular;
     const d1BacklogCap = catchUpRegularCap(d1RegularLimit);

@@ -9,6 +9,8 @@ export interface DailyBudgetPolicy {
   planLimit: number;
   /** Fraction kept for regular use; the rest is the live reserve. */
   regularShare?: number;
+  /** Exact daily live reserve; overrides regularShare when set. */
+  liveLimit?: number;
   /** Fraction of planLimit we are willing to spend at all. */
   utilization?: number;
 }
@@ -48,13 +50,19 @@ export function resetProcessDailyBudgets(): void {
   processBudgets.clear();
 }
 
-export function allocateDailyBudget(planLimit: number, regularShare = 0.5, utilization = 0.99): DailyBudgetAllocation {
+export function allocateDailyBudget(
+  planLimit: number,
+  regularShare = 0.5,
+  utilization = 0.99,
+  liveLimit?: number,
+): DailyBudgetAllocation {
   const safePlan = Math.max(0, Math.floor(planLimit));
   const safeShare = Math.min(1, Math.max(0, regularShare));
   const safeUse = Math.min(1, Math.max(0, utilization));
   const total = Math.floor(safePlan * safeUse);
-  const regular = Math.floor(total * safeShare);
-  return { planLimit: safePlan, total, regular, live: total - regular };
+  const exactLive = liveLimit === undefined ? null : Math.min(total, Math.max(0, Math.floor(liveLimit)));
+  const live = exactLive ?? total - Math.floor(total * safeShare);
+  return { planLimit: safePlan, total, regular: total - live, live };
 }
 
 function utcDay(nowMs: number): { day: string; elapsed: number } {
@@ -113,7 +121,7 @@ export async function reserveDailyBudget(
 ): Promise<DailyBudgetReservation> {
   const nowMs = opts.nowMs ?? Date.now();
   const cost = Math.max(1, Math.floor(opts.cost ?? 1));
-  const allocation = allocateDailyBudget(policy.planLimit, policy.regularShare, policy.utilization);
+  const allocation = allocateDailyBudget(policy.planLimit, policy.regularShare, policy.utilization, policy.liveLimit);
   const { day } = utcDay(nowMs);
   const bucket = opts.bucket;
   if (bucket === "live" && !opts.liveActive) {
