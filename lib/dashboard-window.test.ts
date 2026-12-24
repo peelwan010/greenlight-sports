@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { mergeFinished } from "./dashboard-window";
+import { splitDashboardWindow } from "./tab-window";
 import { cachedResponse, resetRouteCache } from "./route-cache";
 import type { FootballDashboard } from "./dashboard-window";
 import type { BasketballDashboard } from "./dashboard-window";
@@ -94,5 +95,34 @@ describe("route cache freshness", () => {
       () => {},
     );
     expect(fallback).toEqual({ ok: true });
+  });
+});
+
+describe("tennis dashboard window", () => {
+  const now = Date.parse("2026-12-24T12:00:00Z");
+  const at = (hours: number) => new Date(now + hours * 3600_000).toISOString();
+  const match = (id: string, statusState: string, startHours: number) => ({
+    id,
+    statusState,
+    kickoff: at(startHours),
+    sport: "tennis" as const,
+  });
+
+  it("buckets tennis into last 24h finished, live/next 12h today and 12-24h upcoming", () => {
+    const split = splitDashboardWindow(
+      [
+        match("done-3h", "post", -5),
+        match("done-30h", "post", -30),
+        match("live-long", "in", -3.5),
+        match("today-10h", "pre", 10),
+        match("upcoming-20h", "pre", 20),
+        match("later-30h", "pre", 30),
+      ],
+      now,
+    );
+    expect(split.finished.map((m) => m.id)).toEqual(["done-3h"]);
+    expect(split.live.map((m) => m.id)).toEqual(["live-long"]);
+    expect(split.today.map((m) => m.id)).toEqual(["today-10h"]);
+    expect(split.upcoming.map((m) => m.id)).toEqual(["upcoming-20h"]);
   });
 });

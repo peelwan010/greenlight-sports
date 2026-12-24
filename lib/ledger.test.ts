@@ -337,6 +337,127 @@ describe("settlement parser", () => {
     expect(stored.find((p) => p.selectionKey === "over25")!.closingOddsDecimal).toBeNull();
     vi.unstubAllGlobals();
   });
+
+  it("voids dead props after grace so the oldest-first queue keeps moving", async () => {
+    vi.resetModules();
+    const pastIso = new Date(Date.now() - 30 * 3600 * 1000).toISOString();
+    const ymd = pastIso.slice(0, 10).replace(/-/g, "");
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes(`basketball/nba/scoreboard?dates=${ymd}`)) {
+        return {
+          ok: true,
+          json: async () => ({
+            events: Array.from({ length: 26 }, (_, i) => ({
+              id: `game${i + 1}`,
+              status: { type: { state: "post" } },
+              competitions: [{
+                competitors: [
+                  { homeAway: "home", score: "110" },
+                  { homeAway: "away", score: "100" },
+                ],
+              }],
+            })),
+          }),
+          text: async () => "",
+        } as any;
+      }
+      return { ok: true, json: async () => ({}), text: async () => "" } as any;
+    });
+    resetMemoryLedger();
+    const nowIso = new Date().toISOString();
+    for (let i = 1; i <= 26; i++) {
+      const matchId = `game${i}`;
+      const base = {
+        predictedAt: pastIso, sport: "basketball" as const, league: "nba", matchId,
+        matchDate: pastIso, homeTeam: "Lakers", awayTeam: "Celtics", marketGroup: "team",
+        verdict: "green", rawProb: 0.6, calibratedProb: 0.6, modelVersion: "v1", ruleVersion: "r1",
+        ratingsThrough: null, dataGeneratedAt: null, boardFetchedAt: null,
+        oddsDecimal: 1.9, oddsImplied: 0.526, oddsAmerican: null, oddsProvider: "ESPN BET",
+        settledAt: null, outcome: null, actualValue: null, settlementDetail: null, settlementSource: null,
+      };
+      const team = {
+        ...base, fingerprint: `fp_team_${i}`, predictionId: `pred_team_${i}`,
+        selectionKey: "ml_home", selectionLabel: "Lakers", line: null, playerId: null, stat: null, side: null,
+      };
+      const prop = {
+        ...base, fingerprint: `fp_prop_${i}`, predictionId: `pred_prop_${i}`, marketGroup: "prop",
+        selectionKey: "player:missing:pts:over:24.5", selectionLabel: "Ghost Player over 24.5 PTS",
+        line: 24.5, playerId: "missing", stat: "pts", side: "over",
+      };
+      (globalThis as any).__greenlightLedgerMemory.rows.set(team.fingerprint, team);
+      (globalThis as any).__greenlightLedgerMemory.rows.set(prop.fingerprint, prop);
+      void nowIso;
+    }
+    const { settleDuePredictions } = await import("./ledger-settle");
+    const first = await settleDuePredictions(null);
+    expect(first.settled).toBe(25);
+    expect(first.voided).toBe(25);
+    expect(first.remaining).toBe(2);
+    const second = await settleDuePredictions(null);
+    expect(second.settled).toBe(1);
+    expect(second.voided).toBe(1);
+    expect(second.remaining).toBe(0);
+    const stored = await listPredictions(null);
+    const voided = stored.filter((p) => p.settlementSource === "void");
+    expect(voided).toHaveLength(26);
+    expect(voided.every((p) => p.outcome === null && p.settledAt !== null)).toBe(true);
+    expect(voided[0].settlementDetail).toBe("void: player not in final box score");
+    vi.unstubAllGlobals();
+  });
+
+  it("voids dead props once a finished game is a few hours old instead of waiting half a day", async () => {
+    vi.resetModules();
+    const now = new Date("2026-12-24T11:00:00.000Z");
+    const matchDate = new Date(now.getTime() - 7 * 3600 * 1000).toISOString();
+    const ymd = matchDate.slice(0, 10).replace(/-/g, "");
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes(`basketball/nba/scoreboard?dates=${ymd}`)) {
+        return {
+          ok: true,
+          json: async () => ({
+            events: [{
+              id: "recent1",
+              status: { type: { state: "post" } },
+              competitions: [{
+                competitors: [
+                  { homeAway: "home", score: "110" },
+                  { homeAway: "away", score: "100" },
+                ],
+              }],
+            }],
+          }),
+          text: async () => "",
+        } as any;
+      }
+      return { ok: true, json: async () => ({}), text: async () => "" } as any;
+    });
+    resetMemoryLedger();
+    const base = {
+      predictedAt: matchDate, sport: "basketball" as const, league: "nba", matchId: "recent1",
+      matchDate, homeTeam: "Lakers", awayTeam: "Celtics", marketGroup: "team",
+      verdict: "green", rawProb: 0.6, calibratedProb: 0.6, modelVersion: "v1", ruleVersion: "r1",
+      ratingsThrough: null, dataGeneratedAt: null, boardFetchedAt: null,
+      oddsDecimal: 1.9, oddsImplied: 0.526, oddsAmerican: null, oddsProvider: "ESPN BET",
+      settledAt: null, outcome: null, actualValue: null, settlementDetail: null, settlementSource: null,
+    };
+    const team = {
+      ...base, fingerprint: "fp_recent_team", predictionId: "pred_recent_team",
+      selectionKey: "ml_home", selectionLabel: "Lakers", line: null, playerId: null, stat: null, side: null,
+    };
+    const prop = {
+      ...base, fingerprint: "fp_recent_prop", predictionId: "pred_recent_prop", marketGroup: "prop",
+      selectionKey: "player:missing:pts:over:24.5", selectionLabel: "Ghost Player over 24.5 PTS",
+      line: 24.5, playerId: "missing", stat: "pts", side: "over",
+    };
+    (globalThis as any).__greenlightLedgerMemory.rows.set(team.fingerprint, team);
+    (globalThis as any).__greenlightLedgerMemory.rows.set(prop.fingerprint, prop);
+    const { settleDuePredictions } = await import("./ledger-settle");
+    const report = await settleDuePredictions(null, now);
+    expect(report.settled).toBe(1);
+    expect(report.voided).toBe(1);
+    expect(report.remaining).toBe(0);
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("fractional outcomes and quarter lines", () => {

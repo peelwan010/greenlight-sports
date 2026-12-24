@@ -367,11 +367,21 @@ async function defaultSettle(db: D1Like | null, now: Date): Promise<HealResult> 
   const overview = await settleOverviewPicks(db, now);
   const remaining = main.remaining + live.remaining + overview.remaining;
   const settled = main.settled + live.settled + overview.settled;
+  const closedOut = main.voided + main.expired;
   const detail =
     `Settled ${main.settled} prediction${main.settled === 1 ? "" : "s"} (${main.matchesResolved} match${main.matchesResolved === 1 ? "" : "es"}), ` +
     `${live.settled} live snapshot${live.settled === 1 ? "" : "s"} and ${overview.settled} overview pick${overview.settled === 1 ? "" : "s"}.` +
-    (remaining > 0 ? ` ${remaining} still pending — press again to continue.` : " Nothing is left pending.");
-  return { ok: true, action: "settle", title: settled > 0 ? "Settlement ran" : "Nothing left to settle", detail, remaining };
+    (main.voided > 0 ? ` Voided ${main.voided} ungradeable prediction${main.voided === 1 ? "" : "s"} (player missing from final box score).` : "") +
+    (main.expired > 0 ? ` Expired ${main.expired} stale prediction${main.expired === 1 ? "" : "s"} with no result.` : "") +
+    (remaining > 0
+      ? settled + closedOut > 0
+        ? ` ${remaining} still pending — press again to continue.`
+        : ` ${remaining} still pending, but nothing could be graded yet: the oldest matches have no final result or are inside the grace window. Press again later.`
+      : " Nothing is left pending.");
+  if (remaining > 0 && settled === 0 && closedOut === 0) {
+    return { ok: false, action: "settle", title: "Settlement made no progress", detail, remaining };
+  }
+  return { ok: true, action: "settle", title: settled + closedOut > 0 ? "Settlement ran" : "Nothing left to settle", detail, remaining };
 }
 
 async function defaultLearn(db: D1Like | null, now: Date): Promise<HealResult> {

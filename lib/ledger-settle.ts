@@ -285,8 +285,13 @@ export interface SettleReport {
   checked: number;
   matchesResolved: number;
   settled: number;
+  voided: number;
+  expired: number;
   remaining: number;
 }
+
+const STALE_EXPIRE_MS = 3 * 24 * 60 * 60 * 1000;
+const VOID_GRACE_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Settle due predictions against ESPN final results. Only rows that are still
@@ -296,14 +301,20 @@ export async function settleDuePredictions(db: D1Like | null, now = new Date()):
   const cutoff = new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString();
   // Rows whose result can no longer be found are closed out so they stop sitting at the
   // head of the queue and blocking newer matches.
-  const staleCutoff = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000).toISOString();
-  await expireStalePredictions(db, staleCutoff, now.toISOString());
+  const staleCutoff = new Date(now.getTime() - STALE_EXPIRE_MS).toISOString();
+  const expired = await expireStalePredictions(db, staleCutoff, now.toISOString());
   // Pick matches, not raw rows: one prop-heavy game can hold hundreds of rows and used to
   // consume the whole per-run row cap, leaving other matches unsettled.
   const keys = await pendingMatchKeys(db, cutoff, 25);
-  if (!keys.length) return { checked: 0, matchesResolved: 0, settled: 0, remaining: 0 };
+  if (!keys.length) {
+    const remaining = await countPendingPredictions(db, cutoff);
+    return { checked: 0, matchesResolved: 0, settled: 0, voided: 0, expired, remaining };
+  }
   const pending = await pendingPredictionsForMatches(db, keys, cutoff);
-  if (!pending.length) return { checked: 0, matchesResolved: 0, settled: 0, remaining: 0 };
+  if (!pending.length) {
+    const remaining = await countPendingPredictions(db, cutoff);
+    return { checked: 0, matchesResolved: 0, settled: 0, voided: 0, expired, remaining };
+  }
 
   const groups = new Map<string, Prediction[]>();
   for (const p of pending) {
@@ -363,9 +374,29 @@ export async function settleDuePredictions(db: D1Like | null, now = new Date()):
       p.closingOddsImplied = 1 / dec;
     }
   }
+  // Props for players missing from the final box score (DNP, late scratch, parser gap) never
+  // grade and used to sit at the head of the queue until the stale cutoff, blocking newer
+  // matches. Once a final result has been available past the grace period, void them.
+  const voidCutoff = new Date(now.getTime() - VOID_GRACE_MS).toISOString();
+  const gradedIds = new Set(updated.map((p) => p.fingerprint));
+  const voids: Prediction[] = [];
+  for (const p of pending) {
+    if (gradedIds.has(p.fingerprint)) continue;
+    if (!results.has(`${p.sport}:${p.matchId}`)) continue;
+    if (p.matchDate >= voidCutoff) continue;
+    voids.push({
+      ...p,
+      settledAt: now.toISOString(),
+      outcome: null,
+      actualValue: null,
+      settlementDetail: p.playerId ? "void: player not in final box score" : "void: could not be graded from final result",
+      settlementSource: "void",
+    });
+  }
   const settled = await markSettled(db, updated);
+  const voided = await markSettled(db, voids);
   const remaining = await countPendingPredictions(db, cutoff);
-  return { checked, matchesResolved: results.size, settled, remaining };
+  return { checked, matchesResolved: results.size, settled, voided, expired, remaining };
 }
 
 /** Ledger rows for the API; when settlement is requested, settle first. */

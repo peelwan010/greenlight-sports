@@ -1,5 +1,5 @@
 export type DashboardTab = "finished" | "today" | "upcoming";
-export type SportKey = "football" | "basketball";
+export type SportKey = "football" | "basketball" | "tennis";
 
 export const IST_OFFSET_MS = 5.5 * 3600 * 1000;
 export const FINISHED_WINDOW_MS = 24 * 3600 * 1000;
@@ -7,6 +7,7 @@ export const TODAY_UPCOMING_MS = 12 * 3600 * 1000;
 export const UPCOMING_WINDOW_MS = 24 * 3600 * 1000;
 export const FOOTBALL_DURATION_MS = 2 * 3600 * 1000;
 export const BBALL_DURATION_MS = 2.5 * 3600 * 1000;
+export const TENNIS_DURATION_MS = 3.5 * 3600 * 1000;
 export const POST_GRACE_MS = 5 * 60 * 1000;
 export const LIVE_GRACE_AFTER_DURATION_MS = 60 * 60 * 1000;
 
@@ -27,7 +28,9 @@ export function istDayOfInstant(value: string | Date): string {
 }
 
 export function matchDurationMs(sport: SportKey | undefined): number {
-  return sport === "basketball" ? BBALL_DURATION_MS : FOOTBALL_DURATION_MS;
+  if (sport === "basketball") return BBALL_DURATION_MS;
+  if (sport === "tennis") return TENNIS_DURATION_MS;
+  return FOOTBALL_DURATION_MS;
 }
 
 /** Official finish time: the stored completion instant, else kickoff plus the sport's playing time. */

@@ -7,6 +7,7 @@ import type { LeagueKey, PickRecommendation, SportsBoard, SportsGame } from "@/l
 import BoardPending from "@/components/BoardPending";
 import SportDisabled from "@/components/SportDisabled";
 import { SectionHead } from "@/components/ui";
+import { splitDashboardWindow } from "@/lib/tab-window";
 
 const SPORT_COPY: Record<LeagueKey, { league: string; label: string; path: string; blurb: string }> = {
   mlb: {
@@ -23,7 +24,7 @@ const SPORT_COPY: Record<LeagueKey, { league: string; label: string; path: strin
   },
 };
 
-type Tab = "upcoming" | "live" | "finished" | "all";
+type Tab = "upcoming" | "live" | "finished" | "today" | "all";
 
 function pctLabel(p: number): string {
   return `${(p * 100).toFixed(1)}%`;
@@ -214,11 +215,19 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
   const copy = SPORT_COPY[sport];
   const baseId = useId().replace(/:/g, "");
   const [board, setBoard] = useState<SportsBoard | null>(initial ?? null);
-  const [tab, setTab] = useState<Tab>("upcoming");
+  const isWindowed = sport === "tennis";
+  const [tab, setTab] = useState<Tab>(isWindowed ? "today" : "upcoming");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
-  const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ upcoming: null, live: null, finished: null, all: null });
+  const [clock, setClock] = useState(() => Date.now());
+  const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ upcoming: null, live: null, finished: null, today: null, all: null });
+
+  useEffect(() => {
+    if (!isWindowed) return;
+    const id = setInterval(() => setClock(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, [isWindowed]);
 
   const load = useCallback(
     async (force = false) => {
@@ -265,34 +274,78 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
     };
   }, [initial, load]);
 
-  const counts = useMemo(() => {
-    const games = board?.games ?? [];
+  const split = useMemo(() => {
+    if (!isWindowed) return null;
+    const items = (board?.games ?? []).map((g) => ({
+      id: g.id,
+      statusState: g.status.state,
+      kickoff: g.date,
+      sport: "tennis" as const,
+      game: g,
+    }));
+    return splitDashboardWindow(items, clock);
+  }, [board, clock, isWindowed]);
+
+  const counts = useMemo<Record<Tab, number>>(() => {
+    const all = board?.games ?? [];
+    if (split) {
+      return {
+        finished: split.finished.length,
+        today: split.live.length + split.today.length,
+        upcoming: split.upcoming.length,
+        live: split.live.length,
+        all: all.length,
+      };
+    }
     return {
-      upcoming: games.filter((g) => g.status.state === "pre").length,
-      live: games.filter((g) => g.status.state === "in").length,
-      finished: games.filter((g) => g.status.state === "post").length,
-      all: games.length,
+      upcoming: all.filter((g) => g.status.state === "pre").length,
+      live: all.filter((g) => g.status.state === "in").length,
+      finished: all.filter((g) => g.status.state === "post").length,
+      today: 0,
+      all: all.length,
     };
-  }, [board]);
+  }, [board, split]);
 
   const games = useMemo(() => {
     const all = board?.games ?? [];
+    if (split) {
+      if (tab === "finished") return split.finished.map((x) => x.game);
+      if (tab === "today") return [...split.live, ...split.today].map((x) => x.game);
+      return split.upcoming.map((x) => x.game);
+    }
     if (tab === "all") return [...all].reverse();
+    if (tab === "today") return all.filter((g) => g.status.state === "in");
     const state = tab === "upcoming" ? "pre" : tab === "live" ? "in" : "post";
     return all.filter((g) => g.status.state === state);
-  }, [board, tab]);
+  }, [board, tab, split]);
+
+  const visibleIds = useMemo(() => {
+    if (!split) return null;
+    return new Set([...split.finished, ...split.live, ...split.today, ...split.upcoming].map((x) => x.id));
+  }, [split]);
+
+  const topPicks = useMemo(() => {
+    const picks = board?.topPicks ?? [];
+    return visibleIds ? picks.filter((p) => visibleIds.has(p.gameId)) : picks;
+  }, [board, visibleIds]);
 
   if (board?.disabled) {
     return <SportDisabled league={copy.league} label={copy.label} boardPath={copy.path} />;
   }
 
   const failed = board?.refresh.status === "failed";
-  const TABS: [Tab, string][] = [
-    ["upcoming", "Upcoming"],
-    ["live", "Live"],
-    ["finished", "Finished"],
-    ["all", "All"],
-  ];
+  const TABS: [Tab, string][] = isWindowed
+    ? [
+        ["finished", "Finished"],
+        ["today", "Today / Live"],
+        ["upcoming", "Upcoming"],
+      ]
+    : [
+        ["upcoming", "Upcoming"],
+        ["live", "Live"],
+        ["finished", "Finished"],
+        ["all", "All"],
+      ];
 
   function onTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, idx: number) {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
@@ -331,6 +384,11 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
         {board ? `${new Date(board.generatedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })} IST · ` : ""}
         {board ? `Free verified feed: ${failed ? "refresh failed" : board.refresh.status === "partial" ? "partial data" : "live"}` : "Connecting to the verified feed"}
       </p>
+      {isWindowed ? (
+        <p className="mt-1 text-[11.5px] text-[var(--faint)]">
+          Finished = last 24h · Today / Live = live + starts within 12h · Upcoming = 12–24h out
+        </p>
+      ) : null}
     </>
   );
 
@@ -373,9 +431,9 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
 
       <section className="mt-6" aria-label="Best bets">
         <SectionHead eyebrow="Consistency-first picks" title="Best bets right now" />
-        {board.topPicks.length > 0 ? (
+        {topPicks.length > 0 ? (
           <div className="grid gap-2 md:grid-cols-2">
-            {board.topPicks.slice(0, 6).map((p) => (
+            {topPicks.slice(0, 6).map((p) => (
               <div key={p.id} className="card-soft p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[13px] font-semibold text-[var(--heading)]">{p.selection}</span>
@@ -436,7 +494,9 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
             <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--muted)]">
               {board.games.length === 0
                 ? "The free verified feed has no fixtures on its current slate (this is normal around an off day, an off-season or between tournament rounds). Nothing is invented to fill the space."
-                : "Try another tab, or check the All tab for the full feed."}
+                : isWindowed
+                  ? "Try another window — matches appear here when they are within 24 hours of starting."
+                  : "Try another tab, or check the All tab for the full feed."}
             </p>
           </div>
         ) : null}

@@ -223,7 +223,7 @@ export async function expireStalePredictions(db: D1Like | null, beforeIso: strin
       if (p.settledAt !== null || p.matchDate >= beforeIso) continue;
       store.rows.set(fp, {
         ...p, settledAt: nowIso, outcome: null, actualValue: null,
-        settlementDetail: "expired: no result found within 14 days", settlementSource: "expired",
+        settlementDetail: "expired: no result found within 3 days", settlementSource: "expired",
       });
       n++;
     }
@@ -232,7 +232,7 @@ export async function expireStalePredictions(db: D1Like | null, beforeIso: strin
   const res = await db.prepare(
     `UPDATE predictions SET settled_at = ?, outcome = NULL, actual_value = NULL, settlement_detail = ?, settlement_source = 'expired'
      WHERE settled_at IS NULL AND match_date < ?`,
-  ).bind(nowIso, "expired: no result found within 14 days", beforeIso).run();
+  ).bind(nowIso, "expired: no result found within 3 days", beforeIso).run();
   return res?.meta?.changes ?? 0;
 }
 
