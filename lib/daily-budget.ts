@@ -102,7 +102,7 @@ function resultFrom(
 export async function reserveDailyBudget(
   db: D1Like | null,
   policy: DailyBudgetPolicy,
-  opts: { bucket: BudgetBucket; liveActive?: boolean; borrowLive?: boolean; cost?: number; nowMs?: number },
+  opts: { bucket: BudgetBucket; liveActive?: boolean; borrowLive?: boolean; catchUp?: boolean; cost?: number; nowMs?: number },
 ): Promise<DailyBudgetReservation> {
   const nowMs = opts.nowMs ?? Date.now();
   const cost = Math.max(1, Math.floor(opts.cost ?? 1));
@@ -116,7 +116,9 @@ export async function reserveDailyBudget(
     ? allocation.total
     : opts.borrowLive
       ? allocation.total
-      : Math.min(allocation.regular, regularAllowanceAt(allocation.regular, nowMs));
+      : opts.catchUp
+        ? allocation.regular
+        : Math.min(allocation.regular, regularAllowanceAt(allocation.regular, nowMs));
   const bucketCap = bucket === "live" ? allocation.live : regularCap;
   if (cost > allocation.total || cost > bucketCap) {
     return resultFrom(false, allocation, 0, 0, 0, false, bucket === "live" ? "live_reserve" : "regular_pace");

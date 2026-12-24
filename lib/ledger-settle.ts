@@ -3,9 +3,9 @@ import { statmuseMatchScore, statmusePlayerLine } from "./statmuse";
 import { applyResults, normalizePlayerName, type MatchResult, type Prediction } from "./ledger";
 import {
   countPendingPredictions,
-  expireStalePredictions,
+  expireStalePredictionsDetailed,
   listPredictions,
-  markSettled,
+  markSettledDetailed,
   pendingMatchKeys,
   pendingPredictionsForMatches,
   type D1Like,
@@ -288,6 +288,7 @@ export interface SettleReport {
   voided: number;
   expired: number;
   remaining: number;
+  budgetLimited: boolean;
 }
 
 const STALE_EXPIRE_MS = 3 * 24 * 60 * 60 * 1000;
@@ -302,18 +303,19 @@ export async function settleDuePredictions(db: D1Like | null, now = new Date()):
   // Rows whose result can no longer be found are closed out so they stop sitting at the
   // head of the queue and blocking newer matches.
   const staleCutoff = new Date(now.getTime() - STALE_EXPIRE_MS).toISOString();
-  const expired = await expireStalePredictions(db, staleCutoff, now.toISOString());
+  const expiry = await expireStalePredictionsDetailed(db, staleCutoff, now.toISOString(), { catchUp: true });
+  const expired = expiry.changed;
   // Pick matches, not raw rows: one prop-heavy game can hold hundreds of rows and used to
   // consume the whole per-run row cap, leaving other matches unsettled.
   const keys = await pendingMatchKeys(db, cutoff, 60);
   if (!keys.length) {
     const remaining = await countPendingPredictions(db, cutoff);
-    return { checked: 0, matchesResolved: 0, settled: 0, voided: 0, expired, remaining };
+    return { checked: 0, matchesResolved: 0, settled: 0, voided: 0, expired, remaining, budgetLimited: expiry.limited };
   }
   const pending = await pendingPredictionsForMatches(db, keys, cutoff);
   if (!pending.length) {
     const remaining = await countPendingPredictions(db, cutoff);
-    return { checked: 0, matchesResolved: 0, settled: 0, voided: 0, expired, remaining };
+    return { checked: 0, matchesResolved: 0, settled: 0, voided: 0, expired, remaining, budgetLimited: expiry.limited };
   }
 
   const groups = new Map<string, Prediction[]>();
@@ -393,10 +395,18 @@ export async function settleDuePredictions(db: D1Like | null, now = new Date()):
       settlementSource: "void",
     });
   }
-  const settled = await markSettled(db, updated);
-  const voided = await markSettled(db, voids);
+  const settledOutcome = await markSettledDetailed(db, updated, { catchUp: true });
+  const voidOutcome = await markSettledDetailed(db, voids, { catchUp: true });
   const remaining = await countPendingPredictions(db, cutoff);
-  return { checked, matchesResolved: results.size, settled, voided, expired, remaining };
+  return {
+    checked,
+    matchesResolved: results.size,
+    settled: settledOutcome.changed,
+    voided: voidOutcome.changed,
+    expired,
+    remaining,
+    budgetLimited: expiry.limited || settledOutcome.limited || voidOutcome.limited,
+  };
 }
 
 /** Ledger rows for the API; when settlement is requested, settle first. */

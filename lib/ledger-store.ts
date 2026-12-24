@@ -71,14 +71,19 @@ export function newPredictionId(fingerprint: string): string {
   return `pred_${fingerprint.slice(0, 24)}`;
 }
 
+export interface LedgerWriteOutcome {
+  changed: number;
+  requested: number;
+  limited: boolean;
+}
+
 /**
  * Append predictions. Existing fingerprints are ignored, so re-recording the same
  * board is a no-op and a stored prediction is never overwritten. Rows for matches
  * that have already kicked off are skipped so only prospective calls are stored.
- * Returns the number of newly inserted rows.
  */
-export async function recordPredictions(db: D1Like | null, rows: NewPrediction[]): Promise<number> {
-  if (!rows.length) return 0;
+export async function recordPredictionsDetailed(db: D1Like | null, rows: NewPrediction[]): Promise<LedgerWriteOutcome> {
+  if (!rows.length) return { changed: 0, requested: 0, limited: false };
   const now = new Date().toISOString();
   const full: Prediction[] = rows.map((r) => ({
     ...r,
@@ -95,21 +100,30 @@ export async function recordPredictions(db: D1Like | null, rows: NewPrediction[]
       store.rows.set(p.fingerprint, p);
       inserted++;
     }
-    return inserted;
+    return { changed: inserted, requested: full.length, limited: false };
   }
   let inserted = 0;
-  for (let i = 0; i < full.length; i += 40) {
-    const chunk = full.slice(i, i + 40).filter((p) => new Date(p.matchDate).getTime() > new Date(now).getTime());
-    if (!chunk.length) continue;
+  let limited = false;
+  const future = full.filter((p) => new Date(p.matchDate).getTime() > new Date(now).getTime());
+  for (let i = 0; i < future.length; i += 40) {
+    const chunk = future.slice(i, i + 40);
     const budget = await reserveD1WritesBudget(db, chunk.length, { live: false });
-    if (!budget.allowed) break;
+    if (!budget.allowed) {
+      limited = true;
+      console.warn(`prediction writes paused by daily D1 budget after ${inserted} of ${future.length} rows`);
+      break;
+    }
     const stmts = chunk.map((p) => db.prepare(INSERT_SQL).bind(...rowValues(p)));
     const results = await db.batch(stmts);
     const changed = results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
     inserted += changed;
     await refundD1WritesBudget(db, chunk.length - changed, { live: false });
   }
-  return inserted;
+  return { changed: inserted, requested: future.length, limited };
+}
+
+export async function recordPredictions(db: D1Like | null, rows: NewPrediction[]): Promise<number> {
+  return (await recordPredictionsDetailed(db, rows)).changed;
 }
 
 function fromDbRow(r: any): Prediction {
@@ -220,7 +234,12 @@ export async function pendingPredictionsForMatches(db: D1Like | null, keys: Pend
 }
 
 /** Close out stale unsettled rows whose result can never be found, so they stop blocking the queue. */
-export async function expireStalePredictions(db: D1Like | null, beforeIso: string, nowIso: string): Promise<number> {
+export async function expireStalePredictionsDetailed(
+  db: D1Like | null,
+  beforeIso: string,
+  nowIso: string,
+  opts: { catchUp?: boolean } = {},
+): Promise<LedgerWriteOutcome> {
   if (!db) {
     const store = memory();
     let n = 0;
@@ -232,17 +251,26 @@ export async function expireStalePredictions(db: D1Like | null, beforeIso: strin
       });
       n++;
     }
-    return n;
+    return { changed: n, requested: n, limited: false };
   }
-  const budget = await reserveD1WritesBudget(db, 1, { live: false });
-  if (!budget.allowed) return 0;
+  const stale = await countPendingPredictions(db, beforeIso);
+  if (stale <= 0) return { changed: 0, requested: 0, limited: false };
+  const budget = await reserveD1WritesBudget(db, stale, { live: false, catchUp: opts.catchUp === true });
+  if (!budget.allowed) {
+    console.warn(`stale prediction expiry paused by daily D1 budget with ${stale} rows waiting`);
+    return { changed: 0, requested: stale, limited: true };
+  }
   const res = await db.prepare(
     `UPDATE predictions SET settled_at = ?, outcome = NULL, actual_value = NULL, settlement_detail = ?, settlement_source = 'expired'
      WHERE settled_at IS NULL AND match_date < ?`,
   ).bind(nowIso, "expired: no result found within 3 days", beforeIso).run();
   const changed = res?.meta?.changes ?? 0;
-  if (changed < 1) await refundD1WritesBudget(db, 1 - changed, { live: false });
-  return changed;
+  if (changed < stale) await refundD1WritesBudget(db, stale - changed, { live: false });
+  return { changed, requested: stale, limited: false };
+}
+
+export async function expireStalePredictions(db: D1Like | null, beforeIso: string, nowIso: string): Promise<number> {
+  return (await expireStalePredictionsDetailed(db, beforeIso, nowIso)).changed;
 }
 
 export interface LedgerTotals {
@@ -282,8 +310,12 @@ export async function countPendingPredictions(db: D1Like | null, beforeIso: stri
   return Number(res?.n ?? 0);
 }
 
-export async function markSettled(db: D1Like | null, updated: Prediction[]): Promise<number> {
-  if (!updated.length) return 0;
+export async function markSettledDetailed(
+  db: D1Like | null,
+  updated: Prediction[],
+  opts: { catchUp?: boolean } = {},
+): Promise<LedgerWriteOutcome> {
+  if (!updated.length) return { changed: 0, requested: 0, limited: false };
   if (!db) {
     const store = memory();
     let n = 0;
@@ -297,13 +329,18 @@ export async function markSettled(db: D1Like | null, updated: Prediction[]): Pro
       });
       n++;
     }
-    return n;
+    return { changed: n, requested: updated.length, limited: false };
   }
   let n = 0;
+  let limited = false;
   for (let i = 0; i < updated.length; i += 100) {
     const chunk = updated.slice(i, i + 100);
-    const budget = await reserveD1WritesBudget(db, chunk.length, { live: false });
-    if (!budget.allowed) break;
+    const budget = await reserveD1WritesBudget(db, chunk.length, { live: false, catchUp: opts.catchUp === true });
+    if (!budget.allowed) {
+      limited = true;
+      console.warn(`settlement writes paused by daily D1 budget after ${n} of ${updated.length} rows`);
+      break;
+    }
     const stmts = chunk.map((p) => db.prepare(UPDATE_SQL).bind(
       p.settledAt, p.outcome, p.actualValue, p.settlementDetail, p.settlementSource,
       p.closingOddsDecimal ?? null, p.closingOddsImplied ?? null, p.predictionId,
@@ -313,5 +350,9 @@ export async function markSettled(db: D1Like | null, updated: Prediction[]): Pro
     n += changed;
     if (changed < chunk.length) await refundD1WritesBudget(db, chunk.length - changed, { live: false });
   }
-  return n;
+  return { changed: n, requested: updated.length, limited };
+}
+
+export async function markSettled(db: D1Like | null, updated: Prediction[]): Promise<number> {
+  return (await markSettledDetailed(db, updated)).changed;
 }

@@ -1,6 +1,6 @@
 import { basketballData, footballData } from "./data";
 import { basketballLedgerRows, footballLedgerRows, sportsBoardLedgerRows, type NewPrediction } from "./ledger";
-import { recordPredictions, resolveLedgerDb } from "./ledger-store";
+import { recordPredictionsDetailed, resolveLedgerDb } from "./ledger-store";
 import { isSportEnabled } from "./sport-settings";
 import type { SportsBoard } from "./sports/types";
 
@@ -9,6 +9,7 @@ export interface LedgerWriteResult {
   recorded: number;
   settled: number;
   rows: number;
+  budgetLimited: boolean;
 }
 
 // Recording runs inside the board response path, which has a very small CPU budget
@@ -17,22 +18,22 @@ export interface LedgerWriteResult {
 export async function recordFootballBoard(board: Parameters<typeof footballLedgerRows>[0]): Promise<LedgerWriteResult> {
   const db = await resolveLedgerDb();
   const rows: NewPrediction[] = await footballLedgerRows(board, footballData()?.generatedAt ?? null);
-  const recorded = await recordPredictions(db, rows);
-  return { storage: db ? "d1" : "memory", recorded, settled: 0, rows: rows.length };
+  const outcome = await recordPredictionsDetailed(db, rows);
+  return { storage: db ? "d1" : "memory", recorded: outcome.changed, settled: 0, rows: rows.length, budgetLimited: outcome.limited };
 }
 
 export async function recordBasketballBoard(board: Parameters<typeof basketballLedgerRows>[0]): Promise<LedgerWriteResult> {
-  if (!(await isSportEnabled("nba"))) return { storage: "memory", recorded: 0, settled: 0, rows: 0 };
+  if (!(await isSportEnabled("nba"))) return { storage: "memory", recorded: 0, settled: 0, rows: 0, budgetLimited: false };
   const db = await resolveLedgerDb();
   const rows: NewPrediction[] = await basketballLedgerRows(board, basketballData()?.generatedAt ?? null);
-  const recorded = await recordPredictions(db, rows);
-  return { storage: db ? "d1" : "memory", recorded, settled: 0, rows: rows.length };
+  const outcome = await recordPredictionsDetailed(db, rows);
+  return { storage: db ? "d1" : "memory", recorded: outcome.changed, settled: 0, rows: rows.length, budgetLimited: outcome.limited };
 }
 
 export async function recordSportsBoard(board: SportsBoard): Promise<LedgerWriteResult> {
-  if (!(await isSportEnabled(board.sport)) || board.disabled) return { storage: "memory", recorded: 0, settled: 0, rows: 0 };
+  if (!(await isSportEnabled(board.sport)) || board.disabled) return { storage: "memory", recorded: 0, settled: 0, rows: 0, budgetLimited: false };
   const db = await resolveLedgerDb();
   const rows: NewPrediction[] = await sportsBoardLedgerRows(board, board.generatedAt);
-  const recorded = await recordPredictions(db, rows);
-  return { storage: db ? "d1" : "memory", recorded, settled: 0, rows: rows.length };
+  const outcome = await recordPredictionsDetailed(db, rows);
+  return { storage: db ? "d1" : "memory", recorded: outcome.changed, settled: 0, rows: rows.length, budgetLimited: outcome.limited };
 }

@@ -34,7 +34,7 @@ export interface D1BudgetReservation {
 export async function reserveD1WritesBudget(
   db: D1Like | null,
   rows: number,
-  opts: { live: boolean; nowMs?: number },
+  opts: { live: boolean; catchUp?: boolean; nowMs?: number },
 ): Promise<D1BudgetReservation> {
   if (!db || rows <= 0) {
     const allocation = allocateDailyBudget(d1DailyWriteLimit(), 0.3, 0.99);
@@ -45,6 +45,7 @@ export async function reserveD1WritesBudget(
     bucket: opts.live ? "live" : "regular",
     liveActive: opts.live,
     borrowLive: !opts.live && d1LiveReserveReleased(nowMs),
+    catchUp: !opts.live && opts.catchUp === true,
     cost: Math.floor(rows) + 1,
     nowMs,
   });

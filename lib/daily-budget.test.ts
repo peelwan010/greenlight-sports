@@ -79,6 +79,14 @@ describe("daily budget", () => {
     expect(totalFull).toMatchObject({ allowed: false, used: 990, reason: "exhausted" });
   });
 
+  it("allows catch-up backlog work up to the regular cap without touching the live reserve", async () => {
+    const db = sqliteDb();
+    const burst = await reserveDailyBudget(db, policy, { bucket: "regular", catchUp: true, cost: 150, nowMs: NOW });
+    expect(burst).toMatchObject({ allowed: true, used: 150, regularUsed: 150, liveUsed: 0 });
+    const over = await reserveDailyBudget(db, policy, { bucket: "regular", catchUp: true, cost: 150, nowMs: NOW });
+    expect(over).toMatchObject({ allowed: false, reason: "regular_pace", regularUsed: 150, liveUsed: 0 });
+  });
+
   it("refunds rows a write did not actually change", async () => {
     const db = sqliteDb();
     await reserveDailyBudget(db, policy, { bucket: "regular", cost: 10, nowMs: NOW });

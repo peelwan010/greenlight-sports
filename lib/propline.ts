@@ -48,6 +48,7 @@ let quota = { day: "", used: 0, regularUsed: 0, liveUsed: 0 };
 let quotaScope: "shared" | "process" = "process";
 let liveGames: { start: number; end: number; live: boolean }[] = [];
 let liveScheduleKnown = false;
+let liveScheduleDay = "";
 
 export function clearProplineCache(): void {
   cache = null;
@@ -58,6 +59,7 @@ export function clearProplineCache(): void {
   quotaScope = "process";
   liveGames = [];
   liveScheduleKnown = false;
+  liveScheduleDay = "";
   resetProcessDailyBudgets();
 }
 
@@ -92,6 +94,33 @@ export function proplineQuotaScope(): "shared" | "process" {
 const NBA_GAME_MS = 3 * 60 * 60 * 1000;
 const SOCCER_GAME_MS = 165 * 60 * 1000;
 
+const SCHEDULE_BASE_MS = Date.UTC(2020, 0, 1);
+const SCHEDULE_UNIT_BITS = 24;
+const SCHEDULE_UNIT = 2 ** SCHEDULE_UNIT_BITS;
+
+function utcDay(nowMs: number): string {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+function encodeLiveSchedule(games: { start: number; end: number }[]): number {
+  if (!games.length) return 1;
+  const start = Math.min(...games.map((g) => g.start));
+  const end = Math.max(...games.map((g) => g.end));
+  const startMin = Math.max(0, Math.floor((start - SCHEDULE_BASE_MS) / 60_000));
+  const endMin = Math.max(0, Math.floor((end - SCHEDULE_BASE_MS) / 60_000));
+  return startMin * SCHEDULE_UNIT + endMin;
+}
+
+function decodeLiveSchedule(value: number): { start: number; end: number }[] | null {
+  if (value === 1) return [];
+  if (!Number.isFinite(value) || value <= 1) return null;
+  const startMin = Math.floor(value / SCHEDULE_UNIT);
+  const endMin = value - startMin * SCHEDULE_UNIT;
+  const start = SCHEDULE_BASE_MS + startMin * 60_000;
+  const end = SCHEDULE_BASE_MS + endMin * 60_000;
+  return end > start ? [{ start, end }] : null;
+}
+
 function updateLiveSchedule(payload: unknown, nowMs: number, durationMs: number): void {
   const events = Array.isArray(payload) ? payload : [];
   const dayStart = Date.UTC(new Date(nowMs).getUTCFullYear(), new Date(nowMs).getUTCMonth(), new Date(nowMs).getUTCDate());
@@ -108,6 +137,40 @@ function updateLiveSchedule(payload: unknown, nowMs: number, durationMs: number)
   }
   liveGames = games;
   liveScheduleKnown = true;
+  liveScheduleDay = utcDay(nowMs);
+}
+
+async function hydrateLiveSchedule(db: D1Like | null, nowMs: number): Promise<void> {
+  const day = utcDay(nowMs);
+  if (liveScheduleKnown && liveScheduleDay !== day) {
+    liveGames = [];
+    liveScheduleKnown = false;
+    liveScheduleDay = "";
+  }
+  if (!db || liveScheduleKnown) return;
+  try {
+    const row = await db.prepare(
+      "SELECT live_until FROM provider_quota WHERE provider = ? AND day = ?",
+    ).bind(PROPLINE_BUDGET.provider, day).first<{ live_until?: number }>();
+    const schedule = decodeLiveSchedule(Number(row?.live_until ?? 0));
+    if (!schedule) return;
+    liveGames = schedule.map((g) => ({ ...g, live: false }));
+    liveScheduleKnown = true;
+    liveScheduleDay = day;
+  } catch {
+    // Migration 0014 may not be applied yet; fall back to in-memory state.
+  }
+}
+
+async function persistLiveSchedule(db: D1Like | null, nowMs: number): Promise<void> {
+  if (!db || !liveScheduleKnown) return;
+  try {
+    await db.prepare(
+      "UPDATE provider_quota SET live_until = ? WHERE provider = ? AND day = ?",
+    ).bind(encodeLiveSchedule(liveGames), PROPLINE_BUDGET.provider, utcDay(nowMs)).run();
+  } catch {
+    // Schedule persistence is best-effort; quota accounting still works in memory.
+  }
 }
 
 function proplineLiveState(nowMs: number): { liveActive: boolean; borrowLive: boolean } {
@@ -273,8 +336,10 @@ export async function loadProplineNbaMarkets(force = false, nowMs: number = Date
   // No shared in-flight promise: on Cloudflare Workers an I/O promise belongs to the
   // request that started it, and handing it to another request throws.
   try {
+    const db = await resolveLedgerDb();
+    await hydrateLiveSchedule(db, nowMs);
     const live = proplineLiveState(nowMs);
-    const reservation = await reserveProplineQuota(await resolveLedgerDb(), nowMs, live);
+    const reservation = await reserveProplineQuota(db, nowMs, live);
     if (!reservation.allowed) {
       return failureSnapshot(
         reservation.reason === "migration_missing"
@@ -293,6 +358,7 @@ export async function loadProplineNbaMarkets(force = false, nowMs: number = Date
     if (!res.ok) throw new Error(`PropLine HTTP ${res.status}`);
     const payload = await res.json();
     updateLiveSchedule(payload, nowMs, NBA_GAME_MS);
+    await persistLiveSchedule(db, nowMs);
     const markets = parseProplineOdds(payload, retrievedAt);
     if (!markets.length) throw new Error("PropLine returned no exact player markets");
     const snapshot: ProplineSnapshot = { markets, fetchedAt: retrievedAt, stale: false, error: null };
@@ -514,6 +580,7 @@ export async function loadProplineSoccerOdds(
   if (!key) return hit ? { ...hit.snapshot, stale: true, error: "PropLine API key not configured" } : { ...empty, error: "PropLine API key not configured" };
   try {
     const db = await resolveLedgerDb().catch(() => null);
+    await hydrateLiveSchedule(db, nowMs);
     const live = proplineLiveState(nowMs);
     const quotaCheck = await reserveProplineQuota(db, nowMs, live);
     if (!quotaCheck.allowed) return hit ? { ...hit.snapshot, stale: true, error: "PropLine daily quota reached" } : { ...empty, error: "PropLine daily quota reached" };
@@ -527,6 +594,7 @@ export async function loadProplineSoccerOdds(
     const retrievedAt = new Date(nowMs).toISOString();
     const payload = await res.json();
     updateLiveSchedule(payload, nowMs, SOCCER_GAME_MS);
+    await persistLiveSchedule(db, nowMs);
     const fixtures = parseProplineSoccerOdds(payload, retrievedAt);
     const snapshot: ProplineSoccerSnapshot = { fixtures, fetchedAt: retrievedAt, stale: false, error: null };
     soccerCache.set(league, { at: nowMs, snapshot });
