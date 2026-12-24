@@ -493,9 +493,14 @@ export async function runLearning(db: D1Like, now = new Date()): Promise<Learnin
     }
   }
   if (report.promoted.length || report.promotedSegments.length) {
-    const saved = await saveSettings(db, next, at);
-    report.version = saved.version;
-    report.updatedAt = saved.updatedAt;
+    try {
+      const saved = await saveSettings(db, next, at);
+      report.version = saved.version;
+      report.updatedAt = saved.updatedAt;
+    } catch (e) {
+      report.skipped = `could not save learned settings: ${e instanceof Error ? e.message : String(e)}`;
+      report.ok = false;
+    }
   }
   return report;
 }

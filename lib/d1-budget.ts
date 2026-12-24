@@ -90,7 +90,10 @@ export async function budgetMigrationState(db: D1Like | null): Promise<BudgetMig
 export async function applyD1BudgetMigration(db: D1Like | null): Promise<{ ok: boolean; added: string[]; detail: string }> {
   if (!db) return { ok: false, added: [], detail: "No shared database is bound in this environment." };
   const state = await budgetMigrationState(db);
-  if (state === "ready") return { ok: true, added: [], detail: "The 70/30 budget columns are already present." };
+  if (state === "ready") {
+    await recordBudgetMigration(db);
+    return { ok: true, added: [], detail: "The 70/30 budget columns are already present." };
+  }
   if (state !== "missing_columns") {
     return {
       ok: false,
@@ -111,5 +114,17 @@ export async function applyD1BudgetMigration(db: D1Like | null): Promise<{ ok: b
     }
   }
   await db.prepare("UPDATE provider_quota SET regular_used = used WHERE regular_used = 0 AND live_used = 0").run();
+  await recordBudgetMigration(db);
   return { ok: true, added, detail: `Added ${added.join(", ") || "no"} columns and moved existing daily usage to the regular bucket.` };
+}
+
+const BUDGET_MIGRATION_NAME = "0014_daily_budget_buckets.sql";
+
+/** Record the budget migration so a later Wrangler deploy does not try to re-apply it. */
+async function recordBudgetMigration(db: D1Like): Promise<void> {
+  try {
+    await db.prepare("INSERT OR IGNORE INTO d1_migrations (name) VALUES (?)").bind(BUDGET_MIGRATION_NAME).run();
+  } catch {
+    // Older test databases have no d1_migrations table; the columns are what matter.
+  }
 }

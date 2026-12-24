@@ -1,5 +1,6 @@
 import type { D1Like } from "./ledger-store";
 import { applyPlatt, type PlattModel } from "./calibration";
+import { refundD1WritesBudget, reserveD1WritesBudget } from "./d1-budget";
 
 export interface FootballRuleSettings {
   avoidProb: number;
@@ -203,10 +204,13 @@ export async function loadSettings(db: D1Like | null | undefined): Promise<Model
 }
 
 export async function saveSettings(db: D1Like, settings: ModelSettings, updatedAt: string): Promise<ModelSettings> {
+  const budget = await reserveD1WritesBudget(db, 1, { live: false });
+  if (!budget.allowed) throw new Error(`D1 write budget unavailable: ${budget.reason ?? "exhausted"}`);
   const next = normalizeSettings({ ...settings, updatedAt });
-  await db.prepare(
+  const res = await db.prepare(
     "INSERT INTO model_settings (key, value, version, updated_at) VALUES ('active', ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, version = excluded.version, updated_at = excluded.updated_at",
   ).bind(JSON.stringify(next), next.version, updatedAt).run();
+  if (!(res?.meta?.changes ?? 1)) await refundD1WritesBudget(db, 1, { live: false });
   cache = { db, value: next, at: Date.now() };
   return next;
 }
@@ -221,10 +225,13 @@ export interface ExperimentRow {
 }
 
 export async function saveExperiment(db: D1Like, row: Omit<ExperimentRow, "createdAt"> & { createdAt?: string }): Promise<void> {
+  const budget = await reserveD1WritesBudget(db, 1, { live: false });
+  if (!budget.allowed) throw new Error(`D1 write budget unavailable: ${budget.reason ?? "exhausted"}`);
   const createdAt = row.createdAt ?? new Date().toISOString();
-  await db.prepare(
+  const res = await db.prepare(
     "INSERT OR REPLACE INTO model_experiments (id, created_at, settings_version, accepted, summary, detail) VALUES (?, ?, ?, ?, ?, ?)",
   ).bind(row.id, createdAt, row.settingsVersion, row.accepted ? 1 : 0, row.summary, row.detail).run();
+  if (!(res?.meta?.changes ?? 1)) await refundD1WritesBudget(db, 1, { live: false });
 }
 
 export async function recentExperiments(db: D1Like, limit = 20): Promise<ExperimentRow[]> {

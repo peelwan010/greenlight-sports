@@ -70,13 +70,16 @@ export async function readGithubOperations(
   const links = githubLinks(repo);
   const base: OperationsGithub = { repo, visibility: "unknown", lastCommitAt: null, daysSinceCommit: null, ...links };
   try {
+    const token = process.env.GITHUB_TOKEN?.trim();
+    const headers: Record<string, string> = { Accept: "application/vnd.github+json", "User-Agent": "greenlight-sports-runbook" };
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetcher(`https://api.github.com/repos/${repo}`, {
-      headers: { Accept: "application/vnd.github+json", "User-Agent": "greenlight-sports-runbook" },
+      headers,
       cache: "no-store",
       signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) return base;
-    const data = (await res.json()) as { private?: unknown; pushed_at?: unknown };
+    const data = (await res.json()) as { private?: unknown, pushed_at?: unknown };
     const pushedAt = typeof data.pushed_at === "string" && Number.isFinite(Date.parse(data.pushed_at)) ? data.pushed_at : null;
     const days = pushedAt ? Math.max(0, Math.floor((nowMs - Date.parse(pushedAt)) / 86_400_000)) : null;
     return {

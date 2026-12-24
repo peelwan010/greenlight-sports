@@ -71,7 +71,7 @@ function MomentumBar({ home, away, label, score }: { home: number; away: number;
 }
 
 function Sparkline({ points }: { points: { p: number }[] }) {
-  if (points.length < 2) return <p className="text-[10.5px] text-[var(--faint)]">Trend builds as the board refreshes (every 5s).</p>;
+  if (points.length < 2) return <p className="text-[10.5px] text-[var(--faint)]">Trend builds as the board refreshes (every 2.5s).</p>;
   const w = 160;
   const h = 34;
   const step = w / Math.max(1, points.length - 1);

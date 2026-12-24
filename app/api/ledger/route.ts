@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { summarizeLedger } from "@/lib/ledger";
 import { settleDuePredictions } from "@/lib/ledger-settle";
-import { listPredictions, resolveLedgerDb } from "@/lib/ledger-store";
+import { countLedgerTotals, listPredictions, resolveLedgerDb } from "@/lib/ledger-store";
 import { liveValidationSummary, settleLivePredictions } from "@/lib/live-validation";
 import { settleOverviewPicks } from "@/lib/overview-picks";
 
@@ -16,10 +16,11 @@ export async function GET(req: Request) {
     const liveSettleReport = settle ? await settleLivePredictions(db) : null;
     if (settle) await settleOverviewPicks(db);
     const rows = await listPredictions(db, 5000);
+    const totals = await countLedgerTotals(db);
     const liveValidation = await liveValidationSummary(db);
     return NextResponse.json({
       storage: db ? "d1" : "memory",
-      summary: summarizeLedger(rows),
+      summary: { ...summarizeLedger(rows), ...totals },
       settleReport,
       liveSettleReport,
       liveValidation,

@@ -145,7 +145,7 @@ export default function OperationsPanel() {
           </Link>
         ) : (
           <Link href="/settings/health" prefetch={false} className={ACTION_CLASS}>
-            {migrationCheck?.action ? "Fix" : "Health"}
+            Health
           </Link>
         ),
     });

@@ -1,5 +1,6 @@
 import type { D1Like } from "./ledger-store";
 import { resolveLedgerDb } from "./ledger-store";
+import { reserveD1WritesBudget } from "./d1-budget";
 
 export type SwitchableSport = "nba" | "mlb" | "tennis";
 export type SportSettingMode = "auto" | "on" | "off";
@@ -228,6 +229,12 @@ export async function saveSportSetting(
   if (!isSwitchableSport(sport)) throw new Error(`Unknown sport: ${sport}`);
   if (mode !== "auto" && mode !== "on" && mode !== "off") throw new Error("mode must be auto, on or off");
   const handle = await resolveDb(db);
+  if (handle) {
+    const budget = await reserveD1WritesBudget(handle, 1, { live: false });
+    if (!budget.allowed && budget.reason !== "migration_missing") {
+      throw new Error(`Daily write budget exhausted; try again after 00:00 UTC (${budget.reason ?? "exhausted"})`);
+    }
+  }
   memory()[sport] = mode;
   if (handle) {
     const upsert = () =>

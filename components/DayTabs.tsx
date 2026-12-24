@@ -110,7 +110,7 @@ export default function DayTabs({
         <div>
           <div className="text-[10px] uppercase tracking-[0.16em] text-[var(--accent)]">Last 3 days{scope}</div>
           <h2 id={`${baseId}-heading`} className="mt-2 text-[24px] font-bold tracking-tight text-[var(--heading)] sm:text-[28px]">
-            Three-day board
+            Last 3 days
           </h2>
         </div>
         <p className="max-w-sm text-[12.5px] leading-relaxed text-[var(--muted)]">

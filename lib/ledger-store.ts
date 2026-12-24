@@ -234,11 +234,42 @@ export async function expireStalePredictions(db: D1Like | null, beforeIso: strin
     }
     return n;
   }
+  const budget = await reserveD1WritesBudget(db, 1, { live: false });
+  if (!budget.allowed) return 0;
   const res = await db.prepare(
     `UPDATE predictions SET settled_at = ?, outcome = NULL, actual_value = NULL, settlement_detail = ?, settlement_source = 'expired'
      WHERE settled_at IS NULL AND match_date < ?`,
   ).bind(nowIso, "expired: no result found within 3 days", beforeIso).run();
-  return res?.meta?.changes ?? 0;
+  const changed = res?.meta?.changes ?? 0;
+  if (changed < 1) await refundD1WritesBudget(db, 1 - changed, { live: false });
+  return changed;
+}
+
+export interface LedgerTotals {
+  total: number;
+  settled: number;
+  pushes: number;
+  pending: number;
+}
+
+/** Exact row totals for the ledger, independent of the row sample returned to APIs. */
+export async function countLedgerTotals(db: D1Like | null): Promise<LedgerTotals> {
+  if (!db) {
+    const rows = [...memory().rows.values()];
+    const pending = rows.filter((r) => r.outcome === null || r.outcome === undefined).length;
+    const pushes = rows.filter((r) => r.outcome !== null && r.outcome !== undefined && Math.abs(r.outcome - 0.5) < 1e-9).length;
+    return { total: rows.length, settled: rows.length - pending - pushes, pushes, pending };
+  }
+  const row = await db.prepare(
+    `SELECT COUNT(*) AS total,
+            SUM(CASE WHEN outcome IS NULL THEN 1 ELSE 0 END) AS pending,
+            SUM(CASE WHEN outcome IS NOT NULL AND ABS(outcome - 0.5) < 0.000001 THEN 1 ELSE 0 END) AS pushes
+       FROM predictions`,
+  ).first<any>();
+  const total = Number(row?.total ?? 0);
+  const pending = Number(row?.pending ?? 0);
+  const pushes = Number(row?.pushes ?? 0);
+  return { total, settled: Math.max(0, total - pending - pushes), pushes, pending };
 }
 
 export async function countPendingPredictions(db: D1Like | null, beforeIso: string): Promise<number> {
@@ -271,12 +302,16 @@ export async function markSettled(db: D1Like | null, updated: Prediction[]): Pro
   let n = 0;
   for (let i = 0; i < updated.length; i += 100) {
     const chunk = updated.slice(i, i + 100);
+    const budget = await reserveD1WritesBudget(db, chunk.length, { live: false });
+    if (!budget.allowed) break;
     const stmts = chunk.map((p) => db.prepare(UPDATE_SQL).bind(
       p.settledAt, p.outcome, p.actualValue, p.settlementDetail, p.settlementSource,
       p.closingOddsDecimal ?? null, p.closingOddsImplied ?? null, p.predictionId,
     ));
     const results = await db.batch(stmts);
-    n += results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
+    const changed = results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
+    n += changed;
+    if (changed < chunk.length) await refundD1WritesBudget(db, chunk.length - changed, { live: false });
   }
   return n;
 }

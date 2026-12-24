@@ -5,6 +5,7 @@ import type { OpportunitySport } from "./decision";
 import type { SportsBoard } from "./sports/types";
 import { gradePrediction, footballLine, outcomeLabel, sportsSelectionKey, stakeReturn, type MatchResult } from "./ledger";
 import { resolveLedgerDb, type D1Like } from "./ledger-store";
+import { refundD1WritesBudget, reserveD1WritesBudget } from "./d1-budget";
 import { basketballResult, footballResult, mlbResult, tennisResult } from "./ledger-settle";
 import { statmuseMatchScore } from "./statmuse";
 
@@ -251,8 +252,12 @@ export async function recordOverviewPicks(db: D1Like | null, picks: OverviewPick
   let inserted = 0;
   for (let i = 0; i < picks.length; i += 30) {
     const chunk = picks.slice(i, i + 30);
+    const budget = await reserveD1WritesBudget(db, chunk.length, { live: false });
+    if (!budget.allowed) break;
     const results = await db.batch(chunk.map((p) => db.prepare(INSERT_SQL).bind(...rowValues(p))));
-    inserted += results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
+    const changed = results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
+    inserted += changed;
+    if (changed < chunk.length) await refundD1WritesBudget(db, chunk.length - changed, { live: false });
   }
   return inserted;
 }
@@ -320,13 +325,17 @@ async function markOverviewSettled(db: D1Like | null, rows: OverviewPick[], sett
     }
     return n;
   }
+  const budget = await reserveD1WritesBudget(db, rows.length, { live: false });
+  if (!budget.allowed) return 0;
   const results = await db.batch(
     rows.map((r) =>
       db.prepare(`UPDATE overview_picks SET settled_at = ?, outcome = ?, actual_value = ?, settlement_detail = ?, settlement_source = ?
         WHERE pick_id = ? AND settled_at IS NULL`).bind(settledAt, r.outcome, r.actualValue, r.settlementDetail, source, r.pickId),
     ),
   );
-  return results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
+  const changed = results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
+  if (changed < rows.length) await refundD1WritesBudget(db, rows.length - changed, { live: false });
+  return changed;
 }
 
 export interface OverviewSettleReport {

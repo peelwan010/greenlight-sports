@@ -130,6 +130,12 @@ jobs:
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.commit.outputs.changed == 'true'
         run: npm run cf:build
 
+      - name: Sync read-only GitHub token to Worker
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.commit.outputs.changed == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GITHUB_TOKEN" | npx wrangler secret put GITHUB_TOKEN
+
       - name: Deploy to Cloudflare
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.commit.outputs.changed == 'true'
         run: npm run cf:deploy
@@ -152,15 +158,29 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
-          curl -fsS -X POST --max-time 120 https://greenlight-sports.pages.dev/api/ledger -o /tmp/settle.json
-          head -c 600 /tmp/settle.json
+          for attempt in 1 2 3; do
+            code=$(curl -sS -X POST --max-time 120 -o /tmp/settle.json -w '%{http_code}' https://greenlight-sports.pages.dev/api/ledger) || code=000
+            if [ -s /tmp/settle.json ]; then head -c 600 /tmp/settle.json; fi
+            echo
+            if [ "$code" = "200" ] && jq -e '.error == null' /tmp/settle.json >/dev/null 2>&1; then exit 0; fi
+            echo "Settle attempt $attempt failed (HTTP $code)"
+            [ "$attempt" = "3" ] && exit 1
+            sleep 20
+          done
 
       - name: Run self-tuning learner
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           set -euo pipefail
-          curl -fsS -X POST --max-time 120 https://greenlight-sports.pages.dev/api/learn -o /tmp/learn.json
-          head -c 600 /tmp/learn.json
+          for attempt in 1 2 3; do
+            code=$(curl -sS -X POST --max-time 120 -o /tmp/learn.json -w '%{http_code}' https://greenlight-sports.pages.dev/api/learn) || code=000
+            if [ -s /tmp/learn.json ]; then head -c 600 /tmp/learn.json; fi
+            echo
+            if [ "$code" = "200" ] && jq -e '.error == null' /tmp/learn.json >/dev/null 2>&1; then exit 0; fi
+            echo "Learn attempt $attempt failed (HTTP $code)"
+            [ "$attempt" = "3" ] && exit 1
+            sleep 20
+          done
 
       - name: Fail if pipeline reported an error
         if: steps.pipeline.outputs.exit_code != '' && steps.pipeline.outputs.exit_code != '0'

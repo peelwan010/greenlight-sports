@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { allocateDailyBudget, refundDailyBudget, reserveDailyBudget, type DailyBudgetPolicy } from "./daily-budget";
-import { D1_DEFAULT_DAILY_WRITE_LIMIT, d1DailyWriteLimit, reserveD1WritesBudget, refundD1WritesBudget } from "./d1-budget";
+import { D1_DEFAULT_DAILY_WRITE_LIMIT, applyD1BudgetMigration, d1DailyWriteLimit, reserveD1WritesBudget, refundD1WritesBudget } from "./d1-budget";
 import type { D1Like } from "./ledger-store";
 
 const require = createRequire(import.meta.url);
@@ -12,8 +12,9 @@ const { DatabaseSync } = require("node:sqlite") as {
   };
 };
 
-function sqliteDb(): D1Like {
+function sqliteDb(extraSql = ""): D1Like {
   const db = new DatabaseSync(":memory:");
+  if (extraSql) db.exec(extraSql);
   db.exec(`CREATE TABLE provider_quota (
     provider TEXT NOT NULL,
     day TEXT NOT NULL,
@@ -27,13 +28,15 @@ function sqliteDb(): D1Like {
   return {
     prepare(sql: string) {
       const stmt = db.prepare(sql);
+      const bound = (...args: unknown[]) => ({
+        all: async () => ({ results: stmt.all(...args), success: true }),
+        first: async () => stmt.get(...args) ?? null,
+        run: async () => ({ success: true, meta: { changes: stmt.run(...args).changes } }),
+      });
       return {
+        ...bound(),
         bind(...args: unknown[]) {
-          return {
-            all: async () => ({ results: stmt.all(...args), success: true }),
-            first: async () => stmt.get(...args) ?? null,
-            run: async () => ({ success: true, meta: { changes: stmt.run(...args).changes } }),
-          };
+          return bound(...args);
         },
       };
     },
@@ -108,6 +111,16 @@ describe("D1 write budget", () => {
     await refundD1WritesBudget(db, 25, { live: true, nowMs: NOW });
     const next = await reserveD1WritesBudget(db, 1, { live: true, nowMs: NOW });
     expect(next).toMatchObject({ allowed: true, used: 18 });
+  });
+
+  it("records migration 0014 in d1_migrations so a later deploy does not re-apply it", async () => {
+    const db = sqliteDb(
+      "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+    );
+    const res = await applyD1BudgetMigration(db);
+    expect(res.ok).toBe(true);
+    const rows = (await db.prepare("SELECT name FROM d1_migrations").all()).results ?? [];
+    expect(rows.map((r: any) => r.name)).toEqual(["0014_daily_budget_buckets.sql"]);
   });
 
   it("blocks regular writes past the daytime pace unless the live reserve is released", async () => {

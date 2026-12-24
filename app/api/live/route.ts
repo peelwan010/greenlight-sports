@@ -3,6 +3,9 @@ import { getLiveBoard } from "@/lib/live";
 import { resolveLedgerDb } from "@/lib/ledger-store";
 import { recordLivePredictions, snapshotsFromBoard } from "@/lib/live-validation";
 
+const LIVE_CACHE_MS = 10_000;
+let liveCache: { at: number; board: Awaited<ReturnType<typeof getLiveBoard>> } | null = null;
+
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
@@ -11,12 +14,17 @@ export async function GET(req: Request) {
   try {
     // No route cache here: the live board either returns data from the current
     // provider poll, or the retained last-known-good snapshot when a provider fails.
-    const board = await getLiveBoard({ force });
-    try {
-      const snapshots = snapshotsFromBoard(board);
-      if (snapshots.length) await recordLivePredictions(snapshots, await resolveLedgerDb());
-    } catch (e) {
-      console.error("live validation record", e);
+    const now = Date.now();
+    const fresh = !force && liveCache !== null && now - liveCache.at < LIVE_CACHE_MS;
+    const board = fresh ? liveCache!.board : await getLiveBoard({ force });
+    if (!fresh) {
+      liveCache = { at: now, board };
+      try {
+        const snapshots = snapshotsFromBoard(board);
+        if (snapshots.length) await recordLivePredictions(snapshots, await resolveLedgerDb());
+      } catch (e) {
+        console.error("live validation record", e);
+      }
     }
     return NextResponse.json(board, {
       headers: { "Cache-Control": "no-store" },

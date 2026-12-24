@@ -193,7 +193,10 @@ async function fetchJson(url: string): Promise<any> {
       // cdn.nba.com (Akamai) rejects non-browser clients with 403; it requires a
       // recent Chrome UA plus client hints and a Sec-Fetch-Dest to return 200.
       headers: {
-        accept: "application/json",
+        accept: "application/json, text/plain, */*",
+        "accept-language": "en-US,en;q=0.9",
+        referer: "https://www.nba.com/",
+        origin: "https://www.nba.com",
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         "sec-ch-ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
         "sec-ch-ua-mobile": "?0",
@@ -203,7 +206,16 @@ async function fetchJson(url: string): Promise<any> {
         "sec-fetch-site": "same-site",
       },
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      const err = new Error(`HTTP ${res.status}`) as Error & { retryAfterMs?: number };
+      const retryAfter = res.headers.get("retry-after");
+      if (retryAfter) {
+        const secs = Number(retryAfter);
+        const ms = Number.isFinite(secs) ? secs * 1000 : Date.parse(retryAfter) - Date.now();
+        if (Number.isFinite(ms) && ms > 0) err.retryAfterMs = ms;
+      }
+      throw err;
+    }
     return await res.json();
   } catch (e) {
     if (e instanceof Error && e.name === "AbortError") throw new Error("provider timeout");
@@ -1468,10 +1480,10 @@ interface ProviderConfig {
 const PROVIDERS: ProviderConfig[] = [
   { name: "espn", sport: "football", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnFootball, liveIntervalMs: 3_000, idleIntervalMs: 12_000 },
   { name: "openligadb", sport: "football", priority: PROVIDER_PRIORITY.openligadb, fn: fetchOpenLigaFootball, liveIntervalMs: 8_000, idleIntervalMs: 30_000 },
-  { name: "thesportsdb", sport: "football", priority: PROVIDER_PRIORITY.thesportsdb, fn: fetchTheSportsDbFootball, liveIntervalMs: 10_000, idleIntervalMs: 30_000 },
+  { name: "thesportsdb", sport: "football", priority: PROVIDER_PRIORITY.thesportsdb, fn: fetchTheSportsDbFootball, liveIntervalMs: 45_000, idleIntervalMs: 180_000 },
   { name: "espn", sport: "basketball", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnBasketball, liveIntervalMs: 3_000, idleIntervalMs: 12_000 },
   { name: "nba_cdn", sport: "basketball", priority: PROVIDER_PRIORITY.nba_cdn, fn: fetchNbaCdnBasketball, liveIntervalMs: 2_500, idleIntervalMs: 15_000 },
-  { name: "thesportsdb", sport: "basketball", priority: PROVIDER_PRIORITY.thesportsdb, fn: fetchTheSportsDbBasketball, liveIntervalMs: 10_000, idleIntervalMs: 30_000 },
+  { name: "thesportsdb", sport: "basketball", priority: PROVIDER_PRIORITY.thesportsdb, fn: fetchTheSportsDbBasketball, liveIntervalMs: 45_000, idleIntervalMs: 180_000 },
   { name: "espn", sport: "mlb", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnMlbLive, liveIntervalMs: 10_000, idleIntervalMs: 60_000 },
   { name: "espn", sport: "tennis", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnTennisLive, liveIntervalMs: 12_000, idleIntervalMs: 90_000 },
 ];
@@ -1643,7 +1655,11 @@ async function runProvider(
   } catch (e) {
     st.lastAttemptAt = t0;
     st.consecutiveFailures += 1;
-    const backoff = Math.min(MAX_FAILURE_BACKOFF_MS, Math.max(cfg.liveIntervalMs * 2, cfg.idleIntervalMs) * st.consecutiveFailures);
+    const retryAfterMs = typeof (e as { retryAfterMs?: unknown })?.retryAfterMs === "number" ? (e as { retryAfterMs: number }).retryAfterMs : 0;
+    const backoff = Math.min(
+      Math.max(MAX_FAILURE_BACKOFF_MS, retryAfterMs ? 300_000 : 0),
+      Math.max(Math.max(cfg.liveIntervalMs * 2, cfg.idleIntervalMs) * st.consecutiveFailures, retryAfterMs),
+    );
     st.pollIntervalMs = backoff;
     st.nextDueAt = Date.now() + backoff;
     const report: ProviderReport = {
