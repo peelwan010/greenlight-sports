@@ -86,6 +86,7 @@ export default function SportSettings() {
   const [busy, setBusy] = useState<string | null>(null);
   const [reloading, setReloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setReloading(true);
@@ -120,6 +121,14 @@ export default function SportSettings() {
         const json = await res.json();
         if (!res.ok) throw new Error(json.error ?? "Could not save sport setting");
         setData(json);
+        const updated = (json.sports as ResolvedSportSetting[] | undefined)?.find((s) => s.key === sport);
+        if (updated) {
+          setSaved(
+            body.mode === "auto"
+              ? `Saved: ${updated.league} follows its season schedule — ${updated.enabled ? "Active" : "Off"}.`
+              : `Saved: ${updated.league} is ${updated.enabled ? "active" : "off"}.`,
+          );
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : "Could not save sport setting");
       } finally {
@@ -152,6 +161,11 @@ export default function SportSettings() {
           {reloading ? "Refreshing…" : "Refresh"}
         </button>
       </div>
+      {saved ? (
+        <div className="mb-4 rounded-[4px] border border-[var(--accent)]/35 bg-[var(--accent)]/10 px-4 py-3 text-[12.5px] text-[var(--heading)]" role="status" aria-live="polite">
+          {saved}
+        </div>
+      ) : null}
       {error ? (
         <div className="mb-4 rounded-[4px] border border-[var(--amber)]/40 bg-[var(--amber)]/10 px-4 py-3 text-[12.5px] text-[var(--amber)]" role="alert">
           {error}
