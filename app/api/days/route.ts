@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getBasketballBoard } from "@/lib/basketball";
 import { getFootballBoard } from "@/lib/football";
 import { getArchivedDayBoard, isDayKey, type DaySport } from "@/lib/day-archive";
+import { isSportEnabled } from "@/lib/sport-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,7 @@ export async function GET(req: Request) {
     if (day !== "yesterday") {
       const jobs: Promise<unknown>[] = [];
       if (sport !== "basketball") jobs.push(getFootballBoard({ force, days: 4 }));
-      if (sport !== "football") jobs.push(getBasketballBoard({ force, days: 4 }));
+      if (sport !== "football" && (await isSportEnabled("nba"))) jobs.push(getBasketballBoard({ force, days: 4 }));
       await Promise.allSettled(jobs);
     }
     const board = await getArchivedDayBoard(day, { sport, refreshResults: day === "yesterday" });

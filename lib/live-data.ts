@@ -1,6 +1,7 @@
 import { basketballData, footballData } from "./data";
 import { ESPN_BASE, istDateString, parseCompetitors } from "./espn";
 import { clamp } from "./math";
+import { isSportEnabled } from "./sport-settings";
 
 export type LiveSport = "football" | "basketball";
 
@@ -1188,7 +1189,9 @@ export async function getLiveData(opts: { force?: boolean; now?: number } = {}):
     const cached = cache.data;
     return { ...cached, cache: "hit", freshness: { ...cached.freshness, serverTime: new Date(now).toISOString(), stale: true } };
   }
-  const settled = await Promise.all(PROVIDERS.map((cfg) => runProvider(cfg, now, Boolean(opts.force))));
+  const nbaEnabled = await isSportEnabled("nba");
+  const activeProviders = PROVIDERS.filter((cfg) => cfg.sport !== "basketball" || nbaEnabled);
+  const settled = await Promise.all(activeProviders.map((cfg) => runProvider(cfg, now, Boolean(opts.force))));
   const reports = settled.map((s) => s.report);
   const fbInputs = settled
     .filter((s) => s.report.sport === "football")

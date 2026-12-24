@@ -3,6 +3,7 @@ import { getSportDashboard } from "@/lib/dashboard-window";
 import { recordBasketballBoard, recordFootballBoard } from "@/lib/ledger-hook";
 import { cachedResponse } from "@/lib/route-cache";
 import type { SportKey } from "@/lib/tab-window";
+import { isSportEnabled, SPORT_DISABLED_MESSAGE } from "@/lib/sport-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,12 @@ export async function GET(request: Request) {
   const sport: SportKey = searchParams.get("sport") === "basketball" ? "basketball" : "football";
   const force = searchParams.get("force") === "1";
   try {
+    if (sport === "basketball" && !(await isSportEnabled("nba"))) {
+      return NextResponse.json(
+        { disabled: true, sport: "nba", league: "NBA", message: SPORT_DISABLED_MESSAGE, settingsHref: "/settings/sports" },
+        { status: 423, headers: { "Cache-Control": "no-store" } },
+      );
+    }
     const dashboard = await cachedResponse(
       `dashboard:${sport}`,
       10_000,

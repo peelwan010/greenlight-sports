@@ -8,6 +8,11 @@ const NAV: { href: string; label: string; shortLabel?: string; liveDot?: boolean
   { href: "/live", label: "Live", liveDot: true },
   { href: "/football", label: "Football" },
   { href: "/basketball", label: "Basketball" },
+  { href: "/baseball", label: "Baseball", shortLabel: "MLB" },
+  { href: "/hockey", label: "Hockey", shortLabel: "NHL" },
+  { href: "/nfl", label: "NFL" },
+  { href: "/tennis", label: "Tennis" },
+  { href: "/settings/sports", label: "Sports settings", shortLabel: "Settings" },
 ];
 
 function LogoMark({ size = 36 }: { size?: number }) {
@@ -60,7 +65,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       <header className="relative z-40 border-b border-white/[0.07] bg-[var(--bg)]/85 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl flex-col gap-2.5 px-4 py-3 sm:px-6 md:flex-row md:items-center md:justify-between md:gap-4">
           <Logo />
-          <nav aria-label="Main" className="grid w-full grid-cols-4 gap-0.5 md:flex md:w-auto md:flex-wrap md:items-center md:justify-end md:gap-1">
+          <nav aria-label="Main" className="grid w-full grid-cols-5 gap-0.5 md:flex md:w-auto md:flex-wrap md:items-center md:justify-end md:gap-1">
             {NAV.map((item) => {
               const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
               return (

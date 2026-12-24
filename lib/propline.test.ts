@@ -239,6 +239,23 @@ describe("PropLine cache and failure handling", () => {
     expect(stale.fetchedAt).toBe(first.fetchedAt);
   });
 
+  it("waits for a slow market payload instead of aborting at 4.5 seconds", async () => {
+    const fetchMock = vi.fn(
+      (_url: any, init: any) =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(() => resolve({ ok: true, json: async () => payload() }), 4_800);
+          init.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(init.signal.reason ?? new Error("aborted"));
+          });
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const snap = await loadProplineNbaMarkets(true, NOW);
+    expect(snap.stale).toBe(false);
+    expect(snap.markets).toHaveLength(3);
+  }, 10_000);
+
   it("uses one atomic D1 upsert per request and stops at the daily guard", async () => {
     let used = 899;
     let writes = 0;

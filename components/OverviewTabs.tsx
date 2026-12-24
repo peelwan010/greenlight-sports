@@ -6,6 +6,7 @@ import { RefreshCw } from "lucide-react";
 import type { OverviewDashboard } from "@/lib/dashboard-window";
 import type { Fixture, FootballBoard } from "@/lib/football";
 import type { BasketballBoard, BballGame, PropPick } from "@/lib/basketball";
+import type { SportsBoard } from "@/lib/sports/types";
 import { formatKickoff, formatTimeIST, pct, plainPropReason } from "@/lib/format";
 import { ProbBar, SectionHead, VerdictPill } from "@/components/ui";
 import { DECISION_LABEL, type Decision, type Opportunity } from "@/lib/decision";
@@ -581,7 +582,104 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
             </section>
           </>
         )}
+        <OtherSports boards={data.sports ?? []} tab={active} now={data.now} />
       </div>
     </div>
+  );
+}
+
+const SPORT_PATHS: Record<SportsBoard["sport"], string> = {
+  mlb: "/baseball",
+  nhl: "/hockey",
+  nfl: "/nfl",
+  tennis: "/tennis",
+};
+
+function OtherSports({ boards, tab, now }: { boards: SportsBoard[]; tab: TabKey; now: string }) {
+  if (boards.length === 0) return null;
+  const nowMs = Date.parse(now);
+  return (
+    <section className="mt-14">
+      <SectionHead
+        eyebrow="Other enabled sports"
+        title={
+          tab === "finished"
+            ? "Finished elsewhere"
+            : tab === "today"
+              ? "Live and on today in other sports"
+              : "Coming up in other sports"
+        }
+        sub="Each enabled sport is listed separately with its own model. Disabled sports are not fetched and never appear here."
+      />
+      <div className="grid gap-5">
+        {boards.map((board) => {
+          const games = board.games
+            .filter((g) => {
+              const t = Date.parse(g.date);
+              if (tab === "finished") return g.status.state === "post" && nowMs - t <= 36 * 3600_000;
+              if (tab === "today") return g.status.state === "in" || (g.status.state === "pre" && t <= nowMs + 12 * 3600_000);
+              return g.status.state === "pre" && t > nowMs + 12 * 3600_000 && t <= nowMs + 24 * 3600_000;
+            })
+            .sort((a, b) => Date.parse(a.date) - Date.parse(b.date))
+            .slice(0, 6);
+          return (
+            <div key={board.sport} className="card-soft p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="label text-[var(--faint)]">{board.league}</div>
+                  <div className="mt-0.5 text-[13px] text-[var(--muted)]">
+                    {board.refresh.status === "failed"
+                      ? "Refresh failed — showing last saved data"
+                      : `${board.topPicks.length} model picks above the bar`}
+                  </div>
+                </div>
+                <Link
+                  href={SPORT_PATHS[board.sport] ?? "/"}
+                  prefetch={false}
+                  className="btn btn-ghost text-[12px] font-semibold text-[var(--accent)]"
+                >
+                  All {board.league} picks
+                </Link>
+              </div>
+              {games.length === 0 ? (
+                <p className="text-[13px] text-[var(--muted)]">No {board.league} matches in this window.</p>
+              ) : (
+                <ul className="grid gap-2">
+                  {games.map((g) => {
+                    const home = g.home?.shortName || g.home?.name || "Home";
+                    const away = g.away?.shortName || g.away?.name || "Away";
+                    const top = g.picks[0];
+                    return (
+                      <li
+                        key={g.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[var(--border)] px-3 py-2 text-[13px]"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[var(--heading)]">
+                            {away} at {home}
+                          </div>
+                          <div className="text-[11px] text-[var(--faint)]">
+                            {g.status.state === "pre" ? formatKickoff(g.date) : g.status.detail} · {pct(g.model.homeWinProb)} home /{" "}
+                            {pct(g.model.awayWinProb)} away
+                          </div>
+                        </div>
+                        {top ? (
+                          <span
+                            className={`pill ${top.marketBacked ? "pill-green" : "pill-neutral"}`}
+                            title={top.reason}
+                          >
+                            {top.selection} · {top.confidence}%
+                          </span>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }

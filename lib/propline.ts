@@ -15,8 +15,8 @@ export const PROPLINE_MARKETS = [
 export const PROPLINE_BOOKMAKERS = ["draftkings", "fanduel", "betmgm"] as const;
 
 const CACHE_TTL_MS = 120_000;
-const FETCH_TIMEOUT_MS = 4_500;
-const IN_FLIGHT_TIMEOUT_MS = 5_000;
+const FETCH_TIMEOUT_MS = 15_000;
+const IN_FLIGHT_TIMEOUT_MS = 16_000;
 
 const MARKET_TO_STAT: Record<string, BballStat> = {
   player_points: "pts",

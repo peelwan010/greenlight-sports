@@ -21,6 +21,8 @@ import { anyEspnStale } from "./espn";
 import { BASKETBALL_MODEL_VERSION, FOOTBALL_MODEL_VERSION } from "./ledger";
 import { loadSettings, type ModelSettings } from "./model-settings";
 import { combineRefresh, type BoardRefresh } from "./refresh";
+import { isSportEnabled } from "./sport-settings";
+import { getSportBoard, type LeagueKey, type SportsBoard } from "./sports";
 
 export interface DashboardCounts {
   finished: number;
@@ -97,6 +99,8 @@ export interface OverviewDashboard {
   counts: DashboardCounts;
   stale: boolean;
   models: { football: string; basketball: string };
+  /** Enabled additional sports (tennis is always on; MLB/NHL/NFL only when switched on). */
+  sports?: SportsBoard[];
   refresh?: BoardRefresh;
 }
 
@@ -227,14 +231,37 @@ export async function getOverviewDashboard(opts: { now?: Date; force?: boolean; 
 export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean; db?: D1Like | null } = {}): Promise<OverviewWithBoards> {
   const now = opts.now ?? new Date();
   const settings = await loadSettings(opts.db);
+  const nbaEnabled = await isSportEnabled("nba", { now, db: opts.db });
   const [footballBoard, basketballBoard] = await Promise.all([
     getFootballBoard({ force: opts.force, now, settings }).catch(() => null),
-    getBasketballBoard({ force: opts.force, now, settings }).catch(() => null),
+    nbaEnabled ? getBasketballBoard({ force: opts.force, now, settings }).catch(() => null) : Promise.resolve(null),
   ]);
   const [football, basketball] = await Promise.all([
     footballBoard ? buildFootballDashboard(footballBoard, now, opts.db).catch(() => null) : null,
     basketballBoard ? buildBasketballDashboard(basketballBoard, now, opts.db).catch(() => null) : null,
   ]);
+  const extraKeys: LeagueKey[] = ["tennis"];
+  for (const key of ["mlb", "nhl", "nfl"] as const) {
+    if (await isSportEnabled(key, { now, db: opts.db })) extraKeys.push(key);
+  }
+  const fetchedSports = await Promise.all(
+    extraKeys.map((key) => getSportBoard(key, { force: opts.force, now }).catch(() => null)),
+  );
+  const extraSports = fetchedSports.filter((b): b is SportsBoard => Boolean(b) && !b!.disabled);
+  const extraCounts = extraSports.reduce(
+    (acc, board) => {
+      const todayMs = now.getTime() + 12 * 3600_000;
+      const aheadMs = now.getTime() + 30 * 3600_000;
+      for (const g of board.games) {
+        const t = Date.parse(g.date);
+        if (g.status.state === "in" || (g.status.state === "pre" && t <= todayMs)) acc.today += 1;
+        else if (g.status.state === "pre" && t > todayMs && t <= aheadMs) acc.upcoming += 1;
+        else if (g.status.state === "post" && now.getTime() - t <= 36 * 3600_000) acc.finished += 1;
+      }
+      return acc;
+    },
+    { finished: 0, today: 0, upcoming: 0 },
+  );
   const opportunities = buildOpportunities({ football: footballBoard, basketball: basketballBoard, now, horizonDays: 2 });
   const watchlist = buildWatchlist({ football: footballBoard, basketball: basketballBoard, now, horizonDays: 2 });
   const finished = mergeFinished(football, basketball);
@@ -244,16 +271,28 @@ export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean;
       finished,
       football,
       basketball,
+      sports: extraSports,
       opportunities,
       watchlist,
       counts: {
-        finished: finished.length,
-        today: (football?.counts.today ?? 0) + (basketball?.counts.today ?? 0),
-        upcoming: (football?.counts.upcoming ?? 0) + (basketball?.counts.upcoming ?? 0),
+        finished: finished.length + extraCounts.finished,
+        today: (football?.counts.today ?? 0) + (basketball?.counts.today ?? 0) + extraCounts.today,
+        upcoming: (football?.counts.upcoming ?? 0) + (basketball?.counts.upcoming ?? 0) + extraCounts.upcoming,
       },
       stale: anyEspnStale(),
       models: { football: FOOTBALL_MODEL_VERSION, basketball: BASKETBALL_MODEL_VERSION },
-      refresh: combineRefresh([footballBoard?.refresh, basketballBoard?.refresh], now),
+      refresh: combineRefresh(
+        [
+          footballBoard?.refresh,
+          basketballBoard?.refresh,
+          ...extraSports.map((b) => ({
+            status: b.refresh.status,
+            attemptedAt: b.refresh.attemptedAt,
+            lastSuccessAt: b.refresh.status === "failed" ? null : b.refresh.attemptedAt,
+          })),
+        ],
+        now,
+      ),
     },
     footballBoard,
     basketballBoard,

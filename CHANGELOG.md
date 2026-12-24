@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-23 — Multi-sport expansion and seasonal controls
+
+### Added
+- MLB, NHL, NFL and tennis boards (`lib/sports/*`, `/baseball`, `/hockey`, `/nfl`, `/tennis`) built from free ESPN feeds, each with its own sport-specific model, Monte Carlo samples, pick evaluation and consistent GreenLight UI (`components/SportBoardView.tsx`).
+- Seasonal sport switches backed by D1 (`migrations/0010_sport_settings.sql`, `lib/sport-settings.ts`, `/settings/sports`): MLB, NHL and NFL start off and are only fetched when enabled; tennis is fixed on; disabled sports return an explicit disabled board instead of fetching providers.
+- Enabled new sports now appear in the Overview API and UI, listed separately per sport (tennis always; MLB/NHL/NFL only when switched on), with disabled sports never fetched or shown.
+- Regression coverage for the general tiebreak set-scoreline rule in `lib/sports/models.test.ts`.
+- Shared backtest/calibration module `lib/sports/validation.ts` (Brier, log loss, calibration bins, MAE/RMSE, completed-game parsers, per-sport backtests), a walk-forward runner `scripts/backtest_sports.ts`, tests in `lib/sports/models.test.ts`, and results/limitations in `docs/MULTI_SPORT_REPORT.md`.
+
+### Fixed
+- Sport board tabs now map Upcoming/Live/Finished to the provider status codes (`pre`/`in`/`post`) instead of comparing them directly, so tab filtering works.
+- Removed an undefined guard call in the tennis board builder and generalised the tiebreak endpoint beyond exactly 6-6.
+
 ## 2026-12-22 — Coverage, refresh reliability, card redesign and intelligence plan
 
 ### Added
