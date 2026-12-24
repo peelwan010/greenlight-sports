@@ -17,7 +17,6 @@ import { slimBasketballBoard, slimDayFixture, slimFootballBoard } from "./client
 import { splitDashboardWindow, type SportKey } from "./tab-window";
 import { buildOpportunities, buildWatchlist, type WatchItem } from "./opportunities";
 import type { Opportunity } from "./decision";
-import { anyEspnStale } from "./espn";
 import { BASKETBALL_MODEL_VERSION, FOOTBALL_MODEL_VERSION } from "./ledger";
 import { loadSettings, type ModelSettings } from "./model-settings";
 import { combineRefresh, type BoardRefresh } from "./refresh";
@@ -265,6 +264,18 @@ export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean;
   const opportunities = buildOpportunities({ football: footballBoard, basketball: basketballBoard, now, horizonDays: 2 });
   const watchlist = buildWatchlist({ football: footballBoard, basketball: basketballBoard, now, horizonDays: 2 });
   const finished = mergeFinished(football, basketball);
+  const refresh = combineRefresh(
+    [
+      footballBoard?.refresh,
+      basketballBoard?.refresh,
+      ...extraSports.map((b) => ({
+        status: b.refresh.status,
+        attemptedAt: b.refresh.attemptedAt,
+        lastSuccessAt: b.refresh.status === "failed" ? null : b.refresh.attemptedAt,
+      })),
+    ],
+    now,
+  );
   return {
     overview: {
       now: now.toISOString(),
@@ -279,20 +290,9 @@ export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean;
         today: (football?.counts.today ?? 0) + (basketball?.counts.today ?? 0) + extraCounts.today,
         upcoming: (football?.counts.upcoming ?? 0) + (basketball?.counts.upcoming ?? 0) + extraCounts.upcoming,
       },
-      stale: anyEspnStale(),
+      stale: refresh.status !== "success",
       models: { football: FOOTBALL_MODEL_VERSION, basketball: BASKETBALL_MODEL_VERSION },
-      refresh: combineRefresh(
-        [
-          footballBoard?.refresh,
-          basketballBoard?.refresh,
-          ...extraSports.map((b) => ({
-            status: b.refresh.status,
-            attemptedAt: b.refresh.attemptedAt,
-            lastSuccessAt: b.refresh.status === "failed" ? null : b.refresh.attemptedAt,
-          })),
-        ],
-        now,
-      ),
+      refresh,
     },
     footballBoard,
     basketballBoard,
