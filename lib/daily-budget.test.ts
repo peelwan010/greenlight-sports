@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { allocateDailyBudget, catchUpRegularCap, refundDailyBudget, reserveDailyBudget, type DailyBudgetPolicy } from "./daily-budget";
-import { D1_DEFAULT_DAILY_WRITE_LIMIT, applyD1BudgetMigration, d1DailyWriteLimit, reserveD1WritesBudget, refundD1WritesBudget } from "./d1-budget";
+import { D1_DEFAULT_DAILY_WRITE_LIMIT, applyD1BudgetMigration, d1DailyWriteLimit, reserveD1WritesBudget, refundD1WritesBudget, resolveD1WriteBudgetPolicy } from "./d1-budget";
 import type { D1Like } from "./ledger-store";
 
 const require = createRequire(import.meta.url);
@@ -126,21 +126,26 @@ describe("D1 write budget", () => {
     expect(next).toMatchObject({ allowed: true, used: 18 });
   });
 
-  it("sizes the live D1 reserve from the last 7 completed days", async () => {
+  it("sizes the live D1 reserve from the last 7 completed UTC days and rolls over at midnight", async () => {
     const db = sqliteDb();
-    await db.prepare(
+    const insert = (day: string, liveUsed: number) => db.prepare(
       `INSERT INTO provider_quota (provider, day, used, regular_used, live_used, live_until, updated_at)
-       VALUES ('d1_writes', '2026-12-20', 40000, 20000, 20000, 0, '2026-12-20T23:59:00Z')`,
-    ).run();
-    const withinCushion = await reserveD1WritesBudget(db, 1, { live: true, nowMs: NOW });
-    expect(withinCushion).toMatchObject({ totalLimit: 99_000, liveLimit: 25_000, regularLimit: 74_000 });
+       VALUES ('d1_writes', ?, ?, 20000, ?, 0, ?)`,
+    ).bind(day, liveUsed + 20000, liveUsed, `${day}T23:59:00Z`).run();
 
-    await db.prepare(
-      `INSERT INTO provider_quota (provider, day, used, regular_used, live_used, live_until, updated_at)
-       VALUES ('d1_writes', '2026-12-21', 70000, 20000, 50000, 0, '2026-12-21T23:59:00Z')`,
-    ).run();
-    const capped = await reserveD1WritesBudget(db, 1, { live: true, nowMs: NOW });
-    expect(capped).toMatchObject({ totalLimit: 99_000, liveLimit: 49_500, regularLimit: 49_500 });
+    await insert("2026-12-20", 20_000);
+    await insert("2026-12-14", 80_000); // 8 days before NOW: outside the window
+    await insert("2026-12-22", 90_000); // today: excluded until the next UTC day
+    let policy = await resolveD1WriteBudgetPolicy(db, NOW);
+    expect(policy.liveLimit).toBe(25_000);
+
+    await insert("2026-12-15", 30_000); // exactly 7 days before NOW: included
+    policy = await resolveD1WriteBudgetPolicy(db, NOW);
+    expect(policy.liveLimit).toBe(37_500);
+
+    // After UTC midnight, Dec 15 drops out and Dec 22 becomes a completed day.
+    policy = await resolveD1WriteBudgetPolicy(db, Date.UTC(2026, 11, 23, 0, 1));
+    expect(policy.liveLimit).toBe(49_500);
   });
 
   it("records migration 0014 in d1_migrations so a later deploy does not re-apply it", async () => {
