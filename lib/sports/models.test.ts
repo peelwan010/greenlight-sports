@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { buildMlbBoardFromPayloads, predictBaseball, parseMlbStandings } from "./baseball";
-import { buildNhlBoardFromPayloads, coverProb, predictHockey, parseNhlStandings, probOverCount } from "./hockey";
-import { buildNflBoardFromPayloads, predictNfl } from "./nfl";
-import { buildTennisBoardFromPayloads, eloFromRanking, gameWinProb, parseTennisRankings, predictTennis, setScoreDistribution, tiebreakWinProb } from "./tennis";
+import { buildMlbBoardFromPayloads, parkFactorFor, predictBaseball, parseMlbStandings, probableStarter, regressRuns } from "./baseball";
+import { buildTennisBoardFromPayloads, eloFromRanking, gameWinProb, parseTennisRankings, predictTennis, setScoreDistribution, surfaceFromText, tiebreakWinProb, tiebreakWinProbServing } from "./tennis";
 import { evaluateCandidate, toMarketQuote } from "./markets";
 import { parseTeamRates } from "./standings";
-import { backtestMlb, backtestNhl, backtestTennis, binaryMetrics, completedTeamGames, completedTennisMatches, regressionMetrics } from "./validation";
+import { backtestMlb, backtestTennis, binaryMetrics, completedTeamGames, completedTennisMatches, regressionMetrics } from "./validation";
 import type { MarketQuote } from "./types";
 
 const fx = (name: string) => JSON.parse(fs.readFileSync(path.join(process.cwd(), "lib/fixtures/sports", name), "utf8"));
@@ -65,57 +63,6 @@ describe("MLB model", () => {
     const board = buildMlbBoardFromPayloads({ scoreboard: fx("mlb_scoreboard_2025-07-04.json"), standings, standingsOk: true });
     expect(board.games.length).toBe(15);
     expect(board.games.some((g) => g.status.completed)).toBe(true);
-  });
-});
-
-describe("NHL model", () => {
-  it("parses standings and produces a regulation-plus-OT win probability", () => {
-    const map = parseNhlStandings(fx("nhl_standings_2025.json"));
-    expect(map.size).toBeGreaterThanOrEqual(30);
-    const f = predictHockey({ homeRating: [...map.values()][0], awayRating: [...map.values()][1], seed: "nhl" });
-    expect(f.model.homeWinProb + f.model.awayWinProb).toBeCloseTo(1, 5);
-    expect(f.homeWinRegProb + f.awayWinRegProb + f.drawRegProb).toBeCloseTo(1, 5);
-    expect(f.model.expectedHome + f.model.expectedAway).toBeGreaterThan(4);
-    expect(f.model.expectedHome + f.model.expectedAway).toBeLessThan(9);
-  });
-
-  it("evaluates spread covers and total over probability from samples", () => {
-    expect(probOverCount([2, 4, 6, 7], 5.5)).toBe(0.5);
-    expect(coverProb([2, -1, 3], -1.5, true)).toBeCloseTo(2 / 3, 5);
-    expect(coverProb([2, -1, 3], 1.5, false)).toBeCloseTo(1 / 3, 5);
-  });
-
-  it("builds a board from the real NHL scoreboard fixture", () => {
-    const standings = parseNhlStandings(fx("nhl_standings_2025.json"));
-    const board = buildNhlBoardFromPayloads({ scoreboard: fx("nhl_scoreboard.json"), standings, standingsOk: true });
-    expect(board.games.length).toBeGreaterThan(0);
-    expect(board.refresh.status).toBe("success");
-    for (const g of board.games) expect(g.model.homeWinProb).toBeGreaterThan(0.2);
-  });
-});
-
-describe("NFL model", () => {
-  it("parses team rates and blends offence with opposing defence", () => {
-    const map = parseTeamRates(fx("nfl_standings_2025.json"));
-    expect(map.size).toBe(32);
-    const strong = { id: "h", name: "Strong", pointsFor: 30, pointsAgainst: 18, games: 17, winPct: 0.8 };
-    const weak = { id: "a", name: "Weak", pointsFor: 17, pointsAgainst: 27, games: 17, winPct: 0.2 };
-    const f = predictNfl({ homeRating: strong, awayRating: weak, seed: "nfl" });
-    expect(f.model.homeWinProb).toBeGreaterThan(0.6);
-    expect(f.model.homeWinProb + f.model.awayWinProb + (f.model.drawProb ?? 0)).toBeCloseTo(1, 5);
-    expect(f.model.fairSpreadHome).toBeLessThan(0);
-    const rev = predictNfl({ homeRating: weak, awayRating: strong, seed: "nfl" });
-    expect(rev.model.homeWinProb).toBeLessThan(0.45);
-  });
-
-  it("builds a board from the real NFL scoreboard fixture", () => {
-    const standings = parseTeamRates(fx("nfl_standings_2025.json"));
-    const board = buildNflBoardFromPayloads({ scoreboard: fx("nfl_scoreboard.json"), standings, standingsOk: true });
-    expect(board.games.length).toBeGreaterThan(0);
-    for (const g of board.games) {
-      expect(g.model.expectedHome).toBeGreaterThan(9);
-      expect(g.model.expectedAway).toBeGreaterThan(9);
-    }
   });
 });
 
@@ -192,6 +139,58 @@ describe("tennis model", () => {
       expect(g.model.fairTotal).toBeGreaterThan(15);
     }
     expect(board.refresh.sources.some((s) => s.ok)).toBe(true);
+  });
+});
+
+describe("MLB and tennis physics upgrades", () => {
+  const mlbRating = { id: "2", name: "Red Sox", team: "Red Sox", runsFor: 5.2, runsAgainst: 4.1, winPct: 0.58, games: 120 };
+
+  it("regresses small-sample run rates toward league average", () => {
+    expect(regressRuns(6, 0)).toBeCloseTo(4.5, 5);
+    expect(regressRuns(6, 150)).toBeGreaterThan(regressRuns(6, 20));
+    expect(regressRuns(6, 150)).toBeLessThan(6);
+  });
+
+  it("parses probable starter ERA and innings when ESPN publishes them", () => {
+    const starter = probableStarter({
+      probables: [{ athlete: { statistics: [{ name: "ERA", value: 2.85 }, { name: "IP", value: 132.1 }] } }],
+    });
+    expect(starter?.era).toBe(2.85);
+    expect(starter?.innings).toBe(132.1);
+    expect(probableStarter({})).toBeNull();
+  });
+
+  it("simulates extra innings instead of leaving tied games", () => {
+    const forecast = predictBaseball({ homeRating: mlbRating, awayRating: null, seed: "extras" });
+    expect(forecast.margins.every((m) => Math.abs(m) > 0)).toBe(true);
+    expect(forecast.model.fairTotal).toBeGreaterThan(7);
+  });
+
+  it("applies venue park factors to the run environment", () => {
+    expect(parkFactorFor("COL")).toBeGreaterThan(1.1);
+    expect(parkFactorFor("SD")).toBeLessThan(1);
+    const hitting = predictBaseball({ homeRating: mlbRating, awayRating: null, parkFactor: 1.18, seed: "park" });
+    const pitching = predictBaseball({ homeRating: mlbRating, awayRating: null, parkFactor: 0.94, seed: "park" });
+    expect(hitting.model.fairTotal).toBeGreaterThan(pitching.model.fairTotal);
+  });
+
+  it("models tiebreaks with alternating servers rather than an averaged point rate", () => {
+    expect(tiebreakWinProbServing(0.65, 0.65)).toBeCloseTo(0.5, 6);
+    expect(tiebreakWinProbServing(0.75, 0.55)).toBeGreaterThan(tiebreakWinProbServing(0.55, 0.75));
+  });
+
+  it("changes serve dominance with the court surface", () => {
+    expect(surfaceFromText("Wimbledon")).toBe("grass");
+    expect(surfaceFromText("Roland Garros")).toBe("clay");
+    expect(surfaceFromText("Paris Masters indoor")).toBe("indoor");
+    const strong = { name: "Strong", rank: 2, points: 8000, elo: 1900 };
+    const weak = { name: "Weak", rank: 80, points: 900, elo: 1600 };
+    const hard = predictTennis({ a: strong, b: weak, bestOf: 3, seed: "s", surface: "hard" });
+    const clay = predictTennis({ a: strong, b: weak, bestOf: 3, seed: "s", surface: "clay" });
+    const grass = predictTennis({ a: strong, b: weak, bestOf: 3, seed: "s", surface: "grass" });
+    expect(grass.holdA).toBeGreaterThan(hard.holdA);
+    expect(hard.holdA).toBeGreaterThan(clay.holdA);
+    expect(grass.model.homeWinProb).toBeGreaterThan(clay.model.homeWinProb);
   });
 });
 
@@ -322,7 +321,7 @@ describe("sports backtesting and calibration", () => {
 
   it("skips unrated teams and players instead of inventing ratings", () => {
     const games = completedTeamGames([fx("mlb_scoreboard_2025-07-04.json")]);
-    const result = backtestNhl(games, new Map());
+    const result = backtestMlb(games, new Map());
     expect(result.n).toBe(0);
     expect(result.skipped).toBe(games.length);
     const tennis = backtestTennis(completedTennisMatches(fx("tennis_atp_scoreboard.json")), new Map());

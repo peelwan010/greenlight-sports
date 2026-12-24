@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
-import { RefreshCw } from "lucide-react";
+import { Award, ChevronRight, RefreshCw } from "lucide-react";
 import type { OverviewDashboard } from "@/lib/dashboard-window";
 import type { Fixture, FootballBoard } from "@/lib/football";
 import type { BasketballBoard, BballGame, PropPick } from "@/lib/basketball";
@@ -25,6 +25,13 @@ const TABS: { key: TabKey; label: string; hint: string }[] = [
   { key: "upcoming", label: "Upcoming", hint: "Starting in 12–24 hours (IST)" },
 ];
 
+const SPORT_LABEL: Record<Opportunity["sport"], string> = {
+  football: "Football",
+  basketball: "Basketball",
+  mlb: "MLB",
+  tennis: "Tennis",
+};
+
 const DECISION_CLASS: Record<Decision, string> = {
   STRONG: "pill pill-green",
   POTENTIAL: "pill pill-lean",
@@ -36,61 +43,101 @@ function DecisionPill({ d }: { d: Decision }) {
   return <span className={DECISION_CLASS[d]}>{DECISION_LABEL[d]}</span>;
 }
 
-function OpportunityCard({ o }: { o: Opportunity }) {
+function OpportunityCard({ o, rank = 0 }: { o: Opportunity; rank?: number }) {
   const when = o.kickoff ? formatKickoff(o.kickoff) : "Today";
   return (
-    <div className="card p-5">
+    <article className={`card p-5 sm:p-6 ${rank === 0 ? "card-lime" : ""}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="label">{o.sport === "football" ? "Football" : "Basketball"} · {o.league}</span>
-          <span className="mono text-[11px] text-[var(--muted)]">{when}</span>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[var(--gold)]/90">
+            {SPORT_LABEL[o.sport]} · {o.league}
+          </span>
+          <span className="h-1 w-1 rounded-full bg-white/25" aria-hidden="true" />
+          <span className="text-[12px] font-medium text-[var(--muted)]">{when}</span>
         </div>
         <DecisionPill d={o.decision} />
       </div>
-      <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <div className="text-[14.5px] font-semibold text-[var(--heading)]">
+
+      <div className="mt-3">
+        <h3 className="text-[17px] font-semibold leading-snug text-[var(--heading)] sm:text-[19px]">
           {o.player ? `${o.player} · ${o.match}` : o.match}
+        </h3>
+        <div className="mt-1 flex flex-wrap items-baseline gap-x-2 text-[14.5px]">
+          <span className="text-[var(--muted)]">{o.market}:</span>
+          <span className="font-semibold text-[var(--accent)]">{o.selection}</span>
         </div>
-        <div className="text-[12.5px] font-semibold text-[var(--ink)]">{o.market}: {o.selection}</div>
       </div>
-      <div className="mt-4 grid grid-cols-2 gap-3 text-[12px] sm:grid-cols-4">
-        <div>
+
+      <div className="mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-[var(--radius-sm)] border border-white/[0.075] bg-white/[0.065] sm:grid-cols-4">
+        <div className="bg-[var(--panel)] px-4 py-3.5">
           <div className="label !text-[10px]">Best odds</div>
-          <div className="mono text-[var(--heading)]">{o.odds !== null ? o.odds.toFixed(2) : "No odds"}{o.provider ? <span className="ml-1 text-[10px] text-[var(--faint)]">{o.provider}</span> : null}</div>
+          <div className="mono mt-1.5 text-[22px] font-semibold leading-none text-[var(--heading)]">
+            {o.odds !== null ? o.odds.toFixed(2) : "—"}
+          </div>
+          <div className="mt-1.5 text-[11px] text-[var(--faint)]">{o.odds !== null ? (o.provider ?? "Market price") : "No odds"}</div>
         </div>
-        <div>
-          <div className="label !text-[10px]">GreenLight&apos;s estimated fair odds</div>
-          <div className="mono text-[var(--heading)]">{o.fairOdds !== null ? o.fairOdds.toFixed(2) : "—"}</div>
+        <div className="bg-[var(--panel)] px-4 py-3.5">
+          <div className="label !text-[10px]">Our fair odds</div>
+          <div className="mono mt-1.5 text-[22px] font-semibold leading-none text-[var(--heading)]">
+            {o.fairOdds !== null ? o.fairOdds.toFixed(2) : "—"}
+          </div>
+          <div className="mt-1.5 text-[11px] text-[var(--faint)]">Model estimate</div>
         </div>
-        <div>
+        <div className="bg-[var(--panel)] px-4 py-3.5">
           <div className="label !text-[10px]">Our chance</div>
-          <div className="mono text-[var(--heading)]">{pct(o.fairProb)}</div>
+          <div className="mono mt-1.5 text-[22px] font-semibold leading-none text-[var(--accent)]">{pct(o.fairProb)}</div>
+          <div className="mt-1.5 text-[11px] text-[var(--faint)]">After adjustments</div>
         </div>
-        <div>
+        <div className="bg-[var(--panel)] px-4 py-3.5">
           <div className="label !text-[10px]">Historical evidence</div>
-          <div className="mono text-[var(--heading)]">{o.reliability.n !== null ? `${o.reliability.n} predictions tested` : "No tested record available"}</div>
-          <div className="text-[11px] text-[var(--muted)]">{o.reliability.hitRate !== null ? `${(o.reliability.hitRate * 100).toFixed(1)}% were correct` : "Success rate unavailable"}. {o.reliability.level === "validated" ? "Tested on past results, not a guarantee." : o.reliability.level === "weak" ? "Limited evidence." : "Not yet tested on new data."}</div>
+          <div className="mt-1.5 text-[13px] font-semibold leading-tight text-[var(--heading)]">
+            {o.reliability.n !== null ? `${o.reliability.n} predictions tested` : "No tested record"}
+          </div>
+          <div className="mt-1.5 text-[11px] leading-snug text-[var(--muted)]">
+            {o.reliability.hitRate !== null ? `${(o.reliability.hitRate * 100).toFixed(1)}% were correct` : "Success rate unavailable"}.{" "}
+            {o.reliability.level === "validated" ? "Tested on past results, not a guarantee." : o.reliability.level === "weak" ? "Limited evidence." : "Not yet tested on new data."}
+          </div>
         </div>
       </div>
+
       {o.injuryStatus || o.gapLift ? (
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[var(--muted)]">
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--muted)]">
           {o.injuryStatus ? <span>Injury: {o.injuryStatus}</span> : null}
           {o.gapLift ? <span>Teammates-out boost ×{o.gapLift.toFixed(2)} (not counted in the pick)</span> : null}
         </div>
       ) : null}
-      {o.reasons.length > 0 ? (
-        <ul className="mt-2 grid gap-0.5 text-[12px] leading-relaxed text-[var(--ink)]">
-          {o.reasons.slice(0, 3).map((r) => <li key={r}>· {r}</li>)}
-        </ul>
+
+      {o.reasons.length > 0 || o.risks.length > 0 ? (
+        <div className="mt-4 grid gap-2">
+          {o.reasons.length > 0 ? (
+            <ul className="grid gap-1.5 text-[13px] leading-relaxed text-[var(--ink)]">
+              {o.reasons.slice(0, 3).map((r) => (
+                <li key={r} className="flex gap-2.5">
+                  <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+                  <span>{r}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {o.risks.length > 0 ? (
+            <ul className="grid gap-1.5 text-[13px] leading-relaxed text-[var(--amber)]">
+              {o.risks.slice(0, 3).map((r) => (
+                <li key={r} className="flex gap-2.5">
+                  <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--amber)]" aria-hidden="true" />
+                  <span>{r}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
       ) : null}
-      {o.risks.length > 0 ? (
-        <ul className="mt-1 grid gap-0.5 text-[12px] leading-relaxed text-[var(--amber)]">
-          {o.risks.slice(0, 3).map((r) => <li key={r}>! {r}</li>)}
-        </ul>
-      ) : null}
-      <details className="mt-3 border-t border-white/[0.07] pt-2 text-[11.5px] text-[var(--muted)]">
-        <summary className="cursor-pointer font-medium text-[var(--muted)]">Advanced model details</summary>
-        <div className="mt-2 grid gap-1">
+
+      <details className="group mt-4 rounded-[var(--radius-sm)] border border-white/[0.07] bg-white/[0.015] px-3.5 py-2.5 text-[12px] text-[var(--muted)]">
+        <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium text-[var(--muted)] transition-colors hover:text-[var(--ink)] [&::-webkit-details-marker]:hidden">
+          <ChevronRight className="h-3.5 w-3.5 transition-transform duration-200 group-open:rotate-90" aria-hidden="true" />
+          Advanced model details
+        </summary>
+        <div className="mt-2.5 grid gap-1.5 border-t border-white/[0.06] pt-2.5 leading-relaxed">
           <div>Chance implied by the best odds: {Number.isFinite(o.implied) ? pct(o.implied!) : "Unavailable"}</div>
           <div>Our chance after adjustments: {pct(o.fairProb)} (before adjustments {Number.isFinite(o.rawProb) ? pct(o.rawProb) : "unavailable"})</div>
           <div>Difference between our chance and the odds: {Number.isFinite(o.edge) ? `${o.edge! >= 0 ? "+" : ""}${(o.edge! * 100).toFixed(1)} points` : "Unavailable"}</div>
@@ -99,7 +146,7 @@ function OpportunityCard({ o }: { o: Opportunity }) {
           <div>Data quality score: {Number.isFinite(o.dataQuality) ? `${Math.round(o.dataQuality * 100)}%` : "Unavailable"}</div>
         </div>
       </details>
-    </div>
+    </article>
   );
 }
 
@@ -117,30 +164,52 @@ function Dashboard({ opportunities, football, basketball, stale, models }: {
     <>
       <section className="mt-2" aria-label="Best bets">
         <SectionHead
-          eyebrow="Best bets right now"
+          eyebrow="The shortlist · ranked by cautious edge"
           title="Best bets right now"
           sub="Ranked by cautious edge, evidence and data quality — strongest calls first, capped at two picks per match so one game cannot fill the list."
         />
         {opportunities.length === 0 ? (
-          <p className="card-soft p-5 text-[13px] text-[var(--muted)]">No selections available yet. Live feeds may still be loading — refresh in a moment.</p>
+          <p className="empty-note">No selections available yet. Live feeds may still be loading — refresh in a moment.</p>
         ) : topPicks.length === 0 ? (
-          <p className="card-soft p-5 text-[13px] text-[var(--amber)]">No strong or potential opportunity meets GreenLight&apos;s requirements right now. The available prices do not give enough reward for the risk after accounting for uncertainty. That is a decision, not a failure.</p>
+          <div className="card p-6 sm:p-8">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="max-w-2xl">
+                <p className="font-display text-[24px] font-semibold leading-tight tracking-[-0.03em] text-[var(--heading)]">Nothing clears the bar right now.</p>
+                <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--muted)]">
+                  No strong or potential opportunity meets GreenLight&apos;s requirements right now. The available prices do not give enough reward for the risk after accounting for uncertainty.
+                </p>
+              </div>
+              <p className="shrink-0 border-l-2 border-[var(--gold-line)] pl-4 font-display text-[18px] font-medium leading-snug tracking-[-0.02em] text-[var(--gold)]">That is a decision, not a failure.</p>
+            </div>
+          </div>
         ) : (
-          <div className="grid gap-4">
+          <div className="grid gap-5">
             {topPicks.map((o, i) => (
               <div key={o.id}>
-                <div className="label mb-1 !text-[10px] text-[var(--accent)]">Best bet #{i + 1}</div>
-                <OpportunityCard o={o} />
+                <div
+                  className={`mb-2.5 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] ${
+                    i === 0
+                      ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--accent)] shadow-[0_10px_26px_-16px_rgba(217,185,120,0.8)]"
+                      : "border-white/[0.09] bg-white/[0.02] text-[var(--faint)]"
+                  }`}
+                >
+                  {i === 0 ? <Award className="h-3.5 w-3.5" aria-hidden="true" /> : null}
+                  Best bet #{i + 1}
+                </div>
+                <OpportunityCard o={o} rank={i} />
               </div>
             ))}
           </div>
         )}
       </section>
 
-      <details className="group mt-12 rounded-[4px] border border-white/[0.07] bg-white/[0.015]" aria-label="Data and model status">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] sm:px-5">
-          <span className="label !text-[10px]">Data and model status</span>
-          <span className="mono text-[11px] text-[var(--faint)]">{stale ? "cached fallback" : "live"} · tap to view</span>
+      <details className="group mt-12 rounded-[var(--radius-md)] border border-white/[0.075] bg-white/[0.018]" aria-label="Data and model status">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-[var(--radius-md)] px-5 py-4 sm:px-6 [&::-webkit-details-marker]:hidden">
+          <span className="label !text-[10.5px] flex items-center gap-2.5 text-[var(--muted)]">
+            <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+            Data and model status
+          </span>
+          <span className="mono text-[11px] text-[var(--faint)]">{stale ? "cached fallback" : "live"} · select to view</span>
         </summary>
         <div className="hidden gap-5 border-t border-white/[0.07] px-4 py-5 text-[12.5px] sm:px-5 group-open:grid sm:group-open:grid-cols-2 lg:group-open:grid-cols-4">
           <div>
@@ -182,7 +251,7 @@ function LeagueRows({
 }) {
   const rows = fixtures.slice(0, 6);
   if (rows.length === 0) {
-    return <p className="card-soft p-4 text-[13px] text-[var(--muted)]">No football fixtures in this window. Check back closer to kick-off.</p>;
+    return <p className="empty-note">No football fixtures in this window. Check back closer to kick-off.</p>;
   }
   const groups = new Map<string, Fixture[]>();
   for (const fx of rows) {
@@ -192,11 +261,14 @@ function LeagueRows({
     else groups.set(key, [fx]);
   }
   return (
-    <div className="grid gap-5">
+    <div className="grid gap-6">
       {[...groups.entries()].map(([league, list]) => (
         <section key={league} aria-label={league}>
-          <div className="label mb-2 text-[var(--faint)]">{league}</div>
-          <div className="grid gap-3">
+          <div className="label mb-2.5 flex items-center gap-2 text-[var(--faint)]">
+            <span className="gold-rule !w-4" aria-hidden="true" />
+            {league}
+          </div>
+          <div className="grid gap-3.5">
             {list.map((fx) => (
               <FixtureCard key={fx.id} fx={fx} open={openId === `f:${fx.id}`} onToggle={() => onToggle(`f:${fx.id}`)} updatedAt={updatedAt} />
             ))}
@@ -220,10 +292,10 @@ function GameRows({
 }) {
   const rows = games.slice(0, 6);
   if (rows.length === 0) {
-    return <p className="card-soft p-4 text-[13px] text-[var(--muted)]">No basketball games in this window. Check back closer to tip-off.</p>;
+    return <p className="empty-note">No basketball games in this window. Check back closer to tip-off.</p>;
   }
   return (
-    <div className="grid gap-3">
+    <div className="grid gap-3.5">
       {rows.map((g) => (
         <GameCard key={g.id} game={g} open={openId === `b:${g.id}`} onToggle={() => onToggle(`b:${g.id}`)} updatedAt={updatedAt} />
       ))}
@@ -233,25 +305,25 @@ function GameRows({
 
 function PropRows({ picks }: { picks: PropPick[] }) {
   if (picks.length === 0) {
-    return <p className="card-soft p-5 text-[13px] text-[var(--muted)]">No player picks clear the bar for the games in this window. That happens on quiet days — nothing is forced.</p>;
+    return <p className="empty-note">No player picks clear the bar for the games in this window. That happens on quiet days — nothing is forced.</p>;
   }
   return (
-    <div className="card divide-y divide-white/[0.06]">
+    <div className="card overflow-hidden !rounded-[var(--radius-md)] divide-y divide-white/[0.075]">
       {picks.slice(0, 4).map((p, i) => (
-        <div key={`${p.key}-${p.playerId ?? i}-${i}`} className="p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-            <div className="text-[14.5px] font-semibold text-[var(--heading)]">
-              {p.playerName ?? "Player"}{" "}
-              <span className="text-[12px] font-normal text-[var(--muted)]">
+        <div key={`${p.key}-${p.playerId ?? i}-${i}`} className="p-5 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+            <div>
+              <div className="font-display text-[22px] font-semibold leading-none tracking-[-0.025em] text-[var(--heading)]">{p.playerName ?? "Player"}</div>
+              <div className="mt-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--muted)]">
                 {p.team ?? ""}
                 {p.opp ? ` vs ${p.opp}` : ""}
-              </span>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-              <span className="font-semibold text-[var(--ink)]">
+            <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+              <span className="rounded-[var(--radius-sm)] border border-[var(--gold-line)] bg-[var(--gold-soft)] px-2.5 py-1 font-semibold text-[var(--blue)]">
                 {p.side === "over" ? "Over" : "Under"} {p.line} {p.statLabel}
               </span>
-              <span className="mono text-[var(--accent)]">{pct(p.prob)}</span>
+              <span className="mono text-[16px] font-semibold text-[var(--accent)]">{pct(p.prob)}</span>
               {p.marketVerified ? (
                 <VerdictPill verdict={p.verdict} small />
               ) : (
@@ -361,9 +433,10 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
   }
 
   function onTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, idx: number) {
-    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
     e.preventDefault();
-    const next = TABS[(idx + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
+    const offset = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    const next = e.key === "Home" ? TABS[0] : e.key === "End" ? TABS[TABS.length - 1] : TABS[(idx + offset + TABS.length) % TABS.length];
     setActive(next.key);
     tabRefs.current[next.key]?.focus();
   }
@@ -391,25 +464,29 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
   });
 
   return (
-    <div>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div id="best-bets" className="scroll-mt-24">
+      <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="label text-[var(--accent)]">Rolling 24-hour board · Football &amp; Basketball</p>
-          <h1 className="mt-1 text-[24px] font-extrabold tracking-tight text-[var(--heading)] sm:text-[30px]">
+          <p className="label flex items-center gap-2.5 text-[var(--gold)]">
+            <span className="gold-rule" aria-hidden="true" />
+            Rolling 24-hour board · Football · Basketball · MLB · Tennis
+          </p>
+          <h1 className="mt-2 text-[30px] leading-[1.05] text-[var(--heading)] sm:text-[40px]">
             Finished, live and upcoming
           </h1>
-          <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-[var(--muted)]">
-            Rolling 24-hour boards on IST for both sports. Finished shows every original prediction graded against the final result; Today / Live puts live matches first and then the next 12 hours; Upcoming covers 12–24 hours ahead. Status and placement update automatically.
+          <p className="mt-2.5 max-w-2xl text-[13.5px] leading-relaxed text-[var(--muted)]">
+            Rolling 24-hour boards on IST across Football, Basketball, MLB and Tennis. Finished shows every original prediction graded against the final result; Today / Live puts live matches first and then the next 12 hours; Upcoming covers 12–24 hours ahead. Status and placement update automatically.
           </p>
         </div>
-        <div className="flex flex-col items-start gap-1.5 sm:items-end">
+        <div className="flex flex-col items-start gap-2 sm:items-end">
           <button
             type="button"
             onClick={() => void refresh(true)}
             disabled={refreshing}
-            className="btn !px-3 !py-1.5 text-[12px]"
+            aria-busy={refreshing}
+            className="btn !min-h-10 !px-4 !py-2 text-[12.5px]"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "motion-safe:animate-spin" : ""}`} aria-hidden />
             {refreshing ? "Updating…" : "Refresh"}
           </button>
           <span className="label !text-[10px] !tracking-[0.06em]" role="status" aria-live="polite">
@@ -424,11 +501,8 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
         </div>
       </div>
 
-      <div
-        role="tablist"
-        aria-label="overview match windows"
-        className="mb-6 flex flex-wrap gap-2 rounded-[4px] border border-white/[0.07] bg-white/[0.015] p-1.5"
-      >
+      <div className="label mb-2.5">Three-day board</div>
+      <div role="tablist" aria-label="overview match windows" className="mb-7 flex flex-wrap gap-2">
         {TABS.map((tab, idx) => {
           const selected = active === tab.key;
           return (
@@ -446,20 +520,24 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
               onClick={() => setActive(tab.key)}
               onKeyDown={(e) => onTabKeyDown(e, idx)}
               title={tab.hint}
-              className={`flex min-w-[112px] flex-1 flex-col items-start gap-0.5 rounded-[4px] px-3 py-2 text-left transition sm:flex-none sm:px-4 ${
+              className={`flex min-h-11 min-w-[124px] flex-1 items-center justify-between gap-3 rounded-[var(--radius-sm)] border px-4 py-2 text-left transition sm:flex-none ${
                 selected
-                  ? "border border-[var(--accent)]/40 bg-[var(--accent)]/[0.1] text-[var(--heading)]"
-                  : "border border-transparent text-[var(--muted)] hover:bg-white/[0.04] hover:text-[var(--ink)]"
+                  ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--heading)] shadow-[0_14px_34px_-22px_rgba(217,185,120,0.65)]"
+                  : "border-white/[0.085] bg-white/[0.015] text-[var(--muted)] hover:border-white/20 hover:bg-white/[0.035] hover:text-[var(--ink)]"
               }`}
             >
-              <span className="flex items-center gap-2 text-[13px] font-semibold">
-                {tab.label}
-                <span className="rounded-[4px] border border-white/10 bg-black/25 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--muted)]">
-                  {data.counts[tab.key]}
+              <span className="flex flex-col gap-0.5">
+                <span className="text-[13px] font-semibold leading-tight">{tab.label}</span>
+                <span className="text-[10.5px] leading-tight text-[var(--faint)]">
+                  {tab.key === "finished" ? "Last 24h" : tab.key === "today" ? "Live + next 12h" : "12–24h"}
                 </span>
               </span>
-              <span className="text-[10px] leading-tight text-[var(--faint)]">
-                {tab.key === "finished" ? "Last 24h" : tab.key === "today" ? "Live + next 12h" : "12–24h"}
+              <span
+                className={`mono rounded-[var(--radius-sm)] px-2 py-0.5 text-[11px] font-semibold ${
+                  selected ? "bg-[var(--bg)]/45 text-[var(--accent)]" : "bg-white/[0.055] text-[var(--muted)]"
+                }`}
+              >
+                {data.counts[tab.key]}
               </span>
             </button>
           );
@@ -479,7 +557,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
         </div>
       )}
       {error && (
-        <div className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">
+        <div role="alert" className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">
           {error}
         </div>
       )}
@@ -590,8 +668,6 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
 
 const SPORT_PATHS: Record<SportsBoard["sport"], string> = {
   mlb: "/baseball",
-  nhl: "/hockey",
-  nfl: "/nfl",
   tennis: "/tennis",
 };
 
@@ -623,11 +699,14 @@ function OtherSports({ boards, tab, now }: { boards: SportsBoard[]; tab: TabKey;
             .sort((a, b) => Date.parse(a.date) - Date.parse(b.date))
             .slice(0, 6);
           return (
-            <div key={board.sport} className="card-soft p-4">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div key={board.sport} className="card p-5 sm:p-6">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="label text-[var(--faint)]">{board.league}</div>
-                  <div className="mt-0.5 text-[13px] text-[var(--muted)]">
+                  <div className="label flex items-center gap-2 text-[var(--gold)]/90">
+                    <span className="gold-rule !w-4" aria-hidden="true" />
+                    {board.league}
+                  </div>
+                  <div className="mt-1 text-[13px] text-[var(--muted)]">
                     {board.refresh.status === "failed"
                       ? "Refresh failed — showing last saved data"
                       : `${board.topPicks.length} model picks above the bar`}
@@ -636,13 +715,13 @@ function OtherSports({ boards, tab, now }: { boards: SportsBoard[]; tab: TabKey;
                 <Link
                   href={SPORT_PATHS[board.sport] ?? "/"}
                   prefetch={false}
-                  className="btn btn-ghost text-[12px] font-semibold text-[var(--accent)]"
+                  className="btn btn-ghost !min-h-9 !px-3 text-[12.5px] font-semibold text-[var(--gold)]"
                 >
                   All {board.league} picks
                 </Link>
               </div>
               {games.length === 0 ? (
-                <p className="text-[13px] text-[var(--muted)]">No {board.league} matches in this window.</p>
+                <p className="empty-note">No {board.league} matches in this window.</p>
               ) : (
                 <ul className="grid gap-2">
                   {games.map((g) => {
@@ -652,7 +731,7 @@ function OtherSports({ boards, tab, now }: { boards: SportsBoard[]; tab: TabKey;
                     return (
                       <li
                         key={g.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[var(--border)] px-3 py-2 text-[13px]"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-white/[0.07] bg-white/[0.02] px-3.5 py-2.5 text-[13px] transition-colors hover:border-white/[0.14]"
                       >
                         <div className="min-w-0">
                           <div className="font-semibold text-[var(--heading)]">

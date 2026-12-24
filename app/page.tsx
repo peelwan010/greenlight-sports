@@ -1,43 +1,110 @@
 import Link from "next/link";
+import { ArrowDown, ArrowUpRight, Check, ShieldCheck } from "lucide-react";
 import OverviewTabs from "@/components/OverviewTabs";
 
-const PILLARS = [
-  { n: "01", title: "League-grouped fixture rows with probability strips", body: "Every match is listed under its league with a clear chance strip, so you can see how each game is shaping up at a glance instead of hunting through a feed." },
-  { n: "02", title: "Per-pick hit rate and three-season history", body: "Each pick shows the evidence behind it — hit rate, number of tracked picks and earlier seasons — so a confident call can be told apart from a lucky one." },
-  { n: "03", title: "Plain-English reason for every selection", body: "Every selection explains itself in one line: odds versus our chance, recent form or player trend. No black box." },
+const MODEL_SHEET = [
+  {
+    n: "01",
+    label: "Chance column",
+    body: "Confidence tiers colour the chance column, not the whole card.",
+  },
+  {
+    n: "02",
+    label: "Monte Carlo detail",
+    body: "Monte Carlo detail expands in place under each selection.",
+  },
+  {
+    n: "03",
+    label: "Bookmaker quotes",
+    body: "Bookmaker quotes listed small under every verified line.",
+  },
 ];
+
+const READ_KEYS = ["Best market price", "Simulation win chance", "Three-season record"];
 
 export default function Home() {
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-14">
-      <section className="relative overflow-hidden rounded-[4px] border border-white/[0.08] bg-[var(--panel)]/60 px-6 py-8 sm:px-10 sm:py-12">
-        <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[var(--accent)]/70 to-transparent" aria-hidden="true" />
-        <div className="label mb-4 text-[var(--accent)]">Consistency-first picks</div>
-        <h1 className="text-[30px] font-extrabold leading-[1.1] tracking-tight text-[var(--heading)] sm:text-[46px]">
-          <span className="block">Reads the data.</span>
-          <span className="block text-[var(--accent)]">Shows its work.</span>
-        </h1>
-        <p className="mt-5 max-w-2xl text-[14px] leading-relaxed text-[var(--ink)] sm:text-[15px]">
-          Every tip comes with the hit rate behind it and a plain-English reason, so you never have to trust the bot blindly.
-        </p>
-        <div className="mt-7 flex flex-wrap items-center gap-2.5">
-          <Link href="/football" prefetch={false} className="btn btn-primary">
-            See today&apos;s tips
-          </Link>
+    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
+      <section className="hero-observatory relative isolate overflow-hidden rounded-[var(--radius-md)] border border-[var(--line)] p-6 shadow-[var(--shadow-float)] sm:p-10 lg:p-12">
+        <span className="pointer-events-none absolute left-3 top-3 h-4 w-4 border-l border-t border-[var(--gold)]/55" aria-hidden="true" />
+        <span className="pointer-events-none absolute right-3 top-3 h-4 w-4 border-r border-t border-[var(--gold)]/55" aria-hidden="true" />
+        <span className="pointer-events-none absolute bottom-3 left-3 h-4 w-4 border-b border-l border-[var(--gold)]/55" aria-hidden="true" />
+        <span className="pointer-events-none absolute bottom-3 right-3 h-4 w-4 border-b border-r border-[var(--gold)]/55" aria-hidden="true" />
+
+        <div className="relative grid gap-10 lg:grid-cols-[1.12fr_0.88fr] lg:items-end lg:gap-14">
+          <div>
+            <p className="flex flex-wrap items-center gap-2.5 text-[11px] font-bold uppercase tracking-[0.22em] text-[var(--gold)]">
+              <span className="inline-block h-1 w-1 rounded-full bg-[var(--gold)]" aria-hidden="true" />
+              Football · Basketball · MLB · Tennis
+            </p>
+
+            <h1 className="mt-5 max-w-[13ch] text-[40px] font-semibold leading-[0.98] tracking-[-0.045em] text-[var(--heading)] sm:text-[56px] lg:text-[64px]">
+              Every pick, measured{" "}
+              <span className="bg-gradient-to-r from-[#f6e7c6] via-[#d9b978] to-[#4ade80] bg-clip-text text-transparent">against the model.</span>
+            </h1>
+
+            <p className="mt-5 max-w-xl text-[14.5px] leading-relaxed text-[var(--muted)] sm:text-[15.5px]">
+              Match odds, simulation win chance and the last three seasons of results sit on one line, so you can judge a bet without reading a paragraph.
+            </p>
+
+            <div className="mt-7 flex flex-wrap items-center gap-3">
+              <a href="#today-board" className="btn btn-primary">
+                Open today&apos;s board
+                <ArrowDown className="h-4 w-4" aria-hidden="true" />
+              </a>
+              <Link href="/live" className="btn">
+                Live board
+                <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            </div>
+
+            <div className="mt-9 grid grid-cols-3 gap-px overflow-hidden rounded-[var(--radius-sm)] border border-[var(--line)] bg-[var(--line)]">
+              {READ_KEYS.map((key, index) => (
+                <div key={key} className="bg-[var(--panel)]/90 px-3 py-3.5 sm:px-4">
+                  <span className="mono block text-[10px] text-[var(--gold)]">0{index + 1}</span>
+                  <span className="mt-1.5 block text-[11px] font-semibold leading-snug text-[var(--ink)] sm:text-[12px]">{key}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <aside className="relative overflow-hidden rounded-[var(--radius-sm)] border border-[var(--line-strong)] bg-[#0a110d]/90 p-5 shadow-[var(--shadow-card)] sm:p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="label !text-[10px] !tracking-[0.18em] text-[var(--gold)]">Model sheet</p>
+                <h2 className="mt-2 text-[23px] font-semibold leading-[1.1] tracking-[-0.03em] text-[var(--heading)]">
+                  Read any pick in three passes.
+                </h2>
+              </div>
+              <span className="mono shrink-0 rounded-[var(--radius-sm)] border border-[var(--line)] bg-white/[0.03] px-2 py-1 text-[10px] uppercase tracking-[0.12em] text-[var(--faint)]">
+                3 checks
+              </span>
+            </div>
+
+            <ol className="mt-5 border-t border-[var(--line)]">
+              {MODEL_SHEET.map((item) => (
+                <li key={item.n} className="grid grid-cols-[32px_1fr] gap-3 border-b border-[var(--line)] py-4">
+                  <span className="mono pt-0.5 text-[11px] font-semibold text-[var(--gold)]">{item.n}</span>
+                  <div>
+                    <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--heading)]">
+                      <Check className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+                      {item.label}
+                    </div>
+                    <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--muted)]">{item.body}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+
+            <p className="mt-5 flex items-start gap-2.5 text-[11.5px] leading-relaxed text-[var(--faint)]">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--gold)]" aria-hidden="true" />
+              Every number is a probabilistic estimate, not a guarantee. The model shows its work so you can decide whether the price is worth taking.
+            </p>
+          </aside>
         </div>
       </section>
 
-      <section className="mt-4 overflow-hidden rounded-[4px] border border-white/[0.08] bg-white/[0.015] sm:grid sm:grid-cols-3" aria-label="What every pick includes">
-        {PILLARS.map((p) => (
-          <div key={p.n} className="border-b border-white/[0.07] p-5 last:border-b-0 sm:border-b-0 sm:border-r sm:p-6 sm:last:border-r-0">
-            <div className="label mb-2.5 text-[var(--accent)]">{p.n}</div>
-            <h2 className="text-[14.5px] font-semibold leading-snug text-[var(--heading)]">{p.title}</h2>
-            <p className="mt-2 text-[12.5px] leading-relaxed text-[var(--muted)]">{p.body}</p>
-          </div>
-        ))}
-      </section>
-
-      <div className="mt-10">
+      <div id="today-board" className="scroll-mt-24 pt-10 sm:pt-12">
         <OverviewTabs />
       </div>
     </div>

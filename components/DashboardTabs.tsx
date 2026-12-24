@@ -146,7 +146,7 @@ export function FinishedPanel({ sport, fixtures, now }: { sport: SportDashboard[
     <div className="space-y-5">
       <div>
         <p className="label text-[var(--accent)]/70">Finished · last 24h · IST</p>
-        <h2 className="mt-1.5 text-[22px] font-bold tracking-tight text-[var(--heading)] sm:text-[26px]">
+        <h2 className="mt-2 text-[26px] leading-[1.08] text-[var(--heading)] sm:text-[32px]">
           {sortedFixtures.length} completed {sortedFixtures.length === 1 ? noun : plural}
         </h2>
         <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-[var(--muted)]">
@@ -441,9 +441,10 @@ export default function DashboardTabs({
   const counts = data.counts;
 
   function onTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, idx: number) {
-    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
     e.preventDefault();
-    const next = TABS[(idx + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
+    const offset = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    const next = e.key === "Home" ? TABS[0] : e.key === "End" ? TABS[TABS.length - 1] : TABS[(idx + offset + TABS.length) % TABS.length];
     setActive(next.key);
     tabRefs.current[next.key]?.focus();
   }
@@ -452,13 +453,14 @@ export default function DashboardTabs({
     <div>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="label text-[var(--accent)]">
+          <p className="label flex items-center gap-2.5 text-[var(--gold)]">
+            <span className="gold-rule" aria-hidden="true" />
             {sport === "football" ? "Football" : "Basketball"} dashboard
           </p>
-          <h1 className="mt-1 text-[24px] font-extrabold tracking-tight text-[var(--heading)] sm:text-[30px]">
+          <h1 className="mt-2 text-[30px] leading-[1.05] text-[var(--heading)] sm:text-[40px]">
             Finished, live and upcoming
           </h1>
-          <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-[var(--muted)]">
+          <p className="mt-2.5 max-w-2xl text-[13.5px] leading-relaxed text-[var(--muted)]">
             Rolling 24-hour boards on IST. Finished shows every original prediction graded against the final result; Today / Live puts live matches first and then the next 12 hours; Upcoming covers 12–24 hours ahead. Status and placement update automatically.
           </p>
         </div>
@@ -467,9 +469,10 @@ export default function DashboardTabs({
             type="button"
             onClick={() => void refresh(true)}
             disabled={refreshing}
+            aria-busy={refreshing}
             className="btn !px-3 !py-1.5 text-[12px]"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "motion-safe:animate-spin" : ""}`} aria-hidden />
             {refreshing ? "Updating…" : "Refresh"}
           </button>
           <span className="label !text-[10px] !tracking-[0.06em]" role="status" aria-live="polite">
@@ -484,11 +487,7 @@ export default function DashboardTabs({
         </div>
       </div>
 
-      <div
-        role="tablist"
-        aria-label={`${sport} match windows`}
-        className="mb-6 flex flex-wrap gap-2 rounded-[4px] border border-white/[0.07] bg-white/[0.015] p-1.5"
-      >
+      <div role="tablist" aria-label={`${sport} match windows`} className="mb-7 flex flex-wrap gap-2">
         {TABS.map((tab, idx) => {
           const selected = active === tab.key;
           return (
@@ -506,20 +505,24 @@ export default function DashboardTabs({
               onClick={() => setActive(tab.key)}
               onKeyDown={(e) => onTabKeyDown(e, idx)}
               title={tab.hint}
-              className={`flex min-w-[112px] flex-1 flex-col items-start gap-0.5 rounded-[4px] px-3 py-2 text-left transition sm:flex-none sm:px-4 ${
+              className={`flex min-h-11 min-w-[124px] flex-1 items-center justify-between gap-3 rounded-full border px-4 py-2 text-left transition sm:flex-none ${
                 selected
-                  ? "border border-[var(--accent)]/40 bg-[var(--accent)]/[0.1] text-[var(--heading)]"
-                  : "border border-transparent text-[var(--muted)] hover:bg-white/[0.04] hover:text-[var(--ink)]"
+                  ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--heading)] shadow-[0_14px_34px_-22px_rgba(217,185,120,0.65)]"
+                  : "border-white/[0.085] bg-white/[0.015] text-[var(--muted)] hover:border-white/20 hover:bg-white/[0.035] hover:text-[var(--ink)]"
               }`}
             >
-              <span className="flex items-center gap-2 text-[13px] font-semibold">
-                {tab.label}
-                <span className="rounded-[4px] border border-white/10 bg-black/25 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--muted)]">
-                  {counts[tab.key]}
+              <span className="flex flex-col gap-0.5">
+                <span className="text-[13px] font-semibold leading-tight">{tab.label}</span>
+                <span className="text-[10.5px] leading-tight text-[var(--faint)]">
+                  {tab.key === "finished" ? "Last 24h" : tab.key === "today" ? "Live + next 12h" : "12–24h"}
                 </span>
               </span>
-              <span className="text-[10px] leading-tight text-[var(--faint)]">
-                {tab.key === "finished" ? "Last 24h" : tab.key === "today" ? "Live + next 12h" : "12–24h"}
+              <span
+                className={`mono rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                  selected ? "bg-black/30 text-[var(--gold)]" : "bg-white/[0.055] text-[var(--muted)]"
+                }`}
+              >
+                {counts[tab.key]}
               </span>
             </button>
           );
@@ -536,6 +539,11 @@ export default function DashboardTabs({
           }`}
         >
           {feedback.text}
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">
+          {error}
         </div>
       )}
       {error && (

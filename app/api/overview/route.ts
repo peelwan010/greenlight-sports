@@ -1,21 +1,24 @@
 import { after, NextResponse } from "next/server";
 import { getOverviewWithBoards } from "@/lib/dashboard-window";
 import { slimOverview } from "@/lib/client-board";
-import { recordBasketballBoard, recordFootballBoard } from "@/lib/ledger-hook";
+import { recordBasketballBoard, recordFootballBoard, recordSportsBoard } from "@/lib/ledger-hook";
 import { syncOverviewPicks } from "@/lib/overview-picks";
 import { cachedResponse } from "@/lib/route-cache";
 
 export const dynamic = "force-dynamic";
 
 async function loadOverview(force: boolean) {
-  const { overview, footballBoard, basketballBoard } = await getOverviewWithBoards({ force });
+  const { overview, footballBoard, basketballBoard, sportsBoards } = await getOverviewWithBoards({ force });
   if (footballBoard) {
     recordFootballBoard(footballBoard).catch((e) => console.error("ledger football", e));
   }
   if (basketballBoard) {
     recordBasketballBoard(basketballBoard).catch((e) => console.error("ledger basketball", e));
   }
-  syncOverviewPicks({ overview, football: footballBoard, basketball: basketballBoard }).catch((e) => console.error("overview picks", e));
+  for (const board of sportsBoards) {
+    recordSportsBoard(board).catch((e) => console.error("ledger", board.sport, e));
+  }
+  syncOverviewPicks({ overview, football: footballBoard, basketball: basketballBoard, sports: sportsBoards }).catch((e) => console.error("overview picks", e));
   return slimOverview(overview);
 }
 

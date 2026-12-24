@@ -18,6 +18,35 @@ export function cdfNormal(x: number, mean: number, sd: number): number {
   return phi((x - mean) / sd);
 }
 
+function logGamma(x: number): number {
+  // Lanczos approximation (g = 7, n = 9).
+  const coef = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
+    -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - logGamma(1 - x);
+  const z = x - 1;
+  let a = coef[0];
+  for (let i = 1; i < coef.length; i++) a += coef[i] / (z + i);
+  const t = z + 7.5;
+  return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(a);
+}
+
+/** Student-t CDF (symmetric, heavy tails) used for team margins so extremes are not overconfident. */
+export function studentTCdf(x: number, df = 8): number {
+  if (!Number.isFinite(x)) return x > 0 ? 1 : 0;
+  const z = Math.abs(x);
+  if (z === 0) return 0.5;
+  const logNorm = logGamma((df + 1) / 2) - 0.5 * Math.log(df * Math.PI) - logGamma(df / 2);
+  const pdf = (t: number) => Math.exp(logNorm - ((df + 1) / 2) * Math.log(1 + (t * t) / df));
+  // Simpson integration of the density from 0 to |x|; cap the integration range where the tail is negligible.
+  const upper = Math.min(z, 1e4);
+  const steps = 128;
+  const h = upper / steps;
+  let sum = pdf(0) + pdf(upper);
+  for (let i = 1; i < steps; i++) sum += pdf(i * h) * (i % 2 === 0 ? 2 : 4);
+  const cdf = 0.5 + (h / 3) * sum;
+  return x >= 0 ? cdf : 1 - cdf;
+}
+
 const FACT = [1, 1, 2, 6, 24, 120, 720, 5040, 40320];
 export function poissonPmf(k: number, lambda: number): number {
   if (k < 0 || k >= FACT.length) return 0;

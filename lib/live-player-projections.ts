@@ -3,10 +3,33 @@ import type { NormalizedMatch, PlayerBox } from "./live-data";
 
 export type PropStat = "pts" | "reb" | "ast" | "pra";
 
+export interface ClosingPropLine {
+  line: number;
+  overOdds?: number | null;
+  underOdds?: number | null;
+  bookmaker?: string | null;
+  capturedAt?: string | null;
+}
+
+/** Keyed by normalized player name (and player id when known) -> stat -> real closing book line. */
+export type ClosingLinesMap = Record<string, Partial<Record<PropStat, ClosingPropLine>>>;
+
 export interface PropLine {
   line: number;
   over: number;
   under: number;
+  /** Where the line comes from: a real bookmaker closing line or the model's fair line. */
+  source?: "bookmaker" | "model";
+  fairLine?: number;
+  /** Probability edge vs the de-vigged/closing price (only when a priced book line exists). */
+  overEdge?: number | null;
+  underEdge?: number | null;
+  bookmaker?: string | null;
+}
+
+export interface StatRange {
+  floor: number;
+  ceiling: number;
 }
 
 export interface PlayerProjection {
@@ -19,11 +42,23 @@ export interface PlayerProjection {
   current: { min: number; pts: number; reb: number; ast: number; pra: number; pf: number; fgm: number; fga: number; tpm: number };
   projectedMinutes: { played: number; remaining: number; final: number };
   projection: { pts: number; reb: number; ast: number; pra: number };
+  /** Expected final total under the current game script (same as projection). */
+  expected: { pts: number; reb: number; ast: number; pra: number };
   remaining: { pts: number; reb: number; ast: number; pra: number };
   interval80: { pts: [number, number]; reb: [number, number]; ast: [number, number]; pra: [number, number] };
+  /** Realistic 10th percentile: he is projected to reach at least this ~90% of the time. */
+  floor: { pts: number; reb: number; ast: number; pra: number };
+  /** Realistic 90th percentile: he is projected to stay at or below this ~90% of the time. */
+  ceiling: { pts: number; reb: number; ast: number; pra: number };
+  /** Model fair half-line (from current live pace + remaining minutes), independent of any book. */
+  fairLines: { pts: number; reb: number; ast: number; pra: number };
+  /** Real bookmaker closing line where captured before tip-off, otherwise null. */
+  bookLines: { pts: number | null; reb: number | null; ast: number | null; pra: number | null };
   lines: { pts: PropLine; reb: PropLine; ast: PropLine; pra: PropLine };
   ratePrior: { pts: number; reb: number; ast: number };
   rateLive: { pts: number; reb: number; ast: number };
+  /** Plain-language live game-flow signals used in the projection. */
+  gameFlow: string[];
   adjustments: string[];
   confidence: "high" | "medium" | "low";
   confidenceScore: number;
@@ -38,6 +73,8 @@ export interface PlayerProjectionContext {
   paceFactor: { home: number; away: number };
   storedPlayers: Record<string, any>;
   logs25?: Record<string, any>;
+  /** Real closing bookmaker lines captured before tip-off, keyed by normalized name or player id. */
+  closingLines?: ClosingLinesMap;
 }
 
 const STAT_KEYS: PropStat[] = ["pts", "reb", "ast", "pra"];
@@ -364,11 +401,25 @@ export function projectGamePlayers(match: NormalizedMatch, ctx: PlayerProjection
     let sumReb = 0;
     let sumAst = 0;
     const overCount = { pts: 0, reb: 0, ast: 0, pra: 0 };
-    const lines = {
+    const fairLines = {
       pts: halfLine(current.pts + rate.pts * remMin),
       reb: halfLine(current.reb + rate.reb * remMin),
       ast: halfLine(current.ast + rate.ast * remMin),
       pra: halfLine(current.pra + (rate.pts + rate.reb + rate.ast) * remMin),
+    };
+    const bookFor = ctx.closingLines?.[String(d.id)] ?? ctx.closingLines?.[normName(d.name)] ?? {};
+    const bookLines = {
+      pts: Number.isFinite(bookFor.pts?.line) ? Number(bookFor.pts!.line) : null,
+      reb: Number.isFinite(bookFor.reb?.line) ? Number(bookFor.reb!.line) : null,
+      ast: Number.isFinite(bookFor.ast?.line) ? Number(bookFor.ast!.line) : null,
+      pra: Number.isFinite(bookFor.pra?.line) ? Number(bookFor.pra!.line) : null,
+    };
+    // Anchor to the real bookmaker closing line when we have it; otherwise show the model fair line.
+    const lines = {
+      pts: bookLines.pts ?? fairLines.pts,
+      reb: bookLines.reb ?? fairLines.reb,
+      ast: bookLines.ast ?? fairLines.ast,
+      pra: bookLines.pra ?? fairLines.pra,
     };
     const sigmaMult = { pts: 0.14, reb: 0.16, ast: 0.19 };
     for (let s = 0; s < draws; s++) {
@@ -412,9 +463,29 @@ export function projectGamePlayers(match: NormalizedMatch, ctx: PlayerProjection
     arrReb.sort((a, b) => a - b);
     arrAst.sort((a, b) => a - b);
     arrPra.sort((a, b) => a - b);
-    const lineFor = (stat: PropStat, line: number): PropLine => {
-      const over = clamp(overCount[stat] / draws, 0.001, 0.999);
-      return { line, over, under: 1 - over };
+    const lineFor = (stat: PropStat, anchor: number): PropLine => {
+      const book = bookFor[stat];
+      const hasBook = bookLines[stat] !== null;
+      // Recompute against the anchored line when it differs from the fair line used during draws.
+      let over = clamp(overCount[stat] / draws, 0.001, 0.999);
+      if (Math.abs(anchor - fairLines[stat]) > 0.001) {
+        const arr = stat === "pts" ? arrPts : stat === "reb" ? arrReb : stat === "ast" ? arrAst : arrPra;
+        let above = 0;
+        for (let i = 0; i < arr.length; i++) if (arr[i] > anchor) above++;
+        over = clamp(above / draws, 0.001, 0.999);
+      }
+      const overOdds = hasBook && book?.overOdds && book.overOdds > 1 ? book.overOdds : null;
+      const underOdds = hasBook && book?.underOdds && book.underOdds > 1 ? book.underOdds : null;
+      return {
+        line: anchor,
+        over,
+        under: 1 - over,
+        source: hasBook ? "bookmaker" : "model",
+        fairLine: fairLines[stat],
+        overEdge: overOdds ? over - 1 / overOdds : null,
+        underEdge: underOdds ? 1 - over - 1 / underOdds : null,
+        bookmaker: hasBook ? book?.bookmaker ?? "closing book line" : null,
+      };
     };
     const confScore = clamp(
       0.32 +
@@ -444,6 +515,7 @@ export function projectGamePlayers(match: NormalizedMatch, ctx: PlayerProjection
       current: d.current,
       projectedMinutes: d.projectedMinutes,
       projection: { pts: meanPts, reb: meanReb, ast: meanAst, pra: meanPra },
+      expected: { pts: meanPts, reb: meanReb, ast: meanAst, pra: meanPra },
       remaining: { pts: meanPts - current.pts, reb: meanReb - current.reb, ast: meanAst - current.ast, pra: meanPra - current.pra },
       interval80: {
         pts: [quantile(arrPts, 0.1), quantile(arrPts, 0.9)],
@@ -451,6 +523,20 @@ export function projectGamePlayers(match: NormalizedMatch, ctx: PlayerProjection
         ast: [quantile(arrAst, 0.1), quantile(arrAst, 0.9)],
         pra: [quantile(arrPra, 0.1), quantile(arrPra, 0.9)],
       },
+      floor: {
+        pts: quantile(arrPts, 0.1),
+        reb: quantile(arrReb, 0.1),
+        ast: quantile(arrAst, 0.1),
+        pra: quantile(arrPra, 0.1),
+      },
+      ceiling: {
+        pts: quantile(arrPts, 0.9),
+        reb: quantile(arrReb, 0.9),
+        ast: quantile(arrAst, 0.9),
+        pra: quantile(arrPra, 0.9),
+      },
+      fairLines: { ...fairLines },
+      bookLines: { ...bookLines },
       lines: {
         pts: lineFor("pts", lines.pts),
         reb: lineFor("reb", lines.reb),
@@ -459,6 +545,18 @@ export function projectGamePlayers(match: NormalizedMatch, ctx: PlayerProjection
       },
       ratePrior: d.ratePrior,
       rateLive: d.rateLive,
+      gameFlow: [
+        `Projected final: ${meanPts.toFixed(1)} pts / ${meanReb.toFixed(1)} reb / ${meanAst.toFixed(1)} ast (current game script, ${remMin.toFixed(1)} min left)`,
+        `Realistic range (10th-90th pct): ${quantile(arrPts, 0.1)}-${quantile(arrPts, 0.9)} pts, ${quantile(arrReb, 0.1)}-${quantile(arrReb, 0.9)} reb, ${quantile(arrAst, 0.1)}-${quantile(arrAst, 0.9)} ast`,
+        ...(bookLines.pts !== null || bookLines.reb !== null || bookLines.ast !== null || bookLines.pra !== null
+          ? [`Anchored to closing book line: ${(["pts", "reb", "ast", "pra"] as PropStat[]).filter((k) => bookLines[k] !== null).map((k) => `${k.toUpperCase()} ${bookLines[k]}`).join(", ")}`]
+          : ["No pregame book line captured for this player: over/under is against the model fair line, not a bookmaker price"]),
+        d.current.pf >= 4 ? `Foul trouble: ${d.current.pf} fouls limits remaining minutes` : `Fouls: ${d.current.pf}`,
+        d.__usageBoost > 1.005 ? "Usage boosted by inactive teammates" : "Usage at normal share",
+        Math.abs(d.__paceFactor - 1) > 0.02
+          ? `Game pace ${(d.__paceFactor - 1) * 100 >= 0 ? "+" : ""}${((d.__paceFactor - 1) * 100).toFixed(0)}% vs pregame`
+          : "Game pace in line with pregame",
+      ],
       adjustments: adj,
       confidence,
       confidenceScore: confScore,

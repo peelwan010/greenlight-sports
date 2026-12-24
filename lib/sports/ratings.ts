@@ -1,4 +1,4 @@
-/** Deterministic simulation primitives shared by the MLB, NHL, NFL and tennis models. */
+/** Deterministic simulation primitives shared by the MLB and tennis models. */
 
 export function hashSeed(text: string): number {
   let h = 2166136261;
@@ -50,6 +50,31 @@ export function poissonSample(lambda: number, rng: () => number): number {
 export function normalSample(mean: number, sd: number, rng: () => number): number {
   const [g] = gaussian(rng);
   return mean + sd * g;
+}
+
+function gammaSample(shape: number, rng: () => number): number {
+  if (shape < 1) return gammaSample(shape + 1, rng) * Math.pow(Math.max(rng(), 1e-12), 1 / shape);
+  const d = shape - 1 / 3;
+  const c = 1 / Math.sqrt(9 * d);
+  for (;;) {
+    const z = gaussian(rng)[0];
+    const v = Math.pow(1 + c * z, 3);
+    if (v <= 0) continue;
+    const u = rng();
+    if (u < 1 - 0.0331 * z * z * z * z) return d * v;
+    if (Math.log(Math.max(u, 1e-12)) < 0.5 * z * z + d * (1 - v + Math.log(v))) return d * v;
+  }
+}
+
+/**
+ * Poisson-Gamma mixture: counts with variance mean + mean²/shape.
+ * Real run scoring is overdispersed relative to Poisson; shape 10 gives a
+ * variance-to-mean ratio near 1.45 for a 4.5-run team.
+ */
+export function negativeBinomialSample(meanRuns: number, shape: number, rng: () => number): number {
+  const k = Math.max(0.5, shape);
+  const lambda = (gammaSample(k, rng) / k) * Math.max(0, meanRuns);
+  return poissonSample(lambda, rng);
 }
 
 export function clamp(v: number, lo: number, hi: number): number {

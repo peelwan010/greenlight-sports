@@ -1,4 +1,5 @@
 import { espnJson, parseEspnOdds } from "../espn";
+import { isSportEnabled, SPORT_DISABLED_MESSAGE } from "../sport-settings";
 import { evaluateCandidate, finalizePicks, rankTopPicks, toMarketQuote } from "./markets";
 import { clamp, mean, quantile, roundToHalf, seededRng } from "./ratings";
 import type { MarketQuote, PickRecommendation, SimulationDetail, SportsBoard, SportsGame, SportsModel, SportsTeam } from "./types";
@@ -76,6 +77,35 @@ function factorial(n: number): number {
   return r;
 }
 
+/**
+ * Serve-aware tiebreak win probability: first server serves point 1, then the
+ * serve alternates every two points until 6-6, and every point from there.
+ * At deuce (6-6) the first server serves, then alternates.
+ */
+export function tiebreakWinProbServing(serveA: number, serveB: number): number {
+  const pA = clamp(serveA, 0.01, 0.99);
+  const pB = clamp(serveB, 0.01, 0.99);
+  const returnA = 1 - pB;
+  const denom = 1 - pA * pB - (1 - pA) * returnA;
+  const deuceA = denom > 1e-9 ? (pA * returnA) / denom : 0.5;
+  const memo = new Map<string, number>();
+  const win = (a: number, b: number): number => {
+    if (a >= 7 && a - b >= 2) return 1;
+    if (b >= 7 && b - a >= 2) return 0;
+    if (a === 6 && b === 6) return deuceA;
+    const key = `${a}-${b}`;
+    const cached = memo.get(key);
+    if (cached !== undefined) return cached;
+    const n = a + b;
+    const aServing = Math.floor((n + 1) / 2) % 2 === 0;
+    const p = aServing ? pA : returnA;
+    const value = p * win(a + 1, b) + (1 - p) * win(a, b + 1);
+    memo.set(key, value);
+    return value;
+  };
+  return win(0, 0);
+}
+
 export interface SetScore {
   a: number;
   b: number;
@@ -127,6 +157,8 @@ export interface TennisForecast {
   holdB: number;
 }
 
+export type TennisSurface = "hard" | "clay" | "grass" | "indoor";
+
 export interface TennisPlayerInput {
   name: string;
   rank: number | null;
@@ -134,17 +166,40 @@ export interface TennisPlayerInput {
   elo: number;
 }
 
+/** Infer court surface from the tournament/venue text ESPN publishes. */
+export function surfaceFromText(text: string | null | undefined): TennisSurface {
+  const s = String(text ?? "").toLowerCase();
+  if (/wimbledon|grass|queens|halle|stuttgart|eastbourne/.test(s)) return "grass";
+  if (/roland garros|french open|clay|monte.?carlo|madrid|rome|barcelona|hamburg|munich|bastad|kitzb/.test(s)) return "clay";
+  if (/indoor|carpet|paris masters|atp finals|rotterdam|vienna|basel|metz|antwerp/.test(s)) return "indoor";
+  return "hard";
+}
+
+const SURFACE_SERVE: Record<TennisSurface, { hold: number; slope: number }> = {
+  hard: { hold: 0.62, slope: 0.09 },
+  clay: { hold: 0.585, slope: 0.075 },
+  grass: { hold: 0.655, slope: 0.11 },
+  indoor: { hold: 0.64, slope: 0.1 },
+};
+
 /** Side A is the home/first-listed player; side B the away/second. */
-export function predictTennis(input: { a: TennisPlayerInput; b: TennisPlayerInput; bestOf: 3 | 5; seed: string }): TennisForecast {
+export function predictTennis(input: {
+  a: TennisPlayerInput;
+  b: TennisPlayerInput;
+  bestOf: 3 | 5;
+  seed: string;
+  surface?: TennisSurface;
+}): TennisForecast {
   const { bestOf } = input;
   const eloDiff = clamp(input.a.elo - input.b.elo, -700, 700);
-  // Serve dominance shifts with the skill gap; both players start from the ATP-average 0.62 hold baseline.
-  const serveA = clamp(0.62 + (eloDiff / ELO_SCALE) * 0.09, 0.5, 0.78);
-  const serveB = clamp(0.62 - (eloDiff / ELO_SCALE) * 0.09, 0.5, 0.78);
+  const surface = SURFACE_SERVE[input.surface ?? "hard"];
+  // Serve dominance shifts with the skill gap around a surface-specific tour hold baseline.
+  const serveA = clamp(surface.hold + (eloDiff / ELO_SCALE) * surface.slope, 0.46, 0.82);
+  const serveB = clamp(surface.hold - (eloDiff / ELO_SCALE) * surface.slope, 0.46, 0.82);
   const holdA = gameWinProb(serveA);
   const holdB = gameWinProb(serveB);
   const pointTiebreakA = (serveA + (1 - serveB)) / 2;
-  const tbA = tiebreakWinProb(pointTiebreakA);
+  const tbA = tiebreakWinProbServing(serveA, serveB);
 
   const scoreDist = setScoreDistribution(holdA, holdB, tbA);
   const setWinProbA = scoreDist.filter((s) => s.a > s.b).reduce((sum, s) => sum + s.prob, 0);
@@ -363,7 +418,14 @@ export function buildTennisGamesFromPayload(args: {
         const gameId = String(comp.id ?? comp.uid ?? `${ev.id}:${a.team.id}-${b.team.id}`);
         const round = String(comp?.round?.displayName ?? "");
         const gameName = `${a.team.name} vs ${b.team.name}`;
-        const forecast = predictTennis({ a: a.input, b: b.input, bestOf, seed: `${gameId}:${comp.date ?? ev.date}` });
+        const tournamentSurface = surfaceFromText(`${ev.name ?? ""} ${comp?.venue?.court ?? ""}`);
+        const forecast = predictTennis({
+          a: a.input,
+          b: b.input,
+          bestOf,
+          surface: tournamentSurface,
+          seed: `${gameId}:${comp.date ?? ev.date}`,
+        });
         const market = toMarketQuote(parseEspnOdds(comp));
         const picks = tennisPickSet({
           gameId,
@@ -399,7 +461,7 @@ export function buildTennisGamesFromPayload(args: {
           players: [],
           explanation: [
             `${a.team.name} win probability ${(forecast.model.homeWinProb * 100).toFixed(1)}% vs ${b.team.name} ${(forecast.model.awayWinProb * 100).toFixed(1)}% (best of ${bestOf}).`,
-            `Serve hold rates: ${a.team.name} ${(forecast.holdA * 100).toFixed(1)}%, ${b.team.name} ${(forecast.holdB * 100).toFixed(1)}%. Set win probability ${(forecast.setWinProbA * 100).toFixed(1)}%.`,
+            `Serve hold rates (${tournamentSurface}): ${a.team.name} ${(forecast.holdA * 100).toFixed(1)}%, ${b.team.name} ${(forecast.holdB * 100).toFixed(1)}%. Set win probability ${(forecast.setWinProbA * 100).toFixed(1)}%.`,
             `Fair total ${forecast.model.fairTotal.toFixed(1)} games; ${forecast.model.uncertainty}.`,
           ],
         });
@@ -446,11 +508,12 @@ export function buildTennisBoardFromPayloads(args: {
     topPicks,
     methods: [
       "Player strength from ATP/WTA ranking points mapped to a 1500-centred Elo scale; unranked players fall back to rank-based Elo.",
+      "Surface inferred from the tournament name sets the tour hold baseline and how strongly serve advantage scales with the Elo gap.",
       "Point-win probabilities on serve build game holds, set scoreline distributions and a best-of-3 or best-of-5 match simulation.",
       "Match winner and total games are compared with verified odds when the feed publishes them; otherwise a model lean is labelled without a price.",
     ],
     dataNotes: [
-      "Surface, fatigue, recent form and retirement/injury news are not in the free feed and are not part of the current projection.",
+      "Fatigue, recent form and retirement/injury news are not in the free feed and are not part of the current projection.",
       "Aces, double faults and break-point props are not published by the free feed; no individual stat lines are shown rather than inventing them.",
     ],
   };
@@ -471,6 +534,22 @@ async function loadRankings(tour: "atp" | "wta"): Promise<{ map: Map<string, Ran
 export async function getTennisBoard(opts: { force?: boolean; now?: Date } = {}): Promise<SportsBoard> {
   const now = opts.now ?? new Date();
   const stamp = now.toISOString();
+  if (!(await isSportEnabled("tennis", { now }))) {
+    return {
+      sport: "tennis",
+      league: "Tennis",
+      label: "Tennis",
+      generatedAt: stamp,
+      season: null,
+      seasonPhase: null,
+      refresh: { status: "failed", attemptedAt: stamp, sources: [{ name: SPORT_DISABLED_MESSAGE, ok: false }] },
+      games: [],
+      topPicks: [],
+      methods: [],
+      dataNotes: [SPORT_DISABLED_MESSAGE],
+      disabled: true,
+    };
+  }
   if (!opts.force && cache && now.getTime() - cache.at < CACHE_MS) return cache.board;
   const [atp, wta] = await Promise.all([
     espnJson(`https://site.api.espn.com/apis/site/v2/sports/tennis/atp/scoreboard`, Boolean(opts.force)),

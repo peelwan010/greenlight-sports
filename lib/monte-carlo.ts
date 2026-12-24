@@ -113,13 +113,17 @@ export interface BasketballSimulation {
 }
 
 /** Simulate final margins and totals from the normal team model. */
+/** Simulate final margins and totals from the normal team model (or multivariate Student-t when df > 0). */
 export function simulateBasketball(args: {
   marginMean: number; marginSd: number; totalMean: number; totalSd: number;
   n?: number; seed?: number; totalMarginCorrelation?: number;
+  /** Student-t degrees of freedom; adds realistic upset/blowout tails. 0 keeps the Gaussian model. */
+  df?: number;
 }): BasketballSimulation {
   const n = args.n ?? 1500;
   const rng = mulberry32(args.seed ?? 1);
   const rho = clamp(args.totalMarginCorrelation ?? 0.08, -0.9, 0.9);
+  const df = Math.max(0, Math.floor(args.df ?? 0));
   const totals: number[] = [];
   let homeWins = 0, marginSum = 0, totalSum = 0;
   for (let s = 0; s < n; s++) {
@@ -127,8 +131,14 @@ export function simulateBasketball(args: {
     const z2 = normalSample(rng);
     const zTotal = z1;
     const zMargin = rho * z1 + Math.sqrt(1 - rho * rho) * z2;
-    const margin = args.marginMean + args.marginSd * zMargin;
-    const total = args.totalMean + args.totalSd * zTotal;
+    let tailScale = 1;
+    if (df > 0) {
+      let chi2 = 0;
+      for (let d = 0; d < df; d++) chi2 += Math.pow(normalSample(rng), 2);
+      tailScale = Math.sqrt(df / Math.max(chi2, 1e-9));
+    }
+    const margin = args.marginMean + args.marginSd * zMargin * tailScale;
+    const total = args.totalMean + args.totalSd * zTotal * tailScale;
     totals.push(total);
     marginSum += margin;
     totalSum += total;

@@ -143,11 +143,16 @@ export function SectionHead({
   right?: React.ReactNode;
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        {eyebrow ? <div className="label mb-1.5">{eyebrow}</div> : null}
-        <h2 className="text-[19px] font-bold tracking-tight text-[var(--heading)] sm:text-[22px]">{title}</h2>
-        {sub ? <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-[var(--muted)]">{sub}</p> : null}
+        {eyebrow ? (
+          <div className="label mb-2 flex items-center gap-2.5 text-[var(--gold)]/90">
+            <span className="gold-rule" aria-hidden="true" />
+            {eyebrow}
+          </div>
+        ) : null}
+        <h2 className="text-[26px] leading-[1.08] text-[var(--heading)] sm:text-[32px]">{title}</h2>
+        {sub ? <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-[var(--muted)]">{sub}</p> : null}
       </div>
       {right}
     </div>
@@ -159,7 +164,7 @@ export function EdgePill({ edge }: { edge: number | null | undefined }) {
   const pts = edge * 100;
   return (
     <span
-      className="mono inline-flex items-center rounded-[4px] px-1.5 py-0.5 text-[11px] font-semibold"
+      className="mono inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold"
       style={{ color: "var(--ink)", background: "rgba(255,255,255,0.06)" }}
       title="Our chance minus the chance implied by the odds. Disagreeing with the odds is not a proven advantage."
     >
@@ -173,9 +178,9 @@ export function TopMarketPanel({ market, fixtureOnly = false }: { market?: TopMa
   const seasonsText = formatSeasonHistory(market?.seasons);
   const combined = combinedHitRate(market?.seasons);
   return (
-    <div className="rounded-[4px] border border-[var(--accent)]/25 bg-[var(--accent)]/[0.07] px-3.5 py-2.5">
+    <div className="rounded-[var(--radius-sm)] border border-[var(--gold-line)] bg-[var(--gold-soft)] px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="label text-[var(--accent)]">GreenLight&apos;s top market</span>
+        <span className="label text-[var(--gold)]">GreenLight&apos;s top market</span>
         {market && (
           <span className={`pill ${market.status === "BEST_BET" ? "pill-green" : market.status === "POTENTIAL" ? "pill-lean" : "pill-neutral"}`}>
             {market.statusLabel}

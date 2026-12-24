@@ -8,15 +8,7 @@
  *     && node /tmp/backtest_sports.mjs
  */
 import { parseMlbStandings } from "../lib/sports/baseball";
-import { parseNhlStandings } from "../lib/sports/hockey";
-import { parseTeamRates } from "../lib/sports/standings";
-import {
-  backtestMlb,
-  backtestNhl,
-  backtestNfl,
-  type BinaryMetrics,
-  type TeamBacktestResult,
-} from "../lib/sports/validation";
+import { backtestMlb, type BinaryMetrics, type TeamBacktestResult } from "../lib/sports/validation";
 
 const UA = "GreenLight backtest (research; contact: local)";
 
@@ -69,29 +61,15 @@ function totalRow(label: string, r: TeamBacktestResult): string {
 
 async function main() {
   const mlbDates = dateSeries("2025-05-15", "2025-09-20", 7);
-  const nhlDates = dateSeries("2025-10-08", "2025-12-20", 4);
-  const nflDates = dateSeries("2025-09-07", "2025-12-21", 7);
 
-  const [mlbStandings, nhlStandings, nflStandings] = await Promise.all([
-    fetchJson("https://site.api.espn.com/apis/v2/sports/baseball/mlb/standings?season=2024"),
-    fetchJson("https://site.api.espn.com/apis/v2/sports/hockey/nhl/standings?season=20242025"),
-    fetchJson("https://site.api.espn.com/apis/v2/sports/football/nfl/standings?season=2024"),
-  ]);
-  const [mlbBoards, nhlBoards, nflBoards] = await Promise.all([
-    fetchScoreboards("https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/scoreboard", mlbDates),
-    fetchScoreboards("https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard", nhlDates),
-    fetchScoreboards("https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard", nflDates),
-  ]);
+  const mlbStandings = await fetchJson("https://site.api.espn.com/apis/v2/sports/baseball/mlb/standings?season=2024");
+  const mlbBoards = await fetchScoreboards("https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/scoreboard", mlbDates);
 
   const { completedTeamGames } = await import("../lib/sports/validation");
   const mlb = backtestMlb(completedTeamGames(mlbBoards), parseMlbStandings(mlbStandings));
-  const nhl = backtestNhl(completedTeamGames(nhlBoards), parseNhlStandings(nhlStandings));
-  const nfl = backtestNfl(completedTeamGames(nflBoards), parseTeamRates(nflStandings));
 
   const rows = [
     ["MLB 2025 (ratings: 2024 final standings)", mlb],
-    ["NHL 2025-26 (ratings: 2024-25 final standings)", nhl],
-    ["NFL 2025 (ratings: 2024 final standings)", nfl],
   ] as const;
 
   console.log("## Moneyline (home win) validation\n");
@@ -114,8 +92,6 @@ async function main() {
     console.log("");
   }
   console.log("Dates — MLB:", mlbDates.join(", "));
-  console.log("Dates — NHL:", nhlDates.join(", "));
-  console.log("Dates — NFL:", nflDates.join(", "));
 }
 
 main().catch((e) => {

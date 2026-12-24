@@ -15,7 +15,7 @@ export default function RefreshButton({ label = "Refresh" }: { label?: string })
       onClick={() => start(() => router.refresh())}
       aria-label="Refresh data"
     >
-      <RefreshCw size={14} className={pending ? "animate-spin" : ""} />
+      <RefreshCw size={14} className={pending ? "motion-safe:animate-spin" : ""} aria-hidden="true" />
       {pending ? "Refreshing…" : label}
     </button>
   );

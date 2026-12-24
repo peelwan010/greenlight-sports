@@ -3,6 +3,7 @@ import { simulateFootball, simulateBasketball, simulatePlayerStats, mulberry32, 
 import { rawMarkets } from "./football";
 import { fitCovariance, pairCorrelation, shrinkCovariance } from "./covariance";
 import { forecastMinutes } from "./minutes-model";
+import { phi, studentTCdf } from "./math";
 
 describe("monte carlo", () => {
   it("is reproducible for the same seed and differs for another", () => {
@@ -33,6 +34,28 @@ describe("monte carlo", () => {
     expect(close.homeWin).toBeLessThan(0.55);
     expect(big.homeWin).toBeGreaterThan(0.75);
     expect(close.totalP10).toBeLessThan(close.totalP90);
+  });
+
+  it("Student-t CDF gives heavier tails than the normal CDF", () => {
+    expect(studentTCdf(0, 8)).toBeCloseTo(0.5, 6);
+    expect(studentTCdf(1, 8)).toBeCloseTo(0.8267, 3);
+    expect(studentTCdf(3, 8)).toBeLessThan(phi(3));
+    expect(studentTCdf(-3, 8)).toBeGreaterThan(phi(-3));
+  });
+
+  it("basketball Student-t tails widen upsets and blowouts", () => {
+    const normal = simulateBasketball({ marginMean: 6, marginSd: 12, totalMean: 225, totalSd: 15, n: 5000, seed: 11 });
+    const heavy = simulateBasketball({ marginMean: 6, marginSd: 12, totalMean: 225, totalSd: 15, n: 5000, seed: 11, df: 8 });
+    expect(heavy.homeWin).toBeLessThan(normal.homeWin);
+    expect(heavy.totalP10).toBeLessThan(normal.totalP10);
+    expect(heavy.totalP90).toBeGreaterThan(normal.totalP90);
+  });
+
+  it("Dixon-Coles low-score correction carries into half-time markets", () => {
+    const independent = rawMarkets(1.6, 1.1, 0);
+    const correlated = rawMarkets(1.6, 1.1, -0.08);
+    const htDraw = (sels: ReturnType<typeof rawMarkets>["sels"]) => sels.find((s) => s.key === "ht_draw")?.prob ?? 0;
+    expect(htDraw(correlated.sels)).toBeGreaterThan(htDraw(independent.sels));
   });
 
   it("player simulation reproduces correlated normal stats", () => {

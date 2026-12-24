@@ -4,7 +4,24 @@ import { ESPN_BASE, istDateString, parseCompetitors } from "./espn";
 import { clamp } from "./math";
 import { isSportEnabled } from "./sport-settings";
 
-export type LiveSport = "football" | "basketball";
+export type LiveSport = "football" | "basketball" | "mlb" | "tennis";
+
+/** Sport-specific in-game state carried from the feed to the live models. */
+export interface MatchDetail {
+  /** Baseball: current half inning, outs and runners on base. */
+  half?: "top" | "bottom";
+  outs?: number;
+  bases?: { first?: boolean; second?: boolean; third?: boolean };
+  balls?: number;
+  strikes?: number;
+  /** Tennis: set scores of completed sets and games in the current set. */
+  sets?: Array<{ a: number; b: number }>;
+  gamesA?: number;
+  gamesB?: number;
+  pointsFirst?: number | null;
+  pointsSecond?: number | null;
+  serveFirst?: "first" | "second";
+}
 
 export interface NormalizedTeam {
   key: string;
@@ -49,6 +66,8 @@ export interface PlayerBox {
   dreb: number;
   pf: number;
   plusMinus: number;
+  /** Baseball box-score line, e.g. "2-4, HR, 2 RBI" or "6.1 IP, 2 ER, 7 K". */
+  statLine?: string;
 }
 
 export interface PlayEvent {
@@ -82,6 +101,7 @@ export interface NormalizedMatch {
   events: LiveEvent[];
   plays: PlayEvent[];
   players: PlayerBox[];
+  detail?: MatchDetail;
   provider: string;
   priority: number;
   sources: string[];
@@ -145,6 +165,8 @@ export interface LiveDataResult {
   fetchedAt: string;
   football: NormalizedMatch[];
   basketball: NormalizedMatch[];
+  mlb: NormalizedMatch[];
+  tennis: NormalizedMatch[];
   providers: ProviderReport[];
   conflicts: Array<{ matchId: string; field: string; sources: string; chosen: string }>;
   ok: boolean;
@@ -850,6 +872,336 @@ export async function fetchTheSportsDbBasketball(): Promise<NormalizedMatch[]> {
   return dedupeMatches(out);
 }
 
+function parseMlbStatMap(statistics: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const s of Array.isArray(statistics) ? statistics : []) {
+    const name = String((s as any)?.name ?? (s as any)?.abbreviation ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+    if (!name) continue;
+    const v = Number((s as any)?.value ?? (s as any)?.displayValue);
+    if (Number.isFinite(v)) out[name] = v;
+  }
+  return out;
+}
+
+function parseMlbBoxscorePlayers(summary: any, homeId: string, awayId: string, homeAbbr: string, awayAbbr: string): PlayerBox[] {
+  const out: PlayerBox[] = [];
+  for (const group of summary?.boxscore?.players ?? []) {
+    const teamId = String(group?.team?.id ?? "");
+    const side: "home" | "away" | null = teamId === homeId ? "home" : teamId === awayId ? "away" : null;
+    if (!side) continue;
+    const teamAbbr = side === "home" ? homeAbbr : awayAbbr;
+    for (const statGroup of group?.statistics ?? []) {
+      const label = String(statGroup?.type ?? statGroup?.name ?? statGroup?.description ?? "").toLowerCase();
+      const pitching = /pitch/.test(label);
+      const names: string[] = (statGroup?.names ?? statGroup?.labels ?? []).map((n: unknown) => String(n));
+      for (const row of statGroup?.athletes ?? []) {
+        const name = String(row?.athlete?.displayName ?? row?.athlete?.shortName ?? "").trim();
+        if (!name) continue;
+        const values: string[] = (row?.stats ?? []).map((v: unknown) => String(v));
+        const map = new Map<string, string>();
+        names.forEach((n, i) => {
+          const key = n.toLowerCase().replace(/[^a-z0-9]+/g, "");
+          if (key && !map.has(key)) map.set(key, values[i] ?? "");
+        });
+        const get = (...keys: string[]) => {
+          for (const k of keys) {
+            const v = map.get(k);
+            if (v !== undefined && v !== "") return v;
+          }
+          return "";
+        };
+        let statLine = "";
+        if (pitching) {
+          const ip = get("ip", "inningspitched", "fullinningspitched");
+          if (ip) statLine = `${ip} IP, ${get("er", "earnedruns") || "0"} ER, ${get("k", "strikeouts") || "0"} K`;
+        } else {
+          const ab = get("ab", "atbats");
+          if (ab) {
+            const hr = Number(get("hr", "homeruns")) || 0;
+            const rbi = Number(get("rbi", "runsbattedin")) || 0;
+            const r = Number(get("r", "runs")) || 0;
+            statLine = `${get("h", "hits") || "0"}-${ab}${hr > 0 ? `, ${hr} HR` : ""}${rbi > 0 ? `, ${rbi} RBI` : ""}${r > 0 ? `, ${r} R` : ""}`;
+          }
+        }
+        if (!statLine) continue;
+        out.push({
+          id: String(row?.athlete?.id ?? `${teamAbbr}:${name}`),
+          name,
+          teamAbbr,
+          side,
+          starter: false,
+          active: !row?.didNotPlay,
+          didNotPlay: false,
+          min: 0,
+          pts: 0,
+          reb: 0,
+          ast: 0,
+          tpm: 0,
+          fgm: 0,
+          fga: 0,
+          ftm: 0,
+          fta: 0,
+          tov: 0,
+          stl: 0,
+          blk: 0,
+          oreb: 0,
+          dreb: 0,
+          pf: 0,
+          plusMinus: 0,
+          statLine,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+const MAX_MLB_LIVE_SUMMARIES = 8;
+let mlbSummaryBudget = 0;
+
+/** Per-cycle budgeted summary fetch so a full slate stays inside the subrequest cap. */
+async function fetchMlbSummary(eventId: string): Promise<any> {
+  if (mlbSummaryBudget <= 0) return null;
+  mlbSummaryBudget -= 1;
+  try {
+    return await fetchJson(`${ESPN_BASE}/baseball/mlb/summary?event=${eventId}`);
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchEspnMlbLive(): Promise<NormalizedMatch[]> {
+  const json = await fetchJson(`${ESPN_BASE}/baseball/mlb/scoreboard`);
+  const events: any[] = (json?.events ?? []).filter((ev: any) => ev?.status?.type?.state === "in");
+  mlbSummaryBudget = MAX_MLB_LIVE_SUMMARIES;
+  const now = Date.now();
+  const out: NormalizedMatch[] = [];
+  await Promise.all(
+    events.map(async (ev) => {
+      const comp = ev.competitions?.[0];
+      if (!comp) return;
+      const { home, away } = parseCompetitors(comp);
+      if (!home || !away) return;
+      const homeId = String(home.team?.id ?? "");
+      const awayId = String(away.team?.id ?? "");
+      const homeAbbr = String(home.team?.abbreviation ?? "HOM");
+      const awayAbbr = String(away.team?.abbreviation ?? "AWY");
+      const summary = await fetchMlbSummary(String(ev.id));
+      const status = ev.status ?? {};
+      const detail = String(status.type?.detail ?? status.type?.description ?? "");
+      const inning = Math.max(1, num(status.period, 1));
+      const situation = summary?.situation ?? comp?.situation ?? null;
+      const half: "top" | "bottom" = /^top/i.test(detail) ? "top" : /^(bot|bottom)/i.test(detail) ? "bottom" : "top";
+      const progress = clamp((inning - 1 + (half === "bottom" ? 0.5 : 0)) / 9, 0, 0.99);
+      const statsHome: Record<string, number> = {};
+      const statsAway: Record<string, number> = {};
+      for (const t of summary?.boxscore?.teams ?? []) {
+        const teamId = String(t?.team?.id ?? "");
+        const target = teamId === homeId ? statsHome : teamId === awayId ? statsAway : null;
+        if (!target) continue;
+        const m = parseMlbStatMap(t?.statistics);
+        target.runs = m.runs ?? 0;
+        target.hits = m.hits ?? 0;
+        target.errors = m.errors ?? 0;
+        target.homeRuns = m.homeruns ?? 0;
+        target.strikeOuts = m.strikeouts ?? 0;
+        target.baseOnBalls = m.walks ?? m.baseonballs ?? 0;
+      }
+      const plays: PlayEvent[] = (Array.isArray(summary?.plays) ? summary.plays : []).map((p: any) => {
+        const teamId = String(p?.team?.id ?? "");
+        return {
+          period: num(p?.period?.number ?? p?.period, inning),
+          clockSec: 0,
+          clock: String(p?.clock?.displayValue ?? ""),
+          homeScore: num(p?.homeScore),
+          awayScore: num(p?.awayScore),
+          scoring: Boolean(p?.scoringPlay),
+          scoreValue: num(p?.scoreValue),
+          teamSide: teamId === homeId ? "home" : teamId === awayId ? "away" : null,
+          text: String(p?.text ?? ""),
+        };
+      });
+      const players = parseMlbBoxscorePlayers(summary, homeId, awayId, homeAbbr, awayAbbr);
+      const bases = situation
+        ? { first: Boolean(situation.onFirst), second: Boolean(situation.onSecond), third: Boolean(situation.onThird) }
+        : undefined;
+      const hasStats = Object.keys(statsHome).length > 0 || Object.keys(statsAway).length > 0;
+      const hasBoxscore = players.length > 0;
+      const hasEvents = plays.length > 0;
+      out.push({
+        sport: "mlb",
+        id: String(ev.id),
+        league: "mlb",
+        leagueName: "MLB",
+        leagueShort: "MLB",
+        kickoff: String(ev.date ?? new Date(now).toISOString()),
+        status: "in",
+        clock: detail || `${half === "top" ? "Top" : "Bot"} ${inning}`,
+        period: inning,
+        minute: progress * 54,
+        progress,
+        home: {
+          key: homeId,
+          name: String(home.team?.displayName ?? "Home"),
+          short: String(home.team?.shortDisplayName ?? home.team?.name ?? "Home"),
+          abbr: homeAbbr,
+          score: num(home.score),
+          stats: statsHome,
+        },
+        away: {
+          key: awayId,
+          name: String(away.team?.displayName ?? "Away"),
+          short: String(away.team?.shortDisplayName ?? away.team?.name ?? "Away"),
+          abbr: awayAbbr,
+          score: num(away.score),
+          stats: statsAway,
+        },
+        redHome: 0,
+        redAway: 0,
+        events: [],
+        plays,
+        players,
+        detail: situation
+          ? {
+              half,
+              outs: clamp(num(situation.outs), 0, 2),
+              bases,
+              balls: num(situation.balls),
+              strikes: num(situation.strikes),
+            }
+          : { half },
+        provider: "espn",
+        priority: PROVIDER_PRIORITY.espn,
+        sources: ["espn_mlb"],
+        updatedAt: now,
+        fetchedAt: now,
+        conflicts: [],
+        quality: {
+          hasStats,
+          hasBoxscore,
+          hasEvents,
+          completeness: clamp(0.4 + (hasStats ? 0.2 : 0) + (hasBoxscore ? 0.25 : 0) + (hasEvents ? 0.15 : 0), 0, 1),
+        },
+      });
+    }),
+  );
+  return dedupeMatches(out);
+}
+
+export async function fetchEspnTennisLive(): Promise<NormalizedMatch[]> {
+  const now = Date.now();
+  const out: NormalizedMatch[] = [];
+  let anyOk = false;
+  let firstError: unknown = null;
+  for (const tour of [
+    { slug: "atp", name: "ATP" },
+    { slug: "wta", name: "WTA" },
+  ]) {
+    let json: any = null;
+    try {
+      json = await fetchJson(`${ESPN_BASE}/tennis/${tour.slug}/scoreboard`);
+      anyOk = true;
+    } catch (e) {
+      if (!firstError) firstError = e;
+      json = null;
+    }
+    if (!json?.events) continue;
+    for (const ev of json.events) {
+      for (const grouping of ev?.groupings ?? []) {
+        for (const comp of grouping?.competitions ?? []) {
+          if (comp?.status?.type?.state !== "in") continue;
+          const cs: any[] = Array.isArray(comp?.competitors) ? comp.competitors : [];
+          if (cs.length < 2) continue;
+          const homeC = cs.find((c) => c?.homeAway === "home") ?? cs[0];
+          const awayC = cs.find((c) => c !== homeC) ?? cs[1];
+          const toInt = (v: unknown): number | null => {
+            const n = Number(v);
+            return Number.isFinite(n) ? Math.round(n) : null;
+          };
+          const la = (homeC?.linescores ?? []).map((l: any) => toInt(l?.value));
+          const lb = (awayC?.linescores ?? []).map((l: any) => toInt(l?.value));
+          const sets: Array<{ a: number; b: number }> = [];
+          let setsA = 0;
+          let setsB = 0;
+          let gamesA = 0;
+          let gamesB = 0;
+          const len = Math.max(la.length, lb.length);
+          for (let i = 0; i < len; i++) {
+            const a = la[i];
+            const b = lb[i];
+            if (a == null || b == null) break;
+            const complete = (Math.max(a, b) >= 6 && Math.abs(a - b) >= 2) || Math.max(a, b) >= 7;
+            if (complete) {
+              sets.push({ a, b });
+              if (a > b) setsA++;
+              else setsB++;
+            } else {
+              gamesA = a;
+              gamesB = b;
+            }
+          }
+          const serveFirst: "first" | "second" = (setsA + setsB) % 2 === 0 ? "first" : "second";
+          const homeName = String(homeC?.athlete?.displayName ?? "Player 1");
+          const awayName = String(awayC?.athlete?.displayName ?? "Player 2");
+          const progress = clamp((setsA + setsB) / 3 + (gamesA + gamesB) / 30, 0, 0.99);
+          const detail = String(comp?.status?.type?.detail ?? "");
+          out.push({
+            sport: "tennis",
+            id: `${tour.slug}:${ev?.id ?? "event"}:${comp?.id ?? `${homeName}-${awayName}`}`,
+            league: tour.slug,
+            leagueName: `${tour.name} Tour`,
+            leagueShort: tour.name,
+            kickoff: String(ev?.date ?? new Date(now).toISOString()),
+            status: "in",
+            clock: detail || `${setsA}-${setsB} · ${gamesA}-${gamesB}`,
+            period: setsA + setsB + 1,
+            minute: 0,
+            progress,
+            home: {
+              key: String(homeC?.athlete?.id ?? homeName),
+              name: homeName,
+              short: String(homeC?.athlete?.shortName ?? homeName),
+              abbr: String(homeC?.athlete?.shortName ?? homeName).toUpperCase(),
+              score: setsA,
+              stats: {},
+            },
+            away: {
+              key: String(awayC?.athlete?.id ?? awayName),
+              name: awayName,
+              short: String(awayC?.athlete?.shortName ?? awayName),
+              abbr: String(awayC?.athlete?.shortName ?? awayName).toUpperCase(),
+              score: setsB,
+              stats: {},
+            },
+            redHome: 0,
+            redAway: 0,
+            events: [],
+            plays: [],
+            players: [],
+            detail: {
+              sets,
+              gamesA,
+              gamesB,
+              pointsFirst: null,
+              pointsSecond: null,
+              serveFirst,
+            },
+            provider: "espn",
+            priority: PROVIDER_PRIORITY.espn,
+            sources: [`espn_tennis_${tour.slug}`],
+            updatedAt: now,
+            fetchedAt: now,
+            conflicts: [],
+            quality: { hasStats: true, hasBoxscore: false, hasEvents: false, completeness: 0.7 },
+          });
+        }
+      }
+    }
+  }
+  if (!anyOk) throw firstError instanceof Error ? firstError : new Error("tennis feeds unavailable");
+  return dedupeMatches(out);
+}
+
 function dedupeMatches(matches: NormalizedMatch[]): NormalizedMatch[] {
   const seen = new Set<string>();
   const out: NormalizedMatch[] = [];
@@ -1120,6 +1472,8 @@ const PROVIDERS: ProviderConfig[] = [
   { name: "espn", sport: "basketball", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnBasketball, liveIntervalMs: 3_000, idleIntervalMs: 12_000 },
   { name: "nba_cdn", sport: "basketball", priority: PROVIDER_PRIORITY.nba_cdn, fn: fetchNbaCdnBasketball, liveIntervalMs: 2_500, idleIntervalMs: 15_000 },
   { name: "thesportsdb", sport: "basketball", priority: PROVIDER_PRIORITY.thesportsdb, fn: fetchTheSportsDbBasketball, liveIntervalMs: 10_000, idleIntervalMs: 30_000 },
+  { name: "espn", sport: "mlb", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnMlbLive, liveIntervalMs: 10_000, idleIntervalMs: 60_000 },
+  { name: "espn", sport: "tennis", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnTennisLive, liveIntervalMs: 12_000, idleIntervalMs: 90_000 },
 ];
 
 interface ProviderState {
@@ -1198,17 +1552,24 @@ export async function getLiveData(opts: { force?: boolean; now?: number } = {}):
     return { ...cached, cache: "hit", freshness: { ...cached.freshness, serverTime: new Date(now).toISOString(), stale: true } };
   }
   const nbaEnabled = await isSportEnabled("nba");
-  const activeProviders = PROVIDERS.filter((cfg) => cfg.sport !== "basketball" || nbaEnabled);
+  const mlbEnabled = await isSportEnabled("mlb");
+  const tennisEnabled = await isSportEnabled("tennis");
+  const activeProviders = PROVIDERS.filter((cfg) => {
+    if (cfg.sport === "basketball") return nbaEnabled;
+    if (cfg.sport === "mlb") return mlbEnabled;
+    if (cfg.sport === "tennis") return tennisEnabled;
+    return true;
+  });
   const settled = await Promise.all(activeProviders.map((cfg) => runProvider(cfg, now, Boolean(opts.force))));
   const reports = settled.map((s) => s.report);
-  const fbInputs = settled
-    .filter((s) => s.report.sport === "football")
-    .map((s) => ({ provider: s.report.name, priority: s.priority, matches: s.returned }));
-  const bbInputs = settled
-    .filter((s) => s.report.sport === "basketball")
-    .map((s) => ({ provider: s.report.name, priority: s.priority, matches: s.returned }));
-  const fb = mergeProviderMatches(fbInputs, now);
-  const bb = mergeProviderMatches(bbInputs, now);
+  const inputsFor = (sport: LiveSport) =>
+    settled
+      .filter((s) => s.report.sport === sport)
+      .map((s) => ({ provider: s.report.name, priority: s.priority, matches: s.returned }));
+  const fb = mergeProviderMatches(inputsFor("football"), now);
+  const bb = mergeProviderMatches(inputsFor("basketball"), now);
+  const mlb = mergeProviderMatches(inputsFor("mlb"), now);
+  const tennis = mergeProviderMatches(inputsFor("tennis"), now);
   const ok = reports.some((r) => r.ok);
   const freshness = freshnessOf(reports, now, "miss");
   freshness.refreshing = reports.some((r) => r.throttled);
@@ -1216,8 +1577,10 @@ export async function getLiveData(opts: { force?: boolean; now?: number } = {}):
     fetchedAt: new Date(now).toISOString(),
     football: fb.matches,
     basketball: bb.matches,
+    mlb: mlb.matches,
+    tennis: tennis.matches,
     providers: reports,
-    conflicts: [...fb.conflicts, ...bb.conflicts],
+    conflicts: [...fb.conflicts, ...bb.conflicts, ...mlb.conflicts, ...tennis.conflicts],
     ok,
     cache: "miss",
     freshness,

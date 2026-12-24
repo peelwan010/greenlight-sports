@@ -341,7 +341,7 @@ export function FixtureCard({ fx, open, onToggle, updatedAt }: { fx: Fixture; op
           <div className="text-center">
             {anyLive ? (
               <span className="mono inline-flex items-center gap-1 text-[11px] font-bold text-[var(--red)]">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--red)]" />
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--red)] motion-reduce:animate-none" />
                 LIVE
               </span>
             ) : (
@@ -505,7 +505,7 @@ export default function FootballBoardClient({
           · ratings through {board.ratingsThrough}
         </span>
         <button type="button" className="btn ml-auto" onClick={refresh} disabled={pending}>
-          <RefreshCw size={14} className={pending ? "animate-spin" : ""} />
+          <RefreshCw size={14} className={pending ? "motion-safe:animate-spin" : ""} aria-hidden="true" />
           {pending ? "Fetching latest…" : "Refresh live data"}
         </button>
       </div>
@@ -545,6 +545,7 @@ export default function FootballBoardClient({
               type="button"
               onClick={() => setStatusFilter(s.key as typeof statusFilter)}
               className={`chip ${statusFilter === s.key ? "chip-active" : ""}`}
+              aria-pressed={statusFilter === s.key}
             >
               {s.label}
               <span className={`mono text-[10.5px] ${statusFilter === s.key ? "text-[var(--on-accent)]/70" : "text-[var(--faint)]"}`}>{s.count}</span>
@@ -556,7 +557,7 @@ export default function FootballBoardClient({
       <div className="mb-7 flex flex-wrap items-center gap-3">
         <div className="hide-scroll-x flex gap-1.5">
           {[{ espn: "all", short: "All leagues" }, ...board.leagues].map((l) => (
-            <button key={l.espn} type="button" onClick={() => setLeague(l.espn)} className={`chip ${league === l.espn ? "chip-active" : ""}`}>
+            <button key={l.espn} type="button" onClick={() => setLeague(l.espn)} className={`chip ${league === l.espn ? "chip-active" : ""}`} aria-pressed={league === l.espn}>
               {l.short}
               <span className={`mono text-[10.5px] ${league === l.espn ? "text-[var(--on-accent)]/70" : "text-[var(--faint)]"}`}>{counts[l.espn] ?? 0}</span>
             </button>

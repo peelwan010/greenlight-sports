@@ -47,7 +47,7 @@ function Switch({
           type="button"
           role="switch"
           aria-checked={setting.enabled}
-          aria-label={`${setting.league} collection and predictions`}
+          aria-label={`${setting.league}: enable collection and predictions`}
           disabled={busy}
           onClick={() => onToggle(setting.key, !setting.enabled)}
           className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
@@ -72,7 +72,7 @@ function Switch({
           </button>
         ) : null}
         {setting.enabled ? (
-          <Link href={setting.boardPath} className="ml-auto text-[var(--accent)] underline-offset-2 hover:underline">
+          <Link href={setting.boardPath} prefetch={false} className="ml-auto text-[var(--accent)] underline-offset-2 hover:underline">
             Open {setting.league} →
           </Link>
         ) : null}
@@ -84,9 +84,11 @@ function Switch({
 export default function SportSettings() {
   const [data, setData] = useState<Payload | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    setReloading(true);
     try {
       const res = await fetch("/api/settings/sports", { cache: "no-store" });
       const json = await res.json();
@@ -95,6 +97,8 @@ export default function SportSettings() {
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load sport settings");
+    } finally {
+      setReloading(false);
     }
   }, []);
 
@@ -126,11 +130,28 @@ export default function SportSettings() {
   );
 
   if (!data && !error) {
-    return <div className="card p-6 text-[13px] text-[var(--muted)]">Loading sport settings…</div>;
+    return (
+      <div className="card p-6 text-[13px] text-[var(--muted)]" role="status" aria-live="polite">
+        Loading sport settings…
+      </div>
+    );
   }
 
   return (
     <div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-[12px] leading-relaxed text-[var(--muted)]">Saved changes apply to the next refresh.</p>
+        <button
+          type="button"
+          className="btn text-[12px]"
+          onClick={() => void load()}
+          disabled={reloading || busy !== null}
+          aria-busy={reloading}
+        >
+          <RefreshCw size={13} className={reloading ? "motion-safe:animate-spin" : ""} aria-hidden="true" />
+          {reloading ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
       {error ? (
         <div className="mb-4 rounded-[4px] border border-[var(--amber)]/40 bg-[var(--amber)]/10 px-4 py-3 text-[12.5px] text-[var(--amber)]" role="alert">
           {error}
@@ -161,7 +182,7 @@ export default function SportSettings() {
                   ? "Tennis runs year-round across ATP and WTA events, so it is not tied to a seasonal switch."
                   : "Football keeps its existing activation behaviour across competitions."}
               </p>
-              <Link href={s.boardPath} className="mt-2 inline-block text-[12px] text-[var(--accent)] underline-offset-2 hover:underline">
+              <Link href={s.boardPath} prefetch={false} className="mt-2 inline-block text-[12px] text-[var(--accent)] underline-offset-2 hover:underline">
                 Open {s.label} →
               </Link>
             </div>
@@ -169,7 +190,7 @@ export default function SportSettings() {
         </div>
       </div>
       <div className="mt-6 flex items-center gap-3 text-[11.5px] text-[var(--faint)]">
-        <RefreshCw size={12} />
+        <RefreshCw size={12} aria-hidden="true" />
         {data ? `Checked ${new Date(data.now).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })} IST` : null}
       </div>
     </div>

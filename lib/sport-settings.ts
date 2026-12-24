@@ -1,7 +1,7 @@
 import type { D1Like } from "./ledger-store";
 import { resolveLedgerDb } from "./ledger-store";
 
-export type SwitchableSport = "nba" | "mlb" | "nhl" | "nfl";
+export type SwitchableSport = "nba" | "mlb" | "tennis";
 export type SportSettingMode = "auto" | "on" | "off";
 
 export interface SwitchableSportMeta {
@@ -26,24 +26,6 @@ export const SWITCHABLE_SPORTS: SwitchableSportMeta[] = [
     seasonEnd: [6, 30],
   },
   {
-    key: "nhl",
-    label: "Ice hockey",
-    league: "NHL",
-    boardPath: "/hockey",
-    scheduleNote: "October to June (regular season and Stanley Cup playoffs)",
-    seasonStart: [10, 1],
-    seasonEnd: [6, 25],
-  },
-  {
-    key: "nfl",
-    label: "American football",
-    league: "NFL",
-    boardPath: "/nfl",
-    scheduleNote: "September to February (regular season and playoffs)",
-    seasonStart: [9, 1],
-    seasonEnd: [2, 15],
-  },
-  {
     key: "mlb",
     label: "Baseball",
     league: "MLB",
@@ -52,14 +34,22 @@ export const SWITCHABLE_SPORTS: SwitchableSportMeta[] = [
     seasonStart: [3, 15],
     seasonEnd: [11, 10],
   },
+  {
+    key: "tennis",
+    label: "Tennis",
+    league: "ATP & WTA",
+    boardPath: "/tennis",
+    scheduleNote: "Year-round (ATP and WTA tours run all season)",
+    seasonStart: [1, 1],
+    seasonEnd: [12, 31],
+  },
 ];
 
 export const FIXED_SPORTS = [
   { key: "football", label: "Football", league: "Soccer", boardPath: "/football", alwaysOn: true },
-  { key: "tennis", label: "Tennis", league: "ATP & WTA", boardPath: "/tennis", alwaysOn: true },
 ] as const;
 
-export type AnySportKey = SwitchableSport | "football" | "tennis";
+export type AnySportKey = SwitchableSport | "football";
 
 const META_BY_KEY = new Map(SWITCHABLE_SPORTS.map((s) => [s.key, s]));
 
@@ -165,9 +155,8 @@ export function resolveSportSetting(key: SwitchableSport, mode: SportSettingMode
   };
 }
 
-// Spec defaults: NBA stays ON (existing system); new leagues start OFF until explicitly enabled.
-// "auto" is available as an optional season-follow mode, never the default for a new league.
-const DEFAULTS: Record<SwitchableSport, SportSettingMode> = { nba: "on", mlb: "off", nhl: "off", nfl: "off" };
+// NBA, MLB and tennis are all switchable from Sports settings; manual on/off always wins.
+const DEFAULTS: Record<SwitchableSport, SportSettingMode> = { nba: "on", mlb: "on", tennis: "on" };
 const CACHE_TTL_MS = 10_000;
 
 interface SettingsCache {

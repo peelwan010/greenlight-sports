@@ -17,22 +17,21 @@ beforeEach(() => {
 });
 
 describe("sport setting defaults", () => {
-  it("keeps NBA on and leaves new sports off by default", async () => {
+  it("keeps NBA, MLB and tennis on by default with independent switches", async () => {
     const modes = await loadSportSettings(null, { force: true });
-    expect(modes).toEqual({ nba: "on", mlb: "off", nhl: "off", nfl: "off" });
+    expect(modes).toEqual({ nba: "on", mlb: "on", tennis: "on" });
     expect(await isSportEnabled("nba", { now: dec23 })).toBe(true);
-    expect(await isSportEnabled("nhl", { now: dec23 })).toBe(false);
-    expect(await isSportEnabled("nfl", { now: dec23 })).toBe(false);
-    expect(await isSportEnabled("mlb", { now: dec23 })).toBe(false);
+    expect(await isSportEnabled("mlb", { now: dec23 })).toBe(true);
+    expect(await isSportEnabled("tennis", { now: dec23 })).toBe(true);
   });
 
   it("persists manual switches across cache invalidation", async () => {
-    await saveSportSetting("nhl", "on", null);
-    const modes = await loadSportSettings(null, { force: true });
-    expect(modes.nhl).toBe("on");
-    expect(await isSportEnabled("nhl", { now: dec23 })).toBe(true);
-    await saveSportSetting("nhl", "off", null);
-    expect(await isSportEnabled("nhl", { now: dec23 })).toBe(false);
+    for (const key of ["nba", "mlb", "tennis"] as const) {
+      await saveSportSetting(key, "off", null);
+      expect(await isSportEnabled(key, { now: dec23 })).toBe(false);
+      await saveSportSetting(key, "on", null);
+      expect(await isSportEnabled(key, { now: dec23 })).toBe(true);
+    }
   });
 
   it("rejects unknown sports and invalid modes", async () => {
@@ -67,33 +66,31 @@ describe("sport setting defaults", () => {
       },
       batch: async () => [],
     };
-    await saveSportSetting("nfl", "on", db as any);
+    await saveSportSetting("tennis", "on", db as any);
     expect(created).toBe(true);
-    expect(await isSportEnabled("nfl", { now: dec23, db: db as any })).toBe(true);
+    expect(await isSportEnabled("tennis", { now: dec23, db: db as any })).toBe(true);
   });
 });
 
 describe("season awareness", () => {
   it("detects in-season and off-season windows by calendar", () => {
     expect(seasonInfo("nba", dec23).inSeason).toBe(true);
-    expect(seasonInfo("nhl", dec23).inSeason).toBe(true);
-    expect(seasonInfo("nfl", dec23).inSeason).toBe(true);
+    expect(seasonInfo("tennis", dec23).inSeason).toBe(true);
     expect(seasonInfo("mlb", dec23).inSeason).toBe(false);
     expect(seasonInfo("nba", jul10).inSeason).toBe(false);
     expect(seasonInfo("mlb", jul10).inSeason).toBe(true);
   });
 
-  it("handles windows that wrap across the new year (NFL, NBA, NHL)", () => {
-    expect(seasonInfo("nfl", new Date("2027-01-20T00:00:00Z")).inSeason).toBe(true);
-    expect(seasonInfo("nfl", new Date("2027-03-20T00:00:00Z")).inSeason).toBe(false);
-    expect(seasonInfo("nhl", new Date("2027-01-05T00:00:00Z")).inSeason).toBe(true);
+  it("handles windows that wrap across the new year (NBA)", () => {
+    expect(seasonInfo("nba", new Date("2027-01-20T00:00:00Z")).inSeason).toBe(true);
+    expect(seasonInfo("nba", new Date("2027-08-20T00:00:00Z")).inSeason).toBe(false);
   });
 
   it("lets the provider season signal override the calendar fallback", () => {
     const info = seasonInfo("mlb", dec23, { slug: "postseason", year: 2026 });
     expect(info.inSeason).toBe(true);
     expect(info.label).toContain("provider phase");
-    const off = seasonInfo("nhl", dec23, { slug: "off-season", year: 2027 });
+    const off = seasonInfo("nba", dec23, { slug: "off-season", year: 2027 });
     expect(off.inSeason).toBe(false);
   });
 });
@@ -115,11 +112,11 @@ describe("manual override priority", () => {
   });
 
   it("does not auto-enable a sport the user disabled", async () => {
-    await saveSportSetting("nhl", "off", null);
-    expect(await isSportEnabled("nhl", { now: dec23 })).toBe(false);
+    await saveSportSetting("tennis", "off", null);
+    expect(await isSportEnabled("tennis", { now: dec23 })).toBe(false);
     const settings = await getResolvedSportSettings({ now: dec23 });
-    const nhl = settings.find((s) => s.key === "nhl");
-    expect(nhl?.mode).toBe("off");
-    expect(nhl?.enabled).toBe(false);
+    const tennis = settings.find((s) => s.key === "tennis");
+    expect(tennis?.mode).toBe("off");
+    expect(tennis?.enabled).toBe(false);
   });
 });

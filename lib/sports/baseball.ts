@@ -1,13 +1,16 @@
 import { espnJson, eventStatus, parseCompetitors, parseEspnOdds } from "../espn";
 import { isSportEnabled, SPORT_DISABLED_MESSAGE } from "../sport-settings";
 import { evaluateCandidate, finalizePicks, rankTopPicks, toMarketQuote } from "./markets";
-import { clamp, mean, poissonSample, quantile, roundToHalf, seededRng } from "./ratings";
+import { clamp, mean, negativeBinomialSample, quantile, roundToHalf, seededRng } from "./ratings";
 import type { MarketQuote, PickRecommendation, PlayerProjection, SimulationDetail, SportsBoard, SportsGame, SportsModel, SportsTeam } from "./types";
 
 export const MLB_SPORT_PATH = "baseball/mlb";
 const LEAGUE_RUNS = 4.5;
 const HOME_RUN_FACTOR = 1.045;
 const SIM_RUNS = 1600;
+const RATING_PRIOR_GAMES = 40;
+const RUN_DISPERSION = 10;
+const EXTRA_INNING_FACTOR = 1.18;
 
 export interface BaseballRating {
   id: string;
@@ -66,7 +69,20 @@ export interface BaseballInput {
   awayRating: BaseballRating | null;
   homeStarter?: { era: number | null; innings: number | null } | null;
   awayStarter?: { era: number | null; innings: number | null } | null;
+  /** Long-run venue run environment (1 = neutral). Applied equally to both teams. */
+  parkFactor?: number;
   seed: string;
+}
+
+const PARK_FACTORS: Record<string, number> = {
+  ARI: 1.02, ATL: 1.0, BAL: 1.02, BOS: 1.05, CHC: 1.01, CWS: 1.03, CIN: 1.06, CLE: 0.98,
+  COL: 1.18, DET: 0.97, HOU: 0.98, KC: 1.02, LAA: 1.01, LAD: 0.97, MIA: 0.94, MIL: 1.01,
+  MIN: 1.0, NYM: 0.96, NYY: 1.03, ATH: 0.96, PHI: 1.01, PIT: 0.98, SD: 0.94, SEA: 0.95,
+  SF: 0.95, STL: 0.98, TB: 0.96, TEX: 1.03, TOR: 1.02, WSH: 1.0,
+};
+
+export function parkFactorFor(abbreviation: string | null | undefined): number {
+  return PARK_FACTORS[String(abbreviation ?? "").toUpperCase()] ?? 1;
 }
 
 function pitcherFactor(era: number | null | undefined, innings: number | null | undefined): number | null {
@@ -76,16 +92,55 @@ function pitcherFactor(era: number | null | undefined, innings: number | null | 
   return clamp(0.6 + 0.4 * (era / 4.3), 0.7, 1.3);
 }
 
+/** Empirical-Bayes shrinkage toward league average; small samples move less. */
+export function regressRuns(value: number, games: number): number {
+  if (!Number.isFinite(value) || value <= 0) return LEAGUE_RUNS;
+  const n = Number.isFinite(games) && games > 0 ? games : 0;
+  const weight = n / (n + RATING_PRIOR_GAMES);
+  return LEAGUE_RUNS + weight * (value - LEAGUE_RUNS);
+}
+
+function simulateExtraInnings(
+  lambdaHome: number,
+  lambdaAway: number,
+  rng: () => number,
+): { home: number; away: number } {
+  let home = 0;
+  let away = 0;
+  // Starting with the placed runner, each half-inning scores ~1.18x a normal half-inning.
+  for (let inning = 0; inning < 20; inning++) {
+    const awayRuns = negativeBinomialSample((lambdaAway / 9) * EXTRA_INNING_FACTOR, 8, rng);
+    away += awayRuns;
+    const homeRuns = negativeBinomialSample((lambdaHome / 9) * EXTRA_INNING_FACTOR, 8, rng);
+    home += homeRuns;
+    if (home !== away) return { home, away };
+  }
+  if (rng() < 0.52) home += 1;
+  else away += 1;
+  return { home, away };
+}
+
 export function predictBaseball(input: BaseballInput): BaseballForecast {
-  const homeOff = input.homeRating ? clamp(input.homeRating.runsFor / LEAGUE_RUNS, 0.72, 1.32) : 1;
-  const awayOff = input.awayRating ? clamp(input.awayRating.runsFor / LEAGUE_RUNS, 0.72, 1.32) : 1;
-  const homeDef = input.homeRating ? clamp(input.homeRating.runsAgainst / LEAGUE_RUNS, 0.72, 1.32) : 1;
-  const awayDef = input.awayRating ? clamp(input.awayRating.runsAgainst / LEAGUE_RUNS, 0.72, 1.32) : 1;
+  const homeOff = input.homeRating
+    ? clamp(regressRuns(input.homeRating.runsFor, input.homeRating.games) / LEAGUE_RUNS, 0.72, 1.32)
+    : 1;
+  const awayOff = input.awayRating
+    ? clamp(regressRuns(input.awayRating.runsFor, input.awayRating.games) / LEAGUE_RUNS, 0.72, 1.32)
+    : 1;
+  const homeDef = input.homeRating
+    ? clamp(regressRuns(input.homeRating.runsAgainst, input.homeRating.games) / LEAGUE_RUNS, 0.72, 1.32)
+    : 1;
+  const awayDef = input.awayRating
+    ? clamp(regressRuns(input.awayRating.runsAgainst, input.awayRating.games) / LEAGUE_RUNS, 0.72, 1.32)
+    : 1;
   const homePitch = pitcherFactor(input.homeStarter?.era, input.homeStarter?.innings);
   const awayPitch = pitcherFactor(input.awayStarter?.era, input.awayStarter?.innings);
 
   let lambdaHome = LEAGUE_RUNS * homeOff * awayDef * HOME_RUN_FACTOR;
   let lambdaAway = (LEAGUE_RUNS * awayOff * homeDef) / HOME_RUN_FACTOR;
+  const park = clamp(input.parkFactor ?? 1, 0.88, 1.22);
+  lambdaHome *= park;
+  lambdaAway *= park;
   if (awayPitch !== null) lambdaHome *= awayPitch;
   if (homePitch !== null) lambdaAway *= homePitch;
   lambdaHome = clamp(lambdaHome, 2.2, 8.5);
@@ -97,12 +152,12 @@ export function predictBaseball(input: BaseballInput): BaseballForecast {
   let homeWins = 0;
   let awayWins = 0;
   for (let i = 0; i < SIM_RUNS; i++) {
-    let h = poissonSample(lambdaHome, rng);
-    let a = poissonSample(lambdaAway, rng);
+    let h = negativeBinomialSample(lambdaHome, RUN_DISPERSION, rng);
+    let a = negativeBinomialSample(lambdaAway, RUN_DISPERSION, rng);
     if (h === a) {
-      // Extra innings: a tied game is broken by one run, with the home side slightly favoured to walk it off.
-      if (rng() < 0.52) h += 1;
-      else a += 1;
+      const extras = simulateExtraInnings(lambdaHome, lambdaAway, rng);
+      h += extras.home;
+      a += extras.away;
     }
     totals.push(h + a);
     margins.push(h - a);
@@ -143,12 +198,12 @@ export function predictBaseball(input: BaseballInput): BaseballForecast {
     input.awayRating
       ? `${input.awayRating.name || "Away"} score ${input.awayRating.runsFor.toFixed(2)} / allow ${input.awayRating.runsAgainst.toFixed(2)} runs per game`
       : "Away team run rates unavailable — league average used",
-    "Home-field run factor 1.045; park factors and starter ERA adjustment applied when present",
+    "Run rates regressed 40 games toward league average; home-field factor 1.045; starter ERA adjustment applied when available",
   ];
 
   return {
     model: {
-      method: "Poisson run simulation (independent team scoring rates + home advantage)",
+      method: "Overdispersed Poisson-Gamma run simulation + extra-inning half-innings (regressed team rates, home advantage)",
       homeWinProb,
       awayWinProb,
       drawProb: null,
@@ -304,6 +359,34 @@ export function teamFromCompetitor(c: any): SportsTeam | null {
   };
 }
 
+function statNumber(athlete: any, names: string[]): number | null {
+  const stats = Array.isArray(athlete?.statistics) ? athlete.statistics
+    : Array.isArray(athlete?.stats) ? athlete.stats : [];
+  for (const stat of stats) {
+    const name = String(stat?.name ?? stat?.abbreviation ?? stat?.shortDisplayName ?? "").toUpperCase();
+    if (!names.includes(name)) continue;
+    const raw = stat?.value ?? stat?.displayValue ?? stat?.display;
+    const value = Number(raw);
+    if (Number.isFinite(value)) return value;
+  }
+  return null;
+}
+
+/** Probable starter ERA/innings when ESPN publishes them on the competition competitor. */
+export function probableStarter(competitor: any): { era: number | null; innings: number | null } | null {
+  const probable = competitor?.probables?.[0] ?? competitor?.probable;
+  const athlete = probable?.athlete ?? probable?.player ?? probable;
+  if (!athlete) return null;
+  if (typeof athlete.era === "number" || typeof athlete.innings === "number") {
+    return { era: athlete.era ?? null, innings: athlete.innings ?? null };
+  }
+  const era = statNumber(probable, ["ERA", "EARNED RUN AVERAGE"]) ?? statNumber(athlete, ["ERA", "EARNED RUN AVERAGE"]);
+  const innings = statNumber(probable, ["IP", "INNINGS", "INNINGS PITCHED"])
+    ?? statNumber(athlete, ["IP", "INNINGS", "INNINGS PITCHED"]);
+  if (era === null && innings === null) return null;
+  return { era, innings };
+}
+
 export function buildBaseballGame(ev: any, ratings: Map<string, BaseballRating>): SportsGame | null {
   const comp = ev?.competitions?.[0];
   const { home, away } = parseCompetitors(comp);
@@ -314,6 +397,9 @@ export function buildBaseballGame(ev: any, ratings: Map<string, BaseballRating>)
   const forecast = predictBaseball({
     homeRating: ratings.get(homeTeam.id) ?? null,
     awayRating: ratings.get(awayTeam.id) ?? null,
+    homeStarter: probableStarter(home),
+    awayStarter: probableStarter(away),
+    parkFactor: parkFactorFor(home?.team?.abbreviation),
     seed: `${ev.id ?? ev.uid}:${ev.date}`,
   });
   const market = toMarketQuote(parseEspnOdds(comp));
@@ -390,7 +476,7 @@ export function buildMlbBoardFromPayloads(args: {
     topPicks,
     methods: [
       "Team scoring rates blended from season runs scored and allowed per game (regressed toward the 4.5 run league average).",
-      "Independent Poisson goal simulation with a 1.045 home run factor; starter ERA adjusts the opposing team's run rate when a probable starter is available.",
+      "Overdispersed Poisson-Gamma run simulation with a 1.045 home factor, venue park factor and real extra-inning half-innings; starter ERA adjusts the opposing run rate when available.",
       "Moneyline, run line and totals are compared with the no-vig price from the verified feed only. No price is invented.",
     ],
     dataNotes: [

@@ -6,7 +6,7 @@ import {
 } from "./intel";
 import { espnJson, resetEspnResilience } from "./espn";
 import { summariseRefresh } from "./refresh";
-import { availabilityImpact } from "./basketball";
+import { availabilityImpact, nbaSchedulePoints, regressTeamFactor } from "./basketball";
 import { footballAvailabilityImpact, restPenalty } from "./football";
 
 afterEach(() => {
@@ -202,6 +202,21 @@ describe("availability and rest adjustments", () => {
     expect(restPenalty(tired)).toBeCloseTo(0.04, 5);
     const fresh = makeTeamIntel({ team: "HOM", rest: restFromDates("HOM", ["2026-12-12T15:00:00.000Z"], "2026-12-18T15:00:00.000Z") });
     expect(restPenalty(fresh)).toBe(0);
+  });
+
+  it("shrinks small-sample NBA efficiency factors toward league average", () => {
+    expect(regressTeamFactor(1.2, 0)).toBe(1);
+    expect(regressTeamFactor(1.2, 60)).toBeGreaterThan(regressTeamFactor(1.2, 5));
+    expect(regressTeamFactor(1.2, 60)).toBeLessThan(1.2);
+  });
+
+  it("models NBA back-to-back fatigue, rest freshness and Denver altitude", () => {
+    const b2b = makeTeamIntel({ team: "BOS", rest: { restDays: 0, matchesLast14: 3, congestion: "normal", restLabel: "back-to-back" } });
+    const rested = makeTeamIntel({ team: "BOS", rest: { restDays: 3, matchesLast14: 3, congestion: "normal", restLabel: "rested" } });
+    expect(nbaSchedulePoints(b2b, "BOS", "BOS")).toBeLessThan(nbaSchedulePoints(rested, "BOS", "BOS"));
+    const denverHome = makeTeamIntel({ team: "DEN", rest: { restDays: 2, matchesLast14: 3, congestion: "normal", restLabel: "normal" } });
+    const visitor = makeTeamIntel({ team: "BOS", rest: { restDays: 2, matchesLast14: 3, congestion: "normal", restLabel: "normal" } });
+    expect(nbaSchedulePoints(denverHome, "DEN", "DEN")).toBeGreaterThan(nbaSchedulePoints(visitor, "DEN", "BOS"));
   });
 
   it("cuts basketball team points for an out star and caps the loss", () => {

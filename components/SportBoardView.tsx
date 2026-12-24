@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
 import { ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
 import type { LeagueKey, PickRecommendation, SportsBoard, SportsGame } from "@/lib/sports/types";
+import BoardPending from "@/components/BoardPending";
 import SportDisabled from "@/components/SportDisabled";
+import { SectionHead } from "@/components/ui";
 
 const SPORT_COPY: Record<LeagueKey, { league: string; label: string; path: string; blurb: string }> = {
   mlb: {
@@ -12,18 +14,6 @@ const SPORT_COPY: Record<LeagueKey, { league: string; label: string; path: strin
     label: "Baseball",
     path: "/baseball",
     blurb: "Runscoring, starter quality and home park edge via Poisson run simulation, compared only with verified market prices.",
-  },
-  nhl: {
-    league: "NHL",
-    label: "Ice hockey",
-    path: "/hockey",
-    blurb: "Regulation goals, overtime resolution, puck line and totals from 1,600 simulated games.",
-  },
-  nfl: {
-    league: "NFL",
-    label: "American football",
-    path: "/nfl",
-    blurb: "Offence-versus-defence blending with a 2-point home edge, simulated spreads and totals.",
   },
   tennis: {
     league: "Tennis",
@@ -222,20 +212,34 @@ function GameCard({ game }: { game: SportsGame }) {
 
 export default function SportBoardView({ sport, initial }: { sport: LeagueKey; initial?: SportsBoard | null }) {
   const copy = SPORT_COPY[sport];
+  const baseId = useId().replace(/:/g, "");
   const [board, setBoard] = useState<SportsBoard | null>(initial ?? null);
   const [tab, setTab] = useState<Tab>("upcoming");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
+  const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ upcoming: null, live: null, finished: null, all: null });
 
   const load = useCallback(
     async (force = false) => {
       setLoading(true);
       setError(null);
+      if (force) setFeedback(null);
       try {
         const res = await fetch(`/api/sports/${sport}${force ? "?force=1" : ""}`, { cache: "no-store" });
         const json = await res.json();
         if (Array.isArray(json?.games)) {
-          setBoard(json as SportsBoard);
+          const next = json as SportsBoard;
+          setBoard(next);
+          if (force) {
+            setFeedback(
+              next.refresh?.status === "success"
+                ? { tone: "ok", text: "Updated successfully — showing the latest feed." }
+                : next.refresh?.status === "partial"
+                  ? { tone: "warn", text: "Some feeds refreshed. Showing the latest available data for the rest." }
+                  : { tone: "warn", text: "Refresh failed. Showing the previous data." },
+            );
+          }
         } else {
           throw new Error(json?.error ?? `${copy.league} board unavailable`);
         }
@@ -283,25 +287,80 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
   }
 
   const failed = board?.refresh.status === "failed";
+  const TABS: [Tab, string][] = [
+    ["upcoming", "Upcoming"],
+    ["live", "Live"],
+    ["finished", "Finished"],
+    ["all", "All"],
+  ];
 
-  return (
-    <div>
-      <p className="label">{copy.league}</p>
-      <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
+  function onTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, idx: number) {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const offset = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    const next = e.key === "Home" ? TABS[0] : e.key === "End" ? TABS[TABS.length - 1] : TABS[(idx + offset + TABS.length) % TABS.length];
+    setTab(next[0]);
+    tabRefs.current[next[0]]?.focus();
+  }
+
+  const header = (
+    <>
+      <p className="label flex items-center gap-2.5 text-[var(--gold)]">
+        <span className="gold-rule" aria-hidden="true" />
+        {copy.league}
+      </p>
+      <div className="mt-2 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--heading)] sm:text-3xl">{copy.label}</h1>
-          <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-[var(--muted)]">{copy.blurb}</p>
+          <h1 className="text-[32px] leading-[1.05] text-[var(--heading)] sm:text-[42px]">{copy.label}</h1>
+          <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-[var(--muted)]">{copy.blurb}</p>
         </div>
-        <button type="button" className="btn btn-ghost text-[12px]" onClick={() => void load(true)} disabled={loading} aria-label={`Refresh ${copy.league}`}>
-          <RefreshCw size={13} className={loading ? "animate-spin" : ""} /> {loading ? "Refreshing…" : "Refresh"}
+        <button
+          type="button"
+          className="btn text-[12px]"
+          onClick={() => void load(true)}
+          disabled={loading}
+          aria-busy={loading}
+          aria-label={`Refresh ${copy.league}`}
+        >
+          <RefreshCw size={13} className={loading ? "motion-safe:animate-spin" : ""} aria-hidden="true" /> {loading ? "Refreshing…" : "Refresh"}
         </button>
       </div>
 
-      <p className="mt-2 text-[11.5px] text-[var(--faint)]">
+      <p className="mt-2 text-[11.5px] text-[var(--faint)]" aria-live="polite">
         {board?.seasonPhase ? `${board.seasonPhase.replace(/-/g, " ")}${board.season ? ` ${board.season}` : ""} · ` : ""}
         {board ? `${new Date(board.generatedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" })} IST · ` : ""}
-        Free verified feed: {failed ? "refresh failed" : board?.refresh.status === "partial" ? "partial data" : "live"}
+        {board ? `Free verified feed: ${failed ? "refresh failed" : board.refresh.status === "partial" ? "partial data" : "live"}` : "Connecting to the verified feed"}
       </p>
+    </>
+  );
+
+  if (!board) {
+    return (
+      <div>
+        {header}
+        <div className="mt-5">
+          <BoardPending loading={loading || !error} error={error} onRetry={() => void load(true)} />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      {header}
+
+      {feedback ? (
+        <div
+          role="status"
+          className={`mt-4 rounded-[4px] border px-4 py-3 text-[12.5px] ${
+            feedback.tone === "ok"
+              ? "border-[var(--accent)]/30 bg-[var(--accent)]/[0.08] text-[var(--accent)]"
+              : "border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] text-[var(--amber)]"
+          }`}
+        >
+          {feedback.text}
+        </div>
+      ) : null}
 
       {error ? (
         <div className="mt-4 rounded-[4px] border border-[var(--amber)]/40 bg-[var(--amber)]/10 px-4 py-3 text-[12.5px] text-[var(--amber)]" role="alert">
@@ -312,10 +371,10 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
         </div>
       ) : null}
 
-      {board && board.topPicks.length > 0 ? (
-        <section className="mt-5" aria-label="Best bets">
-          <h2 className="text-[13px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">Best bets right now</h2>
-          <div className="mt-2 grid gap-2 md:grid-cols-2">
+      <section className="mt-6" aria-label="Best bets">
+        <SectionHead eyebrow="Consistency-first picks" title="Best bets right now" />
+        {board.topPicks.length > 0 ? (
+          <div className="grid gap-2 md:grid-cols-2">
             {board.topPicks.slice(0, 6).map((p) => (
               <div key={p.id} className="card-soft p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -332,50 +391,56 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
               </div>
             ))}
           </div>
-        </section>
-      ) : board ? (
-        <p className="mt-5 card-soft p-4 text-[12.5px] text-[var(--muted)]">
-          No actionable picks right now: a pick needs a verified bookmaker price and a model edge over the no-vig market. Model projections are still
-          shown on each fixture below.
-        </p>
-      ) : null}
+        ) : (
+          <p className="card-soft p-4 text-[12.5px] text-[var(--muted)]">
+            No actionable picks right now: a pick needs a verified bookmaker price and a model edge over the no-vig market. Model projections are still
+            shown on each fixture below.
+          </p>
+        )}
+      </section>
 
-      <div className="mt-6 flex flex-wrap gap-1.5" role="tablist" aria-label={`${copy.league} fixtures`}>
-        {(
-          [
-            ["upcoming", "Upcoming"],
-            ["live", "Live"],
-            ["finished", "Finished"],
-            ["all", "All"],
-          ] as [Tab, string][]
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={tab === key}
-            onClick={() => setTab(key)}
-            className={`pill ${tab === key ? "pill-green" : "pill-neutral"} cursor-pointer !px-3 !py-1.5 text-[12px]`}
-          >
-            {label} {counts[key]}
-          </button>
-        ))}
+      <div className="mt-6 flex flex-wrap gap-2 rounded-[4px] border border-white/[0.07] bg-white/[0.015] p-1.5" role="tablist" aria-label={`${copy.league} fixtures`}>
+        {TABS.map(([key, label], idx) => {
+          const selected = tab === key;
+          return (
+            <button
+              key={key}
+              ref={(el) => {
+                tabRefs.current[key] = el;
+              }}
+              type="button"
+              role="tab"
+              id={`${baseId}-tab-${key}`}
+              aria-selected={selected}
+              aria-controls={`${baseId}-panel-${key}`}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => setTab(key)}
+              onKeyDown={(e) => onTabKeyDown(e, idx)}
+              className={`chip ${selected ? "chip-active" : ""} !px-3 !py-1.5 text-[12px]`}
+            >
+              {label} <span className="mono text-[11px] opacity-70">{counts[key]}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {!board && !error ? <div className="card mt-4 p-6 text-[13px] text-[var(--muted)]">Loading {copy.league} fixtures…</div> : null}
+      <div
+        className="mt-4 grid gap-2.5"
+        role="tabpanel"
+        id={`${baseId}-panel-${tab}`}
+        aria-labelledby={`${baseId}-tab-${tab}`}
+      >
+        {games.length === 0 ? (
+          <div className="card p-6">
+            <p className="text-[14px] font-semibold text-[var(--heading)]">No {copy.league} games in this view right now</p>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--muted)]">
+              {board.games.length === 0
+                ? "The free verified feed has no fixtures on its current slate (this is normal around an off day, an off-season or between tournament rounds). Nothing is invented to fill the space."
+                : "Try another tab, or check the All tab for the full feed."}
+            </p>
+          </div>
+        ) : null}
 
-      {board && games.length === 0 ? (
-        <div className="card mt-4 p-6">
-          <p className="text-[14px] font-semibold text-[var(--heading)]">No {copy.league} games in this view right now</p>
-          <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--muted)]">
-            {board.games.length === 0
-              ? "The free verified feed has no fixtures on its current slate (this is normal around an off day, an off-season or between tournament rounds). Nothing is invented to fill the space."
-              : "Try another tab, or check the All tab for the full feed."}
-          </p>
-        </div>
-      ) : null}
-
-      <div className="mt-4 grid gap-2.5">
         {games.map((g) => (
           <GameCard key={g.id} game={g} />
         ))}
@@ -383,16 +448,16 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
 
       {board ? (
         <div className="mt-8 grid gap-4 sm:grid-cols-2">
-          <div className="card-soft p-4">
-            <h2 className="text-[12px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">How this model works</h2>
+          <div className="card-soft p-5">
+            <h2 className="font-sans text-[12px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">How this model works</h2>
             <ul className="mt-2 list-disc space-y-1 pl-4 text-[12px] leading-relaxed text-[var(--muted)]">
               {board.methods.map((m) => (
                 <li key={m}>{m}</li>
               ))}
             </ul>
           </div>
-          <div className="card-soft p-4">
-            <h2 className="text-[12px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">Data notes</h2>
+          <div className="card-soft p-5">
+            <h2 className="font-sans text-[12px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">Data notes</h2>
             <ul className="mt-2 list-disc space-y-1 pl-4 text-[12px] leading-relaxed text-[var(--muted)]">
               {board.dataNotes.map((m) => (
                 <li key={m}>{m}</li>

@@ -1,7 +1,7 @@
 import { basketballData } from "./data";
 import { ESPN_BASE, espnJson, istDateString, mapLimit, parseCompetitors, parseEspnOdds, type ParsedOdds } from "./espn";
 import { BBALL_DURATION_MS, FINISHED_WINDOW_MS } from "./tab-window";
-import { clamp, mean, phi, stdev, weightedMean } from "./math";
+import { clamp, mean, phi, stdev, studentTCdf, weightedMean } from "./math";
 import { pct, type Verdict } from "./format";
 import type { Selection } from "./football";
 import {
@@ -18,6 +18,7 @@ import { forecastMinutes } from "./minutes-model";
 import { simulateBasketball, hashSeed } from "./monte-carlo";
 import { fitCovariance } from "./covariance";
 import { loadProplineNbaMarkets } from "./propline";
+import { recordPlayerClosingLines, type ClosingLineInput } from "./player-closing-lines";
 import {
   DEFAULT_PROP_RULES, DEFAULT_SETTINGS, calibrateBasketballTeam, segmentSettings,
   type ModelSettings, type PropRuleSettings,
@@ -25,6 +26,32 @@ import {
 
 const ALIAS: Record<string, string> = { GS: "GSW", NO: "NOP", NY: "NYK", SA: "SAS", UTAH: "UTA", WSH: "WAS" };
 const normAbbr = (a: string) => ALIAS[a] ?? a;
+
+/**
+ * Schedule/fatigue effect in points for one team: back-to-backs and heavy
+ * congestion cost energy, long rest gives a small freshness edge, and Denver's
+ * altitude helps the home side while penalising the visitor.
+ */
+/** Empirical-Bayes shrinkage of early-season efficiency factors toward league average (1.0). */
+export function regressTeamFactor(factor: number, gamesPlayed: number, priorGames = 12): number {
+  if (!Number.isFinite(factor) || factor <= 0) return 1;
+  const gp = Number.isFinite(gamesPlayed) && gamesPlayed > 0 ? gamesPlayed : 0;
+  const weight = gp / (gp + priorGames);
+  return 1 + weight * (factor - 1);
+}
+
+export function nbaSchedulePoints(intel: TeamIntel, venueHome: string, teamAbbr: string): number {
+  let pts = 0;
+  if (intel.restDays != null) {
+    if (intel.restDays === 0) pts -= 1.8;
+    else if (intel.restDays === 1) pts -= 0.5;
+    else if (intel.restDays >= 3) pts += 0.25;
+  }
+  if (intel.congestion === "very_busy") pts -= 0.6;
+  else if (intel.congestion === "busy") pts -= 0.25;
+  if (normAbbr(venueHome) === "DEN") pts += normAbbr(teamAbbr) === "DEN" ? 0.3 : -0.5;
+  return Math.round(pts * 10) / 10;
+}
 
 export type BballStat = "pts" | "reb" | "ast" | "tpm" | "pra";
 
@@ -886,13 +913,27 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     const homeImpact = availabilityImpact(intel.home, homeRoster);
     const awayImpact = availabilityImpact(intel.away, awayRoster);
     const paceMatch = (home.pace + away.pace) / 2;
-    const rawPredHome = lg.avgPoints * home.off * away.def * paceMatch * lg.homeBoost;
-    const rawPredAway = lg.avgPoints * away.off * home.def * paceMatch * (2 - lg.homeBoost);
+    const homeOff = regressTeamFactor(home.off, home.season.gp);
+    const awayOff = regressTeamFactor(away.off, away.season.gp);
+    const homeDef = regressTeamFactor(home.def, home.season.gp);
+    const awayDef = regressTeamFactor(away.def, away.season.gp);
+    const baseHome = lg.avgPoints * homeOff * awayDef * paceMatch * lg.homeBoost;
+    const baseAway = lg.avgPoints * awayOff * homeDef * paceMatch * (2 - lg.homeBoost);
+    const homeSchedule = nbaSchedulePoints(intel.home, home.abbr, home.abbr);
+    const awaySchedule = nbaSchedulePoints(intel.away, home.abbr, away.abbr);
+    const rawPredHome = baseHome + homeSchedule;
+    const rawPredAway = baseAway + awaySchedule;
     const predHome = Math.max(60, rawPredHome - homeImpact.missingPoints);
     const predAway = Math.max(60, rawPredAway - awayImpact.missingPoints);
     const predTotal = predHome + predAway;
     const predMargin = predHome - predAway;
-    const homeWin = phi(predMargin / lg.sigmaMargin);
+    // Missing players shift the mean projection and make it less certain, so widen the
+    // margin/total spread with the size of the injury shift instead of keeping a fixed sigma.
+    const missingPoints = homeImpact.missingPoints + awayImpact.missingPoints;
+    const availabilitySd = 0.45 * missingPoints;
+    const sigmaMarginEff = Math.hypot(lg.sigmaMargin, availabilitySd);
+    const sigmaTotalEff = Math.hypot(lg.sigmaTotal, availabilitySd);
+    const homeWin = studentTCdf(predMargin / sigmaMarginEff, 8);
     const odds = parseEspnOdds(comp);
 
     const best = odds?.best ?? null;
@@ -961,7 +1002,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     // Spread
     if (odds?.spreadHomeLine !== null && odds?.spreadHomeLine !== undefined) {
       const line = odds.spreadHomeLine;
-      const pHome = 1 - phi((line - predMargin) / lg.sigmaMargin);
+      const pHome = 1 - studentTCdf((line - predMargin) / sigmaMarginEff, 8);
       const pAway = 1 - pHome;
       const spFair = powerNoVig([odds.spreadHomeOdds, odds.spreadAwayOdds]);
       const qsh = priceOf("spreadHomeOdds", odds.spreadHomeOdds, odds.spreadHomeAmerican, spFair[0], pHome);
@@ -979,7 +1020,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     // Total
     if (odds?.totalLine !== null && odds?.totalLine !== undefined && odds.overOdds && odds.underOdds) {
       const line = odds.totalLine;
-      const pOver = 1 - phi((line - predTotal) / lg.sigmaTotal);
+      const pOver = 1 - studentTCdf((line - predTotal) / sigmaTotalEff, 8);
       const combined = [...home.last10, ...away.last10];
       const overHits = combined.filter((g) => g.pts + g.oppPts > line).length;
       const overRate = combined.length ? overHits / combined.length : 0.5;
@@ -1025,6 +1066,9 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     dots.push(`Team strength: ${home.short} ${home.elo.toFixed(0)} vs ${away.short} ${away.elo.toFixed(0)}; recent record ${home.short} ${home.season.w}-${home.season.l} (${home.season.ppg} points per game), ${away.short} ${away.season.w}-${away.season.l} (${away.season.ppg} points per game).`);
     dots.push(`Availability: ${home.short} — ${summarizeAvailability(intel.home)}; ${away.short} — ${summarizeAvailability(intel.away)}.`);
     dots.push(`Rotation and rest: ${home.short} ${intel.home.restLabel.toLowerCase()}; ${away.short} ${intel.away.restLabel.toLowerCase()}. Missing rotation minutes: ${home.short} ${homeImpact.missingMinutes.toFixed(0)}, ${away.short} ${awayImpact.missingMinutes.toFixed(0)}.`);
+    if (Math.abs(homeSchedule) > 0.05 || Math.abs(awaySchedule) > 0.05) {
+      dots.push(`Schedule and travel: rest/congestion${home.abbr === "DEN" ? " and Denver altitude" : ""} shifted the projection by ${homeSchedule >= 0 ? "+" : ""}${homeSchedule.toFixed(1)} for ${home.short} and ${awaySchedule >= 0 ? "+" : ""}${awaySchedule.toFixed(1)} for ${away.short} points.`);
+    }
     if (homeImpact.missingPoints > 0 || awayImpact.missingPoints > 0) {
       dots.push(`Injury adjustment: predicted score moved from ${rawPredHome.toFixed(1)}–${rawPredAway.toFixed(1)} to ${predHome.toFixed(1)}–${predAway.toFixed(1)} because of missing players (their replacements' scoring is already counted).`);
     }
@@ -1057,14 +1101,14 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
       completedAt: state === "post" ? new Date(Math.min(nowMs, kickoffMs + BBALL_DURATION_MS)).toISOString() : null,
       home, away, predHome, predAway, predTotal, predMargin, homeWin,
       monteCarlo: simulateBasketball({
-        marginMean: predMargin, marginSd: lg.sigmaMargin, totalMean: predTotal, totalSd: lg.sigmaTotal,
-        n: 1200, seed: hashSeed(String(ev.id)),
+        marginMean: predMargin, marginSd: sigmaMarginEff, totalMean: predTotal, totalSd: sigmaTotalEff,
+        n: 1200, seed: hashSeed(String(ev.id)), df: 8,
       }),
       odds, markets, topPicks, dots, risks, bestEdge, marketGap, intel,
       availabilityShift: {
-        home: Math.round((rawPredHome - predHome) * 10) / 10,
-        away: Math.round((rawPredAway - predAway) * 10) / 10,
-        total: Math.round(((rawPredHome + rawPredAway) - predTotal) * 10) / 10,
+        home: Math.round((baseHome - (predHome - homeSchedule)) * 10) / 10,
+        away: Math.round((baseAway - (predAway - awaySchedule)) * 10) / 10,
+        total: Math.round(((baseHome + baseAway) - (predTotal - homeSchedule - awaySchedule)) * 10) / 10,
       },
       rotation: { homeMissingMinutes: homeImpact.missingMinutes, awayMissingMinutes: awayImpact.missingMinutes },
     });
@@ -1073,6 +1117,33 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
 
   // ---- player props for teams playing today ----
   const propline = await proplinePromise;
+  // Snapshot the latest pregame bookmaker lines: whatever is captured last before tip becomes the closing line.
+  if (propline.markets.length) {
+    const closingInputs: ClosingLineInput[] = [];
+    for (const game of games) {
+      const gm = propline.markets.filter(buildMarketMatcher(game));
+      for (const m of gm) {
+        if (m.stat !== "pts" && m.stat !== "reb" && m.stat !== "ast" && m.stat !== "pra") continue;
+        closingInputs.push({
+          sport: "basketball",
+          eventDate: game.kickoff.slice(0, 10),
+          homeTeam: game.home.name,
+          awayTeam: game.away.name,
+          playerName: m.playerName,
+          playerId: m.playerId || null,
+          stat: m.stat,
+          line: m.line,
+          overOdds: m.overOdds,
+          underOdds: m.underOdds,
+          bookmaker: m.bookmaker,
+          commenceTime: m.commenceTime ?? game.kickoff,
+        });
+      }
+    }
+    if (closingInputs.length) {
+      await recordPlayerClosingLines(closingInputs, opts.now ?? new Date()).catch((e) => console.error("closing lines", e));
+    }
+  }
   const players: BballPlayer[] = [];
   const teamMaxDate: Record<string, string> = {};
   for (const p of Object.values(data.players ?? {}) as any[]) {

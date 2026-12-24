@@ -59,7 +59,7 @@ function present(res, extra = {}) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
-async function fetchOrigin(request, env, page = false) {
+async function fetchOrigin(request, env, page = false, diag = null) {
   const headers = new Headers(request.headers);
   headers.delete("host");
   const retryable = request.method === "GET" || request.method === "HEAD";
@@ -74,8 +74,13 @@ async function fetchOrigin(request, env, page = false) {
       if (request.method !== "GET" && request.method !== "HEAD") init.body = request.body;
       const r = await env.GREENLIGHT.fetch(new Request(request.url, { ...init, signal: controller.signal }));
       if (r.status < 500) return r;
+      if (diag) {
+        diag.status = r.status;
+        try { diag.body = (await r.clone().text()).slice(0, 300); } catch {}
+      }
       try { await r.arrayBuffer(); } catch {}
-    } catch {
+    } catch (e) {
+      if (diag) diag.error = String((e && e.name) || e) + ":" + String((e && e.message) || "").slice(0, 200);
       // Timeout or network failure: retry for idempotent requests.
     } finally {
       clearTimeout(timer);
@@ -133,8 +138,10 @@ const worker = {
     const key = cacheable ? new Request(keyUrl.toString(), { method: "GET" }) : null;
     const ttl = ttlFor(url.pathname);
 
+    const diag = {};
+    const diagHeaders = () => ({ "x-gl-origin": diag.error ? diag.error : diag.status ? `${diag.status} ${diag.body || ""}`.trim().slice(0, 300) : "unknown" });
     const refresh = async () => {
-      const r = await fetchOrigin(request, env, page);
+      const r = await fetchOrigin(request, env, page, diag);
       if (!r) return null;
       if (cache && key && r.status >= 200 && r.status < 300) {
         try {
@@ -147,7 +154,7 @@ const worker = {
     };
 
     if (!cacheable) {
-      const pass = await fetchOrigin(request, env, page);
+      const pass = await fetchOrigin(request, env, page, diag);
       if (pass) return present(pass);
       return page ? retryPage() : new Response("Upstream temporarily unavailable", { status: 503, headers: { "retry-after": "2" } });
     }
@@ -169,7 +176,7 @@ const worker = {
         }
         const updated = await refresh();
         if (updated) return present(updated, { "x-gl-cache": "REFRESHED" });
-        return present(cached, { "x-gl-cache": "STALE" });
+        return present(cached, { "x-gl-cache": "STALE", ...diagHeaders() });
       }
     }
 
@@ -187,7 +194,7 @@ const worker = {
       for (const href of fallbacks) {
         try {
           const alt = await cache.match(new Request(href, { method: "GET" }));
-          if (alt && (withinStaleWindow(alt) || page)) return present(alt, { "x-gl-cache": "FALLBACK" });
+          if (alt && (withinStaleWindow(alt) || page)) return present(alt, { "x-gl-cache": "FALLBACK", ...diagHeaders() });
         } catch {
           // Ignore and try the next fallback.
         }

@@ -1,16 +1,18 @@
 import type { OverviewDashboard } from "./dashboard-window";
 import type { FootballBoard } from "./football";
 import type { BasketballBoard } from "./basketball";
-import { gradePrediction, footballLine, outcomeLabel, stakeReturn, type MatchResult } from "./ledger";
+import type { OpportunitySport } from "./decision";
+import type { SportsBoard } from "./sports/types";
+import { gradePrediction, footballLine, outcomeLabel, sportsSelectionKey, stakeReturn, type MatchResult } from "./ledger";
 import { resolveLedgerDb, type D1Like } from "./ledger-store";
-import { basketballResult, footballResult } from "./ledger-settle";
+import { basketballResult, footballResult, mlbResult, tennisResult } from "./ledger-settle";
 import { statmuseMatchScore } from "./statmuse";
 
 export interface OverviewPick {
   pickId: string;
   fingerprint: string;
   publishedAt: string;
-  sport: "football" | "basketball";
+  sport: OpportunitySport;
   league: string;
   matchId: string;
   matchDate: string;
@@ -99,6 +101,7 @@ export function overviewPickDrafts(args: {
   overview: OverviewDashboard;
   football: FootballBoard | null;
   basketball: BasketballBoard | null;
+  sports?: SportsBoard[] | null;
   now?: Date;
 }): OverviewPick[] {
   const now = args.now ?? new Date();
@@ -107,7 +110,7 @@ export function overviewPickDrafts(args: {
   for (const o of args.overview.opportunities) {
     if (o.decision !== "STRONG" && o.decision !== "POTENTIAL") continue;
     if (!(o.odds !== null && o.odds > 1)) continue;
-    let sport: "football" | "basketball";
+    let sport: OpportunitySport;
     let league = "";
     let matchId = "";
     let matchDate = "";
@@ -120,7 +123,23 @@ export function overviewPickDrafts(args: {
     let side: string | null = null;
     let marketGroup = "";
 
-    if (o.sport === "football") {
+    if (o.sport === "mlb" || o.sport === "tennis") {
+      const board = args.sports?.find((b) => b.sport === o.sport);
+      const g = board?.games.find((gm) => o.id.startsWith(`sp:${gm.id}:`));
+      if (!board || !g) continue;
+      const key = o.id.slice(`sp:${g.id}:`.length);
+      const pick = g.picks.find((p) => sportsSelectionKey(g, p) === key);
+      if (!pick) continue;
+      sport = o.sport;
+      league = g.league || board.league;
+      matchId = g.id;
+      matchDate = g.date;
+      homeTeam = g.home?.name ?? g.name;
+      awayTeam = g.away?.name ?? "";
+      selectionKey = key;
+      marketGroup = o.market ?? "Market";
+      line = pick.line;
+    } else if (o.sport === "football") {
       sport = "football";
       const fx = args.football?.fixtures.find((f) => o.id.startsWith(`fb:${f.id}:`) && (f.home.name === o.match || `${f.home.name} vs ${f.away.name}` === o.match));
       if (!fx) continue;
@@ -334,8 +353,12 @@ export async function settleOverviewPicks(db: D1Like | null, now = new Date()): 
     const needPlayers = group.some((p) => p.playerId !== null);
     let res: MatchResult | null = first.sport === "football"
       ? await footballResult(first.league, first.matchId, first.matchDate, cache)
-      : await basketballResult(first.matchId, first.matchDate, needPlayers, cache);
-    if (!res) {
+      : first.sport === "basketball"
+        ? await basketballResult(first.matchId, first.matchDate, needPlayers, cache)
+        : first.sport === "mlb"
+          ? await mlbResult(first.matchId, first.matchDate, cache)
+          : await tennisResult(first.matchId, first.matchDate, cache);
+    if (!res && (first.sport === "football" || first.sport === "basketball")) {
       const score = await statmuseMatchScore(first.sport, first.homeTeam, first.awayTeam, first.matchDate);
       if (score) res = { sport: first.sport, matchId: first.matchId, homeScore: score.homeScore, awayScore: score.awayScore };
     }
@@ -401,7 +424,13 @@ export async function overviewPicksOverview(db: D1Like | null, opts: { settle?: 
 }
 
 /** Record the currently published Overview picks and settle any due history (safe to call after every refresh). */
-export async function syncOverviewPicks(args: { overview: OverviewDashboard; football: FootballBoard | null; basketball: BasketballBoard | null; now?: Date }): Promise<void> {
+export async function syncOverviewPicks(args: {
+  overview: OverviewDashboard;
+  football: FootballBoard | null;
+  basketball: BasketballBoard | null;
+  sports?: SportsBoard[] | null;
+  now?: Date;
+}): Promise<void> {
   try {
     const db = await resolveLedgerDb();
     const drafts = overviewPickDrafts(args);

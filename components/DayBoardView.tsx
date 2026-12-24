@@ -10,8 +10,8 @@ const TIER: Record<DayTip["verdict"], { label: string; pill: string; rank: numbe
 };
 
 const OUTCOME: Record<number, { label: string; cls: string }> = {
-  1: { label: "Won", cls: "text-[#4ade80]" },
-  0.75: { label: "Half win", cls: "text-[#4ade80]" },
+  1: { label: "Won", cls: "text-[var(--accent)]" },
+  0.75: { label: "Half win", cls: "text-[var(--accent)]" },
   0.5: { label: "Tie", cls: "text-[var(--ink)]" },
   0.25: { label: "Half loss", cls: "text-[#fb7d8a]" },
   0: { label: "Lost", cls: "text-[#fb7d8a]" },
@@ -118,7 +118,7 @@ function FixtureCard({ fixture, board }: { fixture: DayFixture; board: DayBoard 
             <span className="tnum rounded-[4px] bg-white/[0.06] px-2.5 py-1 font-semibold text-[var(--heading)]">
               {fixture.homeTeam} {fixture.homeScore}–{fixture.awayScore} {fixture.awayTeam}
             </span>
-            <span className="text-[#4ade80]">Full time</span>
+            <span className="text-[var(--accent)]">Full time</span>
             {fixture.homeHtScore !== null && fixture.awayHtScore !== null && fixture.sport === "football" && (
               <span className="text-[11px] text-[var(--faint)]">HT {fixture.homeHtScore}–{fixture.awayHtScore}</span>
             )}
@@ -133,7 +133,7 @@ function FixtureCard({ fixture, board }: { fixture: DayFixture; board: DayBoard 
         <TipTable fixture={fixture} board={board} />
       ) : (
         <details className="group mt-4">
-          <summary className="cursor-pointer select-none py-1 text-[12px] font-medium text-[#6bb8ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6bb8ff]">
+          <summary className="cursor-pointer select-none py-1 text-[12px] font-medium text-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
             All predictions ({fixture.tips.length})
           </summary>
           <TipTable fixture={fixture} board={board} />
@@ -196,7 +196,7 @@ function SportSection({ sport, fixtures, board }: { sport: DaySport; fixtures: D
   const name = sport === "football" ? "Football" : "Basketball";
   return (
     <section aria-label={`${name} ${board.day} predictions`} className="mt-9 first:mt-0">
-      <h3 className="text-[12.5px] font-bold uppercase tracking-[0.14em] text-[#4ade80]">{name}</h3>
+      <h3 className="text-[12.5px] font-bold uppercase tracking-[0.14em] text-[var(--accent)]">{name}</h3>
       {groupByLeague(fixtures).map(([league, list]) => (
         <div key={league} className="mt-5">
           <h4 className="mb-2.5 text-[11px] uppercase tracking-[0.12em] text-[var(--faint)]">{league}</h4>

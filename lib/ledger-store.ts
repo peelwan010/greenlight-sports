@@ -167,6 +167,85 @@ export async function pendingPredictions(db: D1Like | null, beforeIso: string, l
   return (res.results ?? []).map(fromDbRow);
 }
 
+export interface PendingMatchKey {
+  sport: string;
+  league: string;
+  matchId: string;
+  matchDate: string;
+}
+
+const matchKey = (p: { sport: string; league: string; matchId: string }) => `${p.sport}:${p.league}:${p.matchId}`;
+
+/** Pending matches (one row per match) oldest first, so a busy slate is never starved by one game's prop rows. */
+export async function pendingMatchKeys(db: D1Like | null, beforeIso: string, limit = 25): Promise<PendingMatchKey[]> {
+  if (!db) {
+    const seen = new Map<string, PendingMatchKey>();
+    for (const p of memory().rows.values()) {
+      if (p.settledAt !== null || p.matchDate >= beforeIso) continue;
+      const k = matchKey(p);
+      const cur = seen.get(k);
+      if (!cur || p.matchDate < cur.matchDate) seen.set(k, { sport: p.sport, league: p.league, matchId: p.matchId, matchDate: p.matchDate });
+    }
+    return [...seen.values()].sort((a, b) => a.matchDate.localeCompare(b.matchDate)).slice(0, limit);
+  }
+  const res = await db.prepare(
+    `SELECT sport, league, match_id AS matchId, MIN(match_date) AS matchDate FROM predictions
+     WHERE settled_at IS NULL AND match_date < ? GROUP BY sport, league, match_id ORDER BY matchDate ASC LIMIT ?`,
+  ).bind(beforeIso, limit).all();
+  return ((res.results ?? []) as any[]).map((r) => ({
+    sport: String(r.sport), league: String(r.league), matchId: String(r.matchId), matchDate: String(r.matchDate),
+  }));
+}
+
+/** All unsettled prediction rows belonging to the given pending matches. */
+export async function pendingPredictionsForMatches(db: D1Like | null, keys: PendingMatchKey[], beforeIso: string): Promise<Prediction[]> {
+  if (!keys.length) return [];
+  const wanted = new Set(keys.map(matchKey));
+  if (!db) {
+    return [...memory().rows.values()]
+      .filter((p) => p.settledAt === null && p.matchDate < beforeIso && wanted.has(matchKey(p)))
+      .sort((a, b) => a.matchDate.localeCompare(b.matchDate));
+  }
+  const ids = [...new Set(keys.map((k) => k.matchId))];
+  const marks = ids.map(() => "?").join(", ");
+  const res = await db.prepare(
+    `SELECT * FROM predictions WHERE settled_at IS NULL AND match_date < ? AND match_id IN (${marks}) ORDER BY match_date ASC`,
+  ).bind(beforeIso, ...ids).all();
+  return (res.results ?? []).map(fromDbRow).filter((p) => wanted.has(matchKey(p)));
+}
+
+/** Close out stale unsettled rows whose result can never be found, so they stop blocking the queue. */
+export async function expireStalePredictions(db: D1Like | null, beforeIso: string, nowIso: string): Promise<number> {
+  if (!db) {
+    const store = memory();
+    let n = 0;
+    for (const [fp, p] of store.rows) {
+      if (p.settledAt !== null || p.matchDate >= beforeIso) continue;
+      store.rows.set(fp, {
+        ...p, settledAt: nowIso, outcome: null, actualValue: null,
+        settlementDetail: "expired: no result found within 14 days", settlementSource: "expired",
+      });
+      n++;
+    }
+    return n;
+  }
+  const res = await db.prepare(
+    `UPDATE predictions SET settled_at = ?, outcome = NULL, actual_value = NULL, settlement_detail = ?, settlement_source = 'expired'
+     WHERE settled_at IS NULL AND match_date < ?`,
+  ).bind(nowIso, "expired: no result found within 14 days", beforeIso).run();
+  return res?.meta?.changes ?? 0;
+}
+
+export async function countPendingPredictions(db: D1Like | null, beforeIso: string): Promise<number> {
+  if (!db) {
+    let n = 0;
+    for (const p of memory().rows.values()) if (p.settledAt === null && p.matchDate < beforeIso) n++;
+    return n;
+  }
+  const res = await db.prepare(`SELECT COUNT(*) AS n FROM predictions WHERE settled_at IS NULL AND match_date < ?`).bind(beforeIso).first<any>();
+  return Number(res?.n ?? 0);
+}
+
 export async function markSettled(db: D1Like | null, updated: Prediction[]): Promise<number> {
   if (!updated.length) return 0;
   if (!db) {
@@ -185,8 +264,8 @@ export async function markSettled(db: D1Like | null, updated: Prediction[]): Pro
     return n;
   }
   let n = 0;
-  for (let i = 0; i < updated.length; i += 40) {
-    const chunk = updated.slice(i, i + 40);
+  for (let i = 0; i < updated.length; i += 100) {
+    const chunk = updated.slice(i, i + 100);
     const stmts = chunk.map((p) => db.prepare(UPDATE_SQL).bind(
       p.settledAt, p.outcome, p.actualValue, p.settlementDetail, p.settlementSource,
       p.closingOddsDecimal ?? null, p.closingOddsImplied ?? null, p.predictionId,

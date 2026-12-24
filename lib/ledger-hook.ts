@@ -1,7 +1,8 @@
 import { basketballData, footballData } from "./data";
-import { basketballLedgerRows, footballLedgerRows, type NewPrediction } from "./ledger";
+import { basketballLedgerRows, footballLedgerRows, sportsBoardLedgerRows, type NewPrediction } from "./ledger";
 import { recordPredictions, resolveLedgerDb } from "./ledger-store";
 import { isSportEnabled } from "./sport-settings";
+import type { SportsBoard } from "./sports/types";
 
 export interface LedgerWriteResult {
   storage: "d1" | "memory";
@@ -24,6 +25,14 @@ export async function recordBasketballBoard(board: Parameters<typeof basketballL
   if (!(await isSportEnabled("nba"))) return { storage: "memory", recorded: 0, settled: 0, rows: 0 };
   const db = await resolveLedgerDb();
   const rows: NewPrediction[] = await basketballLedgerRows(board, basketballData()?.generatedAt ?? null);
+  const recorded = await recordPredictions(db, rows);
+  return { storage: db ? "d1" : "memory", recorded, settled: 0, rows: rows.length };
+}
+
+export async function recordSportsBoard(board: SportsBoard): Promise<LedgerWriteResult> {
+  if (!(await isSportEnabled(board.sport)) || board.disabled) return { storage: "memory", recorded: 0, settled: 0, rows: 0 };
+  const db = await resolveLedgerDb();
+  const rows: NewPrediction[] = await sportsBoardLedgerRows(board, board.generatedAt);
   const recorded = await recordPredictions(db, rows);
   return { storage: db ? "d1" : "memory", recorded, settled: 0, rows: rows.length };
 }

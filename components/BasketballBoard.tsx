@@ -26,7 +26,7 @@ function StatusStrip({ board, refresh, pending }: { board: BasketballBoard; refr
         · ratings through {board.ratingsThrough}
       </span>
       <button type="button" className="btn ml-auto" onClick={refresh} disabled={pending}>
-        <RefreshCw size={14} className={pending ? "animate-spin" : ""} />
+        <RefreshCw size={14} className={pending ? "motion-safe:animate-spin" : ""} aria-hidden="true" />
         {pending ? "Fetching latest…" : "Refresh live data"}
       </button>
     </div>
@@ -503,7 +503,7 @@ export default function BasketballBoard({
           {feedback.text}
         </div>
       )}
-      {!embedded && error && <div className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">{error}</div>}
+      {!embedded && error && <div role="alert" className="mb-5 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.08] px-4 py-3 text-[13px] text-[var(--amber)]">{error}</div>}
 
       <div className="mb-7 flex flex-wrap items-center gap-3">
         <div className="flex gap-1.5">
@@ -511,7 +511,7 @@ export default function BasketballBoard({
             ["props", "Player picks", props.length],
             ["games", "Games", windowedGames.length],
           ] as [Tab, string, number][]).map(([id, label, n]) => (
-            <button key={id} type="button" onClick={() => setTab(id)} className={`chip ${tab === id ? "chip-active" : ""}`}>
+            <button key={id} type="button" onClick={() => setTab(id)} className={`chip ${tab === id ? "chip-active" : ""}`} aria-pressed={tab === id}>
               {label}
               <span className={`mono text-[10.5px] ${tab === id ? "text-[var(--on-accent)]/70" : "text-[var(--faint)]"}`}>{n}</span>
             </button>

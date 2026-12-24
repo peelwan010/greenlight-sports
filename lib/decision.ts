@@ -1,4 +1,5 @@
 import { expectedValue, fairOdds, fractionalKelly, impliedProb, probabilityUncertainty, type MovementDirection } from "./odds";
+import { governedProbability, GOVERNOR_DEFAULTS } from "./model-governor";
 
 export type Decision = "STRONG" | "POTENTIAL" | "WATCHLIST" | "NO BET";
 export type ReliabilityLevel = "validated" | "weak" | "untested" | "none";
@@ -56,9 +57,11 @@ export interface MarketQuote {
   bookCount?: number;
 }
 
+export type OpportunitySport = "football" | "basketball" | "mlb" | "tennis";
+
 export interface OpportunityInput {
   id: string;
-  sport: "football" | "basketball";
+  sport: OpportunitySport;
   league: string;
   kickoff: string;
   match: string;
@@ -73,11 +76,13 @@ export interface OpportunityInput {
   flags?: string[];
   injuryStatus?: string | null;
   gapLift?: number | null;
+  /** Sport-level trust from the model governor; 1 means no adjustment. */
+  modelTrust?: number;
 }
 
 export interface Opportunity {
   id: string;
-  sport: "football" | "basketball";
+  sport: OpportunitySport;
   league: string;
   kickoff: string;
   match: string;
@@ -87,6 +92,8 @@ export interface Opportunity {
   rawProb: number;
   calibratedProb: number;
   fairProb: number;
+  /** Trust applied to the model's confidence by the self-audit governor (1 = full trust). */
+  modelTrust: number;
   fairOdds: number | null;
   odds: number | null;
   american: string | null;
@@ -144,13 +151,15 @@ export function evaluateOpportunity(input: OpportunityInput, now: Date = new Dat
   const q = input.quote;
   const odds = q?.best ?? null;
   const implied = impliedProb(odds);
-  const p = Math.max(0, Math.min(1, input.calibratedProb));
-  const fair = q ? p : input.calibratedProb;
+  const modelTrust = Math.max(GOVERNOR_DEFAULTS.minTrust, Math.min(1, input.modelTrust ?? 1));
+  const baseProb = Math.max(0, Math.min(1, input.calibratedProb));
+  const p = modelTrust >= 1 ? baseProb : governedProbability(baseProb, modelTrust);
+  const fair = p;
   const ev = odds !== null ? expectedValue(p, odds) : null;
   const edge = implied !== null ? p - implied : null;
   const marketProb = q?.noVigProb ?? null;
   const marketEdge = marketProb !== null ? p - marketProb : edge;
-  const uncertainty = probabilityUncertainty(p, input.reliability.n);
+  const uncertainty = probabilityUncertainty(p, input.reliability.n) + (1 - modelTrust) * 0.1;
   const conservativeProb = Math.max(0, p - uncertainty);
   const conservativeEdge = implied !== null ? conservativeProb - implied : null;
   const conservativeEv = odds !== null ? expectedValue(conservativeProb, odds) : null;
@@ -180,8 +189,9 @@ export function evaluateOpportunity(input: OpportunityInput, now: Date = new Dat
   const n = input.reliability.n;
   const histGap = input.reliability.hitRate !== null ? p - input.reliability.hitRate : null;
   const evidenceGapOk = histGap === null || histGap <= MAX_EVIDENCE_GAP;
+  const governorAllowsStrong = modelTrust >= 0.9;
   const strongEvidence = input.reliability.level === "validated"
-    && n !== null && n >= STRONG_MIN_N && evidenceGapOk;
+    && n !== null && n >= STRONG_MIN_N && evidenceGapOk && governorAllowsStrong;
   const potentialEvidence = (input.reliability.level === "validated" || input.reliability.level === "weak")
     && n !== null && n >= POTENTIAL_MIN_N && evidenceGapOk;
 
@@ -229,6 +239,9 @@ export function evaluateOpportunity(input: OpportunityInput, now: Date = new Dat
     reasons.push("The best available odds do not make this pick worth taking");
   }
   if (underdog) risks.push("Outsider pick: less likely to land, so go carefully");
+  if (modelTrust < 0.999) {
+    risks.push(`Model-bot self-audit reduced ${input.sport} trust to ${Math.round(modelTrust * 100)}% after recent results underperformed, so this estimate is pulled toward 50% and treated more cautiously`);
+  }
   if (input.dataQuality < 0.65 && odds !== null) risks.push("The data behind this pick is not reliable enough for a firm recommendation");
 
   if (odds !== null && implied !== null) {
@@ -280,6 +293,7 @@ export function evaluateOpportunity(input: OpportunityInput, now: Date = new Dat
     rawProb: input.rawProb,
     calibratedProb: p,
     fairProb: fair,
+    modelTrust,
     fairOdds: fairOdds(fair),
     odds,
     american: q?.american ?? null,

@@ -1,6 +1,8 @@
 import type { FootballBoard } from "./football";
 import type { BasketballBoard } from "./basketball";
-import type { D1Like } from "./ledger-store";
+import { listPredictions, resolveLedgerDb, type D1Like } from "./ledger-store";
+import { fitSportsCalibration } from "./sports/calibration";
+import { buildModelGovernance } from "./model-governor";
 import {
   basketballArchiveRows,
   dayDates,
@@ -17,7 +19,7 @@ import { slimBasketballBoard, slimDayFixture, slimFootballBoard } from "./client
 import { splitDashboardWindow, type SportKey } from "./tab-window";
 import { buildOpportunities, buildWatchlist, type WatchItem } from "./opportunities";
 import type { Opportunity } from "./decision";
-import { BASKETBALL_MODEL_VERSION, FOOTBALL_MODEL_VERSION } from "./ledger";
+import { BASKETBALL_MODEL_VERSION, FOOTBALL_MODEL_VERSION, reliabilityFromRows, sportsModelVersion, type Prediction } from "./ledger";
 import { loadSettings, type ModelSettings } from "./model-settings";
 import { combineRefresh, type BoardRefresh } from "./refresh";
 import { isSportEnabled } from "./sport-settings";
@@ -97,8 +99,8 @@ export interface OverviewDashboard {
   watchlist: WatchItem[];
   counts: DashboardCounts;
   stale: boolean;
-  models: { football: string; basketball: string };
-  /** Enabled additional sports (tennis is always on; MLB/NHL/NFL only when switched on). */
+  models: { football: string; basketball: string; mlb?: string; tennis?: string };
+  /** Enabled additional sports (MLB and tennis, each only when switched on). */
   sports?: SportsBoard[];
   refresh?: BoardRefresh;
 }
@@ -221,6 +223,7 @@ export interface OverviewWithBoards {
   overview: OverviewDashboard;
   footballBoard: FootballBoard | null;
   basketballBoard: BasketballBoard | null;
+  sportsBoards: SportsBoard[];
 }
 
 export async function getOverviewDashboard(opts: { now?: Date; force?: boolean; db?: D1Like | null } = {}): Promise<OverviewDashboard> {
@@ -239,8 +242,8 @@ export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean;
     footballBoard ? buildFootballDashboard(footballBoard, now, opts.db).catch(() => null) : null,
     basketballBoard ? buildBasketballDashboard(basketballBoard, now, opts.db).catch(() => null) : null,
   ]);
-  const extraKeys: LeagueKey[] = ["tennis"];
-  for (const key of ["mlb", "nhl", "nfl"] as const) {
+  const extraKeys: LeagueKey[] = [];
+  for (const key of ["mlb", "tennis"] as const) {
     if (await isSportEnabled(key, { now, db: opts.db })) extraKeys.push(key);
   }
   const fetchedSports = await Promise.all(
@@ -261,8 +264,28 @@ export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean;
     },
     { finished: 0, today: 0, upcoming: 0 },
   );
-  const opportunities = buildOpportunities({ football: footballBoard, basketball: basketballBoard, now, horizonDays: 2 });
-  const watchlist = buildWatchlist({ football: footballBoard, basketball: basketballBoard, now, horizonDays: 2 });
+  let ledgerRows: Prediction[] = [];
+  try {
+    const ledgerDb = opts.db === undefined ? await resolveLedgerDb() : opts.db;
+    ledgerRows = await listPredictions(ledgerDb, 2000);
+  } catch (e) {
+    console.error("overview reliability", e);
+  }
+  const sportsReliability = {
+    mlb: reliabilityFromRows(ledgerRows, "mlb"),
+    tennis: reliabilityFromRows(ledgerRows, "tennis"),
+  };
+  const opportunities = buildOpportunities({
+    football: footballBoard,
+    basketball: basketballBoard,
+    sports: extraSports,
+    sportsReliability,
+    sportsCalibration: fitSportsCalibration(ledgerRows),
+    governance: buildModelGovernance(ledgerRows, now),
+    now,
+    horizonDays: 2,
+  });
+  const watchlist = buildWatchlist({ football: footballBoard, basketball: basketballBoard, sports: extraSports, now, horizonDays: 2 });
   const finished = mergeFinished(football, basketball);
   const refresh = combineRefresh(
     [
@@ -291,10 +314,16 @@ export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean;
         upcoming: (football?.counts.upcoming ?? 0) + (basketball?.counts.upcoming ?? 0) + extraCounts.upcoming,
       },
       stale: refresh.status !== "success",
-      models: { football: FOOTBALL_MODEL_VERSION, basketball: BASKETBALL_MODEL_VERSION },
+      models: {
+        football: FOOTBALL_MODEL_VERSION,
+        basketball: BASKETBALL_MODEL_VERSION,
+        mlb: sportsModelVersion("mlb", extraSports.find((b) => b.sport === "mlb")?.generatedAt ?? null),
+        tennis: sportsModelVersion("tennis", extraSports.find((b) => b.sport === "tennis")?.generatedAt ?? null),
+      },
       refresh,
     },
     footballBoard,
     basketballBoard,
+    sportsBoards: extraSports,
   };
 }

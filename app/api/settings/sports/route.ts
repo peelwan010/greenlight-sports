@@ -32,7 +32,7 @@ async function update(req: Request) {
     const body = (await req.json()) as { sport?: string; mode?: string; enabled?: boolean };
     const sport = String(body.sport ?? "");
     if (!isSwitchableSport(sport)) {
-      return NextResponse.json({ error: "sport must be one of nba, mlb, nhl, nfl" }, { status: 400 });
+      return NextResponse.json({ error: "sport must be one of nba, mlb, tennis" }, { status: 400 });
     }
     const mode = body.mode ?? (typeof body.enabled === "boolean" ? (body.enabled ? "on" : "off") : undefined);
     if (mode !== "auto" && mode !== "on" && mode !== "off") {

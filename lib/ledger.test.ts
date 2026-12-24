@@ -6,7 +6,9 @@ import {
   footballLedgerRows,
   footballLine,
   gradePrediction,
+  reliabilityFromRows,
   isTrackedVerdict,
+  sportsBoardLedgerRows,
   settleLine,
   settleOverUnder,
   stakeReturn,
@@ -799,5 +801,70 @@ describe("Rolling IST dashboard windows", () => {
     expect(rows[0].home_score).toBe(1);
     expect(rows[0].away_score).toBe(1);
     expect(rows[0].completed_at).toBe("2026-12-20T12:00:00.000Z");
+  });
+
+  it("tracks and grades MLB and tennis board picks with the shared ledger", async () => {
+    const market = {
+      provider: "DraftKings",
+      bookCount: 2,
+      moneyline: { home: -120, away: 105, draw: null },
+      spread: { homeLine: 1.5, home: null, awayLine: -1.5, away: null },
+      total: { line: 21.5, over: -110, under: -110 },
+      noVig: { home: 0.52, away: 0.48, draw: null, over: 0.5, under: 0.5 },
+      noVigSpread: { home: 0.5, away: 0.5, draw: null },
+    };
+    const game = {
+      id: "g1",
+      date: future,
+      league: "MLB",
+      name: "Yankees vs Red Sox",
+      status: { state: "pre", detail: "Scheduled", completed: false },
+      home: { id: "1", name: "Yankees", shortName: "NYY", abbreviation: "NYY" },
+      away: { id: "2", name: "Red Sox", shortName: "BOS", abbreviation: "BOS" },
+      market,
+      picks: [
+        { id: "p1", kind: "moneyline", selection: "Yankees to win", line: null, odds: 1.83, modelProb: 0.6, marketProb: 0.52, marketBacked: true },
+        { id: "p2", kind: "total", selection: "Over 21.5", line: 21.5, odds: 1.91, modelProb: 0.55, marketProb: 0.5, marketBacked: true },
+      ],
+    };
+    const mlb = { sport: "mlb", league: "MLB", label: "MLB", generatedAt: "2026-12-21T12:00:00Z", disabled: false, topPicks: [], games: [game] } as any;
+    const rows = await sportsBoardLedgerRows(mlb, mlb.generatedAt);
+    expect(rows.map((r) => r.selectionKey).sort()).toEqual(["ml_home", "total_over"]);
+    expect(rows.every((r) => r.sport === "mlb" && r.modelVersion.startsWith("mlb-poisson-elo-v1@"))).toBe(true);
+    const mlRow = rows.find((r) => r.selectionKey === "ml_home")!;
+    expect(gradePrediction(mlRow, { sport: "mlb", matchId: "g1", homeScore: 5, awayScore: 3 })?.outcome).toBe(1);
+    const totalRow = rows.find((r) => r.selectionKey === "total_over")!;
+    expect(gradePrediction(totalRow, { sport: "mlb", matchId: "g1", homeScore: 5, awayScore: 3 })?.outcome).toBe(0);
+
+    const tennis = {
+      ...mlb,
+      sport: "tennis",
+      league: "Tennis · ATP",
+      games: [{
+        ...game,
+        id: "t1",
+        league: "Tennis · ATP",
+        home: { ...game.home, name: "Player A", shortName: "A" },
+        away: { ...game.away, name: "Player B", shortName: "B" },
+        picks: [
+          { id: "tp1", kind: "moneyline", selection: "Player A to win", line: null, odds: 1.8, modelProb: 0.58, marketProb: 0.52, marketBacked: true },
+          { id: "tp2", kind: "total", selection: "Over 21.5", line: 21.5, odds: 1.9, modelProb: 0.54, marketProb: 0.5, marketBacked: true },
+        ],
+      }],
+    } as any;
+    const trows = await sportsBoardLedgerRows(tennis, tennis.generatedAt);
+    expect(trows.map((r) => r.selectionKey).sort()).toEqual(["ml_home", "total_over"]);
+    expect(trows.every((r) => r.sport === "tennis" && r.modelVersion.startsWith("tennis-markov-elo-v1@"))).toBe(true);
+    const tMl = trows.find((r) => r.selectionKey === "ml_home")!;
+    expect(gradePrediction(tMl, { sport: "tennis", matchId: "t1", homeScore: 2, awayScore: 1, totalGames: 24 })?.outcome).toBe(1);
+    const tTot = trows.find((r) => r.selectionKey === "total_over")!;
+    expect(gradePrediction(tTot, { sport: "tennis", matchId: "t1", homeScore: 2, awayScore: 1, totalGames: 24 })?.outcome).toBe(1);
+
+    const settled = (outcome: number, n: number) =>
+      Array.from({ length: n }, (_, i) => ({ ...mlRow, predictionId: `p${i}`, settledAt: "2026-12-21T18:00:00Z", outcome } as Prediction));
+    expect(reliabilityFromRows([], "mlb")).toEqual({ level: "untested", label: "settled MLB board picks", n: null, hitRate: null });
+    expect(reliabilityFromRows(settled(1, 49), "mlb").level).toBe("untested");
+    expect(reliabilityFromRows(settled(1, 50), "mlb").level).toBe("weak");
+    expect(reliabilityFromRows(settled(1, 100), "mlb").level).toBe("validated");
   });
 });

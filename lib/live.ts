@@ -1,9 +1,14 @@
 import { basketballData, footballData } from "./data";
 import { clamp } from "./math";
-import { getLiveData, type LiveEvent, type LiveFreshness, type NormalizedMatch, type ProviderReport } from "./live-data";
+import { getLiveData, type LiveEvent, type LiveFreshness, type NormalizedMatch, type PlayerBox, type PlayEvent, type ProviderReport } from "./live-data";
 import { predictFootballLive, type FootballLivePrediction } from "./live-football";
 import { predictBasketballLive, type BasketballLivePrediction } from "./live-basketball";
-import { projectGamePlayers, type PlayerProjection } from "./live-player-projections";
+import { predictBaseballLive, type BaseballLivePrediction } from "./live-baseball";
+import { predictTennisLive, type TennisLivePrediction } from "./live-tennis";
+import { getSportBoard } from "./sports";
+import type { SportsGame } from "./sports/types";
+import { projectGamePlayers, type ClosingLinesMap, type PlayerProjection } from "./live-player-projections";
+import { dateWindowAround, loadClosingLines } from "./player-closing-lines";
 
 export interface LiveTip {
   label: string;
@@ -82,10 +87,76 @@ export interface LiveBasketballGame {
   meta: LiveMatchMeta;
 }
 
+export interface LiveMlbGame {
+  sport: "mlb";
+  id: string;
+  league: string;
+  leagueName: string;
+  leagueShort: string;
+  kickoff: string;
+  clock: string;
+  period: number;
+  progress: number;
+  home: { name: string; short: string; abbr: string; score: number };
+  away: { name: string; short: string; abbr: string; score: number };
+  homeProb: number;
+  awayProb: number;
+  preHome: number;
+  preAway: number;
+  projectedHome: number;
+  projectedAway: number;
+  projectedTotal: number;
+  tips: LiveTip[];
+  note: string;
+  prediction: BaseballLivePrediction;
+  situation: {
+    half: "top" | "bottom";
+    outs: number;
+    bases: { first: boolean; second: boolean; third: boolean };
+    balls: number;
+    strikes: number;
+  };
+  players: PlayerBox[];
+  plays: PlayEvent[];
+  homeStats: Record<string, number>;
+  awayStats: Record<string, number>;
+  meta: LiveMatchMeta;
+}
+
+export interface LiveTennisMatch {
+  sport: "tennis";
+  id: string;
+  league: string;
+  leagueName: string;
+  leagueShort: string;
+  kickoff: string;
+  clock: string;
+  progress: number;
+  home: { name: string; short: string; abbr: string; score: number };
+  away: { name: string; short: string; abbr: string; score: number };
+  homeProb: number;
+  awayProb: number;
+  preHome: number;
+  preAway: number;
+  sets: Array<{ a: number; b: number }>;
+  gamesA: number;
+  gamesB: number;
+  pointsA: number | null;
+  pointsB: number | null;
+  projectedSetScore: { a: number; b: number };
+  projectedTotalGames: number;
+  tips: LiveTip[];
+  note: string;
+  prediction: TennisLivePrediction;
+  meta: LiveMatchMeta;
+}
+
 export interface LiveBoard {
   fetchedAt: string;
   football: LiveFootballMatch[];
   basketball: LiveBasketballGame[];
+  mlb: LiveMlbGame[];
+  tennis: LiveTennisMatch[];
   ok: boolean;
   providers: ProviderReport[];
   conflicts: Array<{ matchId: string; field: string; sources: string; chosen: string }>;
@@ -254,7 +325,7 @@ function buildFootballMatch(match: NormalizedMatch, fdata: any): LiveFootballMat
   };
 }
 
-function buildBasketballGame(match: NormalizedMatch, bdata: any): LiveBasketballGame {
+function buildBasketballGame(match: NormalizedMatch, bdata: any, closingLines?: ClosingLinesMap): LiveBasketballGame {
   const lgData = bdata.league ?? { avgPoints: 114, homeBoost: 1.03, sigmaMargin: 11.5 };
   const ht = bdata.teams?.[match.home.abbr];
   const at = bdata.teams?.[match.away.abbr];
@@ -312,6 +383,7 @@ function buildBasketballGame(match: NormalizedMatch, bdata: any): LiveBasketball
       away: clamp(prediction.pace.away / Math.max(60, predAway), 0.85, 1.15),
     },
     storedPlayers: bdata.players ?? {},
+    closingLines,
   });
 
   const labelFor = (k: "home" | "draw" | "away") =>
@@ -354,6 +426,171 @@ function buildBasketballGame(match: NormalizedMatch, bdata: any): LiveBasketball
   };
 }
 
+interface MlbPrior {
+  homeLambda: number;
+  awayLambda: number;
+}
+
+function mlbPriorFor(match: NormalizedMatch, games: SportsGame[] | null): MlbPrior | null {
+  if (!games) return null;
+  const g = games.find((x) => x.home?.abbreviation === match.home.abbr && x.away?.abbreviation === match.away.abbr);
+  if (!g) return null;
+  const homeLambda = clamp(g.model.expectedHome, 2, 8);
+  const awayLambda = clamp(g.model.expectedAway, 2, 8);
+  if (!Number.isFinite(homeLambda) || !Number.isFinite(awayLambda)) return null;
+  return { homeLambda, awayLambda };
+}
+
+function buildMlbGame(match: NormalizedMatch, prior: MlbPrior | null): LiveMlbGame {
+  const homeLambda = prior?.homeLambda ?? 4.5;
+  const awayLambda = prior?.awayLambda ?? 4.5;
+  const d = match.detail;
+  const situation = {
+    half: (d?.half ?? "top") as "top" | "bottom",
+    outs: clamp(Math.round(d?.outs ?? 0), 0, 2),
+    bases: { first: Boolean(d?.bases?.first), second: Boolean(d?.bases?.second), third: Boolean(d?.bases?.third) },
+    balls: Math.max(0, Math.round(d?.balls ?? 0)),
+    strikes: Math.max(0, Math.round(d?.strikes ?? 0)),
+  };
+  const pre = predictBaseballLive({ homeRunsPerGame: homeLambda, awayRunsPerGame: awayLambda, homeScore: 0, awayScore: 0, inning: 1, half: "top", outs: 0 });
+  const prediction = predictBaseballLive({
+    homeRunsPerGame: homeLambda,
+    awayRunsPerGame: awayLambda,
+    homeScore: match.home.score,
+    awayScore: match.away.score,
+    inning: match.period,
+    half: situation.half,
+    outs: situation.outs,
+    bases: situation.bases,
+  });
+  if (!prior) prediction.drivers.push("Pre-match run ratings unavailable for this game; using league-average scoring (4.5 runs per team).");
+  const labelFor = (k: "home" | "draw" | "away") =>
+    k === "home" ? `${match.home.short} win` : `${match.away.short} win`;
+  const tips = [liveTip(labelFor, { home: prediction.home, draw: 0, away: prediction.away }, { home: pre.home, draw: 0, away: pre.away })];
+  const baseText = [situation.bases.first ? "1B" : "", situation.bases.second ? "2B" : "", situation.bases.third ? "3B" : ""].filter(Boolean).join("/");
+  const halfLabel = `${situation.half === "top" ? "Top" : "Bot"} ${match.period}`;
+  const note = `Live model: ${match.home.short} ${match.home.score}–${match.away.score} ${match.away.short} (${halfLabel}, ${situation.outs} out${situation.outs === 1 ? "" : "s"}, ${baseText || "bases empty"}); projects final ${prediction.homeExpFinal.toFixed(1)}–${prediction.awayExpFinal.toFixed(1)}.`;
+  return {
+    sport: "mlb",
+    id: match.id,
+    league: match.league,
+    leagueName: match.leagueName,
+    leagueShort: match.leagueShort,
+    kickoff: match.kickoff,
+    clock: match.clock,
+    period: match.period,
+    progress: clamp(match.progress, 0, 1),
+    home: { name: match.home.name, short: match.home.short, abbr: match.home.abbr, score: match.home.score },
+    away: { name: match.away.name, short: match.away.short, abbr: match.away.abbr, score: match.away.score },
+    homeProb: prediction.home,
+    awayProb: prediction.away,
+    preHome: pre.home,
+    preAway: pre.away,
+    projectedHome: prediction.homeExpFinal,
+    projectedAway: prediction.awayExpFinal,
+    projectedTotal: prediction.homeExpFinal + prediction.awayExpFinal,
+    tips,
+    note,
+    prediction,
+    situation,
+    players: match.players,
+    plays: match.plays,
+    homeStats: match.home.stats,
+    awayStats: match.away.stats,
+    meta: metaFor(match),
+  };
+}
+
+interface TennisPrior {
+  holdA: number;
+  holdB: number;
+  homeProb: number;
+}
+
+const nameKey = (s: string | null | undefined) => String(s ?? "").toLowerCase().replace(/[^a-z]+/g, "");
+
+function tennisPriorFor(match: NormalizedMatch, games: SportsGame[] | null): TennisPrior | null {
+  if (!games) return null;
+  const hk = nameKey(match.home.name);
+  const ak = nameKey(match.away.name);
+  const g = games.find((x) => {
+    const gh = nameKey(x.home?.name);
+    const ga = nameKey(x.away?.name);
+    return (gh === hk && ga === ak) || (gh === ak && ga === hk);
+  });
+  if (!g) return null;
+  const same = nameKey(g.home?.name) === hk;
+  const probs = g.model.simulation?.probabilities ?? {};
+  const holdA = clamp(same ? probs.holdA ?? 0.72 : probs.holdB ?? 0.72, 0.3, 0.95);
+  const holdB = clamp(same ? probs.holdB ?? 0.72 : probs.holdA ?? 0.72, 0.3, 0.95);
+  const homeProb = same ? g.model.homeWinProb : g.model.awayWinProb;
+  if (!Number.isFinite(homeProb)) return null;
+  return { holdA, holdB, homeProb };
+}
+
+function buildTennisMatch(match: NormalizedMatch, prior: TennisPrior | null): LiveTennisMatch {
+  const holdA = prior?.holdA ?? 0.72;
+  const holdB = prior?.holdB ?? 0.72;
+  const d = match.detail;
+  const setsA = match.home.score;
+  const setsB = match.away.score;
+  const gamesA = Math.max(0, Math.round(d?.gamesA ?? 0));
+  const gamesB = Math.max(0, Math.round(d?.gamesB ?? 0));
+  const pointsA = d?.pointsFirst ?? null;
+  const pointsB = d?.pointsSecond ?? null;
+  const serveFirst: "a" | "b" = d?.serveFirst === "second" ? "b" : "a";
+  const bestOf: 3 | 5 = setsA >= 2 || setsB >= 2 ? 5 : 3;
+  const pre = predictTennisLive({ holdA, holdB, bestOf: 3, setsA: 0, setsB: 0, gamesA: 0, gamesB: 0, pointsA: null, pointsB: null, serveFirst: "a" });
+  const prediction = predictTennisLive({ holdA, holdB, bestOf, setsA, setsB, gamesA, gamesB, pointsA, pointsB, serveFirst });
+  if (!prior) prediction.drivers.push("Pre-match serve hold rates unavailable for this match; using 72% holds for both players.");
+  const preHome = prior?.homeProb ?? pre.home;
+  const labelFor = (k: "home" | "draw" | "away") =>
+    k === "home" ? `${match.home.short} win` : `${match.away.short} win`;
+  const tips = [liveTip(labelFor, { home: prediction.home, draw: 0, away: prediction.away }, { home: preHome, draw: 0, away: 1 - preHome })];
+  const completed = (d?.sets ?? []).map((s) => `${s.a}-${s.b}`).join(", ");
+  const scoreLine = `${completed ? completed + ", " : ""}${gamesA}-${gamesB}`;
+  const note = `Live model: ${match.home.short} vs ${match.away.short} ${scoreLine} in set ${setsA + setsB + 1}${pointsA != null && pointsB != null ? ` at ${pointsA}-${pointsB} points` : ""}; ${match.home.short} ${(prediction.home * 100).toFixed(1)}% to win, likely final sets ${prediction.projectedSetScore.a}-${prediction.projectedSetScore.b}.`;
+  return {
+    sport: "tennis",
+    id: match.id,
+    league: match.league,
+    leagueName: match.leagueName,
+    leagueShort: match.leagueShort,
+    kickoff: match.kickoff,
+    clock: match.clock,
+    progress: clamp(match.progress, 0, 1),
+    home: { name: match.home.name, short: match.home.short, abbr: match.home.abbr, score: setsA },
+    away: { name: match.away.name, short: match.away.short, abbr: match.away.abbr, score: setsB },
+    homeProb: prediction.home,
+    awayProb: prediction.away,
+    preHome,
+    preAway: 1 - preHome,
+    sets: d?.sets ?? [],
+    gamesA,
+    gamesB,
+    pointsA,
+    pointsB,
+    projectedSetScore: prediction.projectedSetScore,
+    projectedTotalGames: prediction.projectedTotalGames,
+    tips,
+    note,
+    prediction,
+    meta: metaFor(match),
+  };
+}
+
+async function preMatchGames(sport: "mlb" | "tennis", needed: boolean): Promise<SportsGame[] | null> {
+  if (!needed) return null;
+  try {
+    const board = await getSportBoard(sport);
+    if (board.disabled) return null;
+    return board.games;
+  } catch (e) {
+    console.error("live pre-match board", sport, e);
+    return null;
+  }
+}
+
 export async function getLiveBoard(opts: { force?: boolean } = {}): Promise<LiveBoard> {
   const fdata = footballData();
   const bdata = basketballData();
@@ -361,13 +598,36 @@ export async function getLiveBoard(opts: { force?: boolean } = {}): Promise<Live
   const footballMatches = data.football
     .map((m) => buildFootballMatch(m, fdata))
     .sort((a, b) => b.progress - a.progress);
+  const closingByDate = new Map<string, ClosingLinesMap>();
+  const liveDates = Array.from(new Set(data.basketball.map((m) => (m.kickoff || new Date().toISOString()).slice(0, 10))));
+  for (const date of liveDates) {
+    try {
+      const map = await loadClosingLines("basketball", dateWindowAround(date, 1));
+      closingByDate.set(date, map);
+    } catch (e) {
+      console.error("load closing lines", e);
+      closingByDate.set(date, {});
+    }
+  }
   const basketballGames = data.basketball
-    .map((m) => buildBasketballGame(m, bdata))
+    .map((m) => buildBasketballGame(m, bdata, closingByDate.get((m.kickoff || new Date().toISOString()).slice(0, 10))))
+    .sort((a, b) => b.progress - a.progress);
+  const [mlbBoardGames, tennisBoardGames] = await Promise.all([
+    preMatchGames("mlb", data.mlb.length > 0),
+    preMatchGames("tennis", data.tennis.length > 0),
+  ]);
+  const mlbGames = data.mlb
+    .map((m) => buildMlbGame(m, mlbPriorFor(m, mlbBoardGames)))
+    .sort((a, b) => b.progress - a.progress);
+  const tennisMatches = data.tennis
+    .map((m) => buildTennisMatch(m, tennisPriorFor(m, tennisBoardGames)))
     .sort((a, b) => b.progress - a.progress);
   return {
     fetchedAt: data.fetchedAt,
     football: footballMatches,
     basketball: basketballGames,
+    mlb: mlbGames,
+    tennis: tennisMatches,
     ok: data.providers.some((p) => p.ok),
     providers: data.providers,
     conflicts: data.conflicts,

@@ -1,12 +1,15 @@
 import type { BasketballBoard, PropPick } from "./basketball";
 import type { FootballBoard, Selection } from "./football";
+import type { PickRecommendation, SportsBoard, SportsGame } from "./sports/types";
 
 export const LEDGER_SCHEMA_VERSION = 2;
 export const FOOTBALL_MODEL_VERSION = "football-poisson-elo-v1";
 export const BASKETBALL_MODEL_VERSION = "basketball-ratings-v2";
+export const MLB_MODEL_VERSION = "mlb-poisson-elo-v1";
+export const TENNIS_MODEL_VERSION = "tennis-markov-elo-v1";
 export const RULES_VERSION = "verdict-rules-v1";
 
-export type Sport = "football" | "basketball";
+export type Sport = "football" | "basketball" | "mlb" | "tennis";
 /** Settled outcome: 1 win, 0.75 half win, 0.5 push, 0.25 half loss, 0 loss. */
 export type Outcome = 0 | 0.25 | 0.5 | 0.75 | 1;
 
@@ -102,9 +105,105 @@ export function footballModelVersion(generatedAt: string | null | undefined): st
   return `${FOOTBALL_MODEL_VERSION}@${day}`;
 }
 
+/** Track record for one sport computed from settled ledger rows (used for recommendation reliability). */
+export function reliabilityFromRows(rows: Prediction[], sport: Sport): { level: "validated" | "weak" | "untested"; label: string; n: number | null; hitRate: number | null } {
+  const settled = rows.filter((r) => r.sport === sport && r.settledAt !== null && r.outcome !== null);
+  const n = settled.length;
+  const hitRate = n > 0 ? settled.reduce((sum, r) => sum + (r.outcome ?? 0), 0) / n : null;
+  if (n >= 100 && hitRate !== null) {
+    return { level: "validated", label: `settled ${sport.toUpperCase()} board picks`, n, hitRate };
+  }
+  if (n >= 50) {
+    return { level: "weak", label: `settled ${sport.toUpperCase()} board picks`, n, hitRate };
+  }
+  return { level: "untested", label: `settled ${sport.toUpperCase()} board picks`, n: n > 0 ? n : null, hitRate };
+}
+
 export function basketballModelVersion(generatedAt: string | null | undefined): string {
   const day = String(generatedAt ?? "unknown").slice(0, 10);
   return `${BASKETBALL_MODEL_VERSION}@${day}`;
+}
+
+export function sportsModelVersion(sport: "mlb" | "tennis", generatedAt: string | null | undefined): string {
+  const day = String(generatedAt ?? "unknown").slice(0, 10);
+  return `${sport === "mlb" ? MLB_MODEL_VERSION : TENNIS_MODEL_VERSION}@${day}`;
+}
+
+export type SportsSelectionKey = "ml_home" | "ml_away" | "spread_home" | "spread_away" | "total_over" | "total_under";
+
+/** Map a multi-sport pick onto the shared selection-key vocabulary used for grading and publishing. */
+export function sportsSelectionKey(
+  game: { home: { name: string; shortName?: string } | null; away: { name: string; shortName?: string } | null },
+  pick: { kind: PickRecommendation["kind"]; selection: string },
+): SportsSelectionKey | null {
+  const sel = pick.selection.trim().toLowerCase();
+  if (pick.kind === "total") {
+    if (sel.startsWith("over")) return "total_over";
+    if (sel.startsWith("under")) return "total_under";
+    return null;
+  }
+  const matches = (team: { name: string; shortName?: string } | null) => {
+    if (!team) return false;
+    return [team.name, team.shortName ?? ""]
+      .map((n) => n.trim().toLowerCase())
+      .filter(Boolean)
+      .some((n) => sel.startsWith(n));
+  };
+  if (matches(game.home)) return pick.kind === "moneyline" ? "ml_home" : "spread_home";
+  if (matches(game.away)) return pick.kind === "moneyline" ? "ml_away" : "spread_away";
+  return null;
+}
+
+const SPORTS_MARKET_GROUP: Record<PickRecommendation["kind"], string> = {
+  moneyline: "moneyline",
+  spread: "spread",
+  total: "total",
+};
+
+export async function sportsBoardLedgerRows(board: SportsBoard, dataGeneratedAt: string | null): Promise<NewPrediction[]> {
+  const modelVersion = sportsModelVersion(board.sport, dataGeneratedAt);
+  const topIds = new Set(board.topPicks.map((p) => p.id));
+  const rows: Omit<NewPrediction, "fingerprint">[] = [];
+  for (const g of board.games) {
+    if (g.status.state !== "pre") continue;
+    for (const pick of g.picks) {
+      if (!topIds.has(pick.id) && !pick.marketBacked) continue;
+      const key = sportsSelectionKey(g, pick);
+      if (!key) continue;
+      const odds = pick.odds !== null && pick.odds > 1 ? pick.odds : null;
+      rows.push({
+        predictedAt: board.generatedAt,
+        sport: board.sport,
+        league: g.league || board.league,
+        matchId: g.id,
+        matchDate: g.date,
+        homeTeam: g.home?.name ?? g.name,
+        awayTeam: g.away?.name ?? "",
+        marketGroup: SPORTS_MARKET_GROUP[pick.kind],
+        selectionKey: key,
+        selectionLabel: pick.selection,
+        line: pick.line,
+        playerId: null,
+        stat: null,
+        side: null,
+        verdict: topIds.has(pick.id) ? "green" : "lean",
+        rawProb: pick.modelProb,
+        calibratedProb: null,
+        modelVersion,
+        ruleVersion: RULES_VERSION,
+        ratingsThrough: null,
+        dataGeneratedAt,
+        boardFetchedAt: board.generatedAt,
+        oddsDecimal: odds,
+        oddsImplied: odds !== null ? 1 / odds : null,
+        oddsAmerican: null,
+        oddsProvider: g.market?.provider ?? null,
+        closingOddsDecimal: null,
+        closingOddsImplied: null,
+      });
+    }
+  }
+  return withFingerprints(rows);
 }
 
 /** The numeric line a football selection is priced against, when it has one. */
@@ -303,6 +402,8 @@ export async function basketballLedgerRows(board: BasketballBoard, dataGenerated
 
 export interface MatchResult {
   sport: Sport;
+  /** Total games played (tennis totals settle on this instead of the set score). */
+  totalGames?: number | null;
   matchId: string;
   homeScore: number;
   awayScore: number;
@@ -495,11 +596,29 @@ function gradeProp(
   return { outcome, actualValue: value, detail: `${value} vs line ${p.line}${suffix}` };
 }
 
+function gradeSportsMarket(key: string, line: number | null, r: MatchResult): Grade | null {
+  const hs = r.homeScore, as = r.awayScore;
+  const detail = `${hs}-${as}`;
+  if (key === "ml_home") return { outcome: win(hs > as), actualValue: hs - as, detail };
+  if (key === "ml_away") return { outcome: win(as > hs), actualValue: hs - as, detail };
+  if ((key === "spread_home" || key === "spread_away") && line !== null) {
+    const diff = key === "spread_home" ? hs - as : as - hs;
+    return { outcome: settleLine(diff, line), actualValue: diff + line, detail };
+  }
+  if ((key === "total_over" || key === "total_under") && line !== null) {
+    const tot = r.sport === "tennis" && r.totalGames !== undefined && r.totalGames !== null ? r.totalGames : hs + as;
+    const outcome = settleOverUnder(tot, line, key === "total_over" ? "over" : "under");
+    const label = outcomeLabel(outcome);
+    return { outcome, actualValue: tot, detail: label === "win" || label === "loss" ? detail : `${detail} (${label})` };
+  }
+  return null;
+}
+
 /** Grade one stored prediction against a finished match. Returns null when the data is not enough. */
 export function gradePrediction(p: Pick<Prediction, "sport" | "selectionKey" | "line" | "playerId" | "stat" | "side"> & { selectionLabel?: string | null }, r: MatchResult): Grade | null {
   if (p.sport === "football") return gradeFootballMarket(p.selectionKey, r);
-  if (p.playerId) return gradeProp(p, r);
-  return gradeBasketballMarket(p.selectionKey, p.line, r);
+  if (p.sport === "basketball") return p.playerId ? gradeProp(p, r) : gradeBasketballMarket(p.selectionKey, p.line, r);
+  return p.playerId ? gradeProp(p, r) : gradeSportsMarket(p.selectionKey, p.line, r);
 }
 
 /** Apply finished results to unsettled ledger rows. Settled rows are never re-graded. */

@@ -1,6 +1,6 @@
 import type { RefreshStatus } from "../refresh";
 
-export type LeagueKey = "mlb" | "nhl" | "nfl" | "tennis";
+export type LeagueKey = "mlb" | "tennis";
 
 export interface SportsTeam {
   id: string;

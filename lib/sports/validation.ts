@@ -1,7 +1,5 @@
 import { eventStatus, parseCompetitors } from "../espn";
 import { predictBaseball, type BaseballRating } from "./baseball";
-import { predictHockey } from "./hockey";
-import { predictNfl } from "./nfl";
 import type { TeamRate } from "./standings";
 import { formatFromCompetition, predictTennis, type RankedPlayer } from "./tennis";
 
@@ -253,42 +251,6 @@ export function backtestMlb(games: CompletedTeamGame[], ratings: Map<string, Bas
       continue;
     }
     const forecast = predictBaseball({ homeRating, awayRating, seed: `bt:${g.id}` });
-    winPreds.push({ prob: forecast.model.homeWinProb, outcome: g.homeScore > g.awayScore ? 1 : 0 });
-    totalPreds.push({ predicted: forecast.model.fairTotal, actual: g.homeScore + g.awayScore });
-  }
-  return buildTeamResult(winPreds, totalPreds, skipped);
-}
-
-export function backtestNhl(games: CompletedTeamGame[], ratings: Map<string, TeamRate>): TeamBacktestResult {
-  let skipped = 0;
-  const winPreds: BinaryPrediction[] = [];
-  const totalPreds: RegressionPrediction[] = [];
-  for (const g of games) {
-    const homeRating = ratings.get(g.homeId) ?? null;
-    const awayRating = ratings.get(g.awayId) ?? null;
-    if (!homeRating || !awayRating) {
-      skipped++;
-      continue;
-    }
-    const forecast = predictHockey({ homeRating, awayRating, seed: `bt:${g.id}` });
-    winPreds.push({ prob: forecast.model.homeWinProb, outcome: g.homeScore > g.awayScore ? 1 : 0 });
-    totalPreds.push({ predicted: forecast.model.fairTotal, actual: g.homeScore + g.awayScore });
-  }
-  return buildTeamResult(winPreds, totalPreds, skipped);
-}
-
-export function backtestNfl(games: CompletedTeamGame[], ratings: Map<string, TeamRate>): TeamBacktestResult {
-  let skipped = 0;
-  const winPreds: BinaryPrediction[] = [];
-  const totalPreds: RegressionPrediction[] = [];
-  for (const g of games) {
-    const homeRating = ratings.get(g.homeId) ?? null;
-    const awayRating = ratings.get(g.awayId) ?? null;
-    if (!homeRating || !awayRating) {
-      skipped++;
-      continue;
-    }
-    const forecast = predictNfl({ homeRating, awayRating, seed: `bt:${g.id}` });
     winPreds.push({ prob: forecast.model.homeWinProb, outcome: g.homeScore > g.awayScore ? 1 : 0 });
     totalPreds.push({ predicted: forecast.model.fairTotal, actual: g.homeScore + g.awayScore });
   }

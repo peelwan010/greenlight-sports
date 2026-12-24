@@ -84,6 +84,45 @@ describe("overview picks persistence", () => {
     expect(stored[0].modelProb).toBe(0.58);
   });
 
+  it("publishes MLB and tennis picks from the overview with their sports boards", () => {
+    const now = new Date("2026-12-21T12:00:00Z");
+    const baseOpp = overview.opportunities[0];
+    const sportsOverview = {
+      ...overview,
+      opportunities: [
+        { ...baseOpp, id: "sp:g1:ml_home", sport: "mlb", league: "MLB", match: "Yankees vs Red Sox", market: "Moneyline", selection: "Yankees to win" },
+        { ...baseOpp, id: "sp:t1:total_over", sport: "tennis", league: "Tennis · ATP", match: "Player A vs Player B", market: "Total", selection: "Over 21.5" },
+      ],
+    } as any;
+    const sports = [
+      {
+        sport: "mlb", league: "MLB", generatedAt: "2026-12-21T11:00:00Z",
+        games: [{
+          id: "g1", league: "MLB", date: "2026-12-22T15:00:00Z", name: "Yankees vs Red Sox",
+          home: { name: "Yankees" }, away: { name: "Red Sox" },
+          picks: [{ id: "p1", kind: "moneyline", selection: "Yankees to win", line: null, odds: 1.9, modelProb: 0.6, marketProb: 0.52, marketBacked: true }],
+        }],
+      },
+      {
+        sport: "tennis", league: "Tennis · ATP", generatedAt: "2026-12-21T11:00:00Z",
+        games: [{
+          id: "t1", league: "Tennis · ATP", date: "2026-12-22T15:00:00Z", name: "Player A vs Player B",
+          home: { name: "Player A" }, away: { name: "Player B" },
+          picks: [{ id: "p2", kind: "total", selection: "Over 21.5", line: 21.5, odds: 1.9, modelProb: 0.55, marketProb: 0.5, marketBacked: true }],
+        }],
+      },
+    ] as any;
+    const drafts = overviewPickDrafts({ overview: sportsOverview, football: null, basketball: null, sports, now });
+    expect(drafts).toHaveLength(2);
+    const mlb = drafts.find((d) => d.sport === "mlb")!;
+    expect(mlb.matchId).toBe("g1");
+    expect(mlb.selectionKey).toBe("ml_home");
+    const tennis = drafts.find((d) => d.sport === "tennis")!;
+    expect(tennis.matchId).toBe("t1");
+    expect(tennis.selectionKey).toBe("total_over");
+    expect(tennis.line).toBe(21.5);
+  });
+
   it("summarizes wins, losses, pushes and flat-stake ROI", () => {
     const base = { oddsDecimal: 2.0 } as OverviewPick;
     const summary = summarizeOverviewPicks([

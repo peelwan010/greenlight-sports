@@ -199,17 +199,21 @@ export function eloBucket(diff: number): string {
   return `${side}_${tier}`;
 }
 
+function dixonColesWeight(i: number, j: number, lh: number, la: number, rho: number): number {
+  if (i === 0 && j === 0) return Math.max(0, 1 - lh * la * rho);
+  if (i === 0 && j === 1) return Math.max(0, 1 + lh * rho);
+  if (i === 1 && j === 0) return Math.max(0, 1 + la * rho);
+  if (i === 1 && j === 1) return Math.max(0, 1 - rho);
+  return 1;
+}
+
 function scoreMatrix(lh: number, la: number, rho: number, maxG = 8): number[][] {
   const mat: number[][] = [];
   let sum = 0;
   for (let i = 0; i <= maxG; i++) {
     mat.push([]);
     for (let j = 0; j <= maxG; j++) {
-      let p = poissonPmf(i, lh) * poissonPmf(j, la);
-      if (i === 0 && j === 0) p *= Math.max(0, 1 - lh * la * rho);
-      else if (i === 0 && j === 1) p *= Math.max(0, 1 + lh * rho);
-      else if (i === 1 && j === 0) p *= Math.max(0, 1 + la * rho);
-      else if (i === 1 && j === 1) p *= Math.max(0, 1 - rho);
+      const p = poissonPmf(i, lh) * poissonPmf(j, la) * dixonColesWeight(i, j, lh, la, rho);
       mat[i][j] = p;
       sum += p;
     }
@@ -309,13 +313,13 @@ export function rawMarkets(lh: number, la: number, rho: number) {
   const htft: Record<string, number> = {};
   for (const k of ["H", "D", "A"]) for (const v of ["H", "D", "A"]) htft[`htft_${k}_${v}`] = 0;
   for (let i = 0; i <= 5; i++) for (let j = 0; j <= 5; j++) {
-    const p1 = poissonPmf(i, lh1) * poissonPmf(j, la1);
+    const p1 = poissonPmf(i, lh1) * poissonPmf(j, la1) * dixonColesWeight(i, j, lh1, la1, rho);
     if (i + j >= 1) htO05 += p1;
     if (i + j >= 2) htO15 += p1;
     const htr = i > j ? "H" : i === j ? "D" : "A";
     if (htr === "H") htHome += p1; else if (htr === "D") htDraw += p1; else htAway += p1;
     for (let k = 0; k <= 6; k++) for (let l = 0; l <= 6; l++) {
-      const p2 = poissonPmf(k, lh2) * poissonPmf(l, la2);
+      const p2 = poissonPmf(k, lh2) * poissonPmf(l, la2) * dixonColesWeight(k, l, lh2, la2, rho);
       const fi = i + k, fj = j + l;
       const ftr = fi > fj ? "H" : fi === fj ? "D" : "A";
       htft[`htft_${htr}_${ftr}`] += p1 * p2;
@@ -718,7 +722,8 @@ export function footballAvailabilityImpact(intel: TeamIntel): { attackDrop: numb
 export function restPenalty(intel: TeamIntel): number {
   let drop = 0;
   if (intel.restDays !== null) {
-    if (intel.restDays <= 2) drop += 0.02;
+    if (intel.restDays === 0) drop += 0.035;
+    else if (intel.restDays <= 2) drop += 0.02;
     else if (intel.restDays === 3) drop += 0.01;
   }
   if (intel.congestion === "very_busy") drop += 0.02;

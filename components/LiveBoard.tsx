@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { RefreshCw, ChevronDown, ChevronUp, Radio, ShieldCheck, AlertTriangle } from "lucide-react";
-import type { LiveBoard, LiveBasketballGame, LiveFootballMatch } from "@/lib/live";
+import type { LiveBoard, LiveBasketballGame, LiveFootballMatch, LiveMlbGame, LiveTennisMatch } from "@/lib/live";
 import type { PlayerProjection } from "@/lib/live-player-projections";
 import { formatTimeIST } from "@/lib/format";
 import { fetchBoard } from "@/lib/fetch-board";
@@ -11,7 +11,7 @@ import BoardPending from "./BoardPending";
 const LIVE_POLL_MS = 2_500;
 const LIVE_MEMO_MS = 0;
 
-type SportFilter = "all" | "football" | "basketball";
+type SportFilter = "all" | "football" | "basketball" | "mlb" | "tennis";
 
 function pctStr(x: number, d = 0): string {
   return `${(x * 100).toFixed(d)}%`;
@@ -351,8 +351,12 @@ function FootballCard({ m, history }: { m: LiveFootballMatch; history: { p: numb
   );
 }
 
-function PropCell({ label, proj, line, over, interval }: { label: string; proj: number; line: number; over: number; interval: [number, number] }) {
+function PropCell({ label, proj, line, over, interval, floor, ceiling, source, fairLine }: {
+  label: string; proj: number; line: number; over: number; interval: [number, number];
+  floor: number; ceiling: number; source?: "bookmaker" | "model"; fairLine?: number;
+}) {
   const strong = over >= 0.65 || over <= 0.35;
+  const isBook = source === "bookmaker";
   return (
     <div className="rounded-[4px] border border-white/[0.07] bg-black/20 p-2">
       <div className="flex items-center justify-between text-[10px] uppercase tracking-wide text-[var(--faint)]">
@@ -360,8 +364,14 @@ function PropCell({ label, proj, line, over, interval }: { label: string; proj: 
         <span className="text-[var(--faint)]">80%: {interval[0].toFixed(0)}–{interval[1].toFixed(0)}</span>
       </div>
       <div className="mono mt-1 text-[18px] font-extrabold leading-none text-[var(--heading)]">{proj.toFixed(1)}</div>
+      <div className="mt-1 text-[10px] text-[var(--faint)]">
+        Min <span className="mono text-[var(--ink)]">{floor.toFixed(0)}</span> · Max <span className="mono text-[var(--ink)]">{ceiling.toFixed(0)}</span>
+      </div>
       <div className="mt-1.5 flex items-center justify-between text-[10.5px]">
-        <span className="text-[var(--muted)]">Line {line}</span>
+        <span className={isBook ? "text-[var(--accent)]" : "text-[var(--muted)]"}>
+          {isBook ? "Book" : "Fair"} line {line}
+          {isBook && fairLine !== undefined ? ` · fair ${fairLine}` : ""}
+        </span>
         <span className={over >= 0.5 ? (strong ? "font-semibold text-[var(--accent)]" : "text-[var(--ink)]") : strong ? "font-semibold text-[var(--red)]" : "text-[var(--ink)]"}>
           O {pctStr(over)} · U {pctStr(1 - over)}
         </span>
@@ -393,14 +403,14 @@ function PlayerRow({ pl }: { pl: PlayerProjection }) {
         </button>
       </div>
       <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-        <PropCell label="Points" proj={pl.projection.pts} line={pl.lines.pts.line} over={pl.lines.pts.over} interval={pl.interval80.pts} />
-        <PropCell label="Rebounds" proj={pl.projection.reb} line={pl.lines.reb.line} over={pl.lines.reb.over} interval={pl.interval80.reb} />
-        <PropCell label="Assists" proj={pl.projection.ast} line={pl.lines.ast.line} over={pl.lines.ast.over} interval={pl.interval80.ast} />
-        <PropCell label="Pts+Reb+Ast" proj={pl.projection.pra} line={pl.lines.pra.line} over={pl.lines.pra.over} interval={pl.interval80.pra} />
+        <PropCell label="Points" proj={pl.projection.pts} line={pl.lines.pts.line} over={pl.lines.pts.over} interval={pl.interval80.pts} floor={pl.floor.pts} ceiling={pl.ceiling.pts} source={pl.lines.pts.source} fairLine={pl.lines.pts.fairLine} />
+        <PropCell label="Rebounds" proj={pl.projection.reb} line={pl.lines.reb.line} over={pl.lines.reb.over} interval={pl.interval80.reb} floor={pl.floor.reb} ceiling={pl.ceiling.reb} source={pl.lines.reb.source} fairLine={pl.lines.reb.fairLine} />
+        <PropCell label="Assists" proj={pl.projection.ast} line={pl.lines.ast.line} over={pl.lines.ast.over} interval={pl.interval80.ast} floor={pl.floor.ast} ceiling={pl.ceiling.ast} source={pl.lines.ast.source} fairLine={pl.lines.ast.fairLine} />
+        <PropCell label="Pts+Reb+Ast" proj={pl.projection.pra} line={pl.lines.pra.line} over={pl.lines.pra.over} interval={pl.interval80.pra} floor={pl.floor.pra} ceiling={pl.ceiling.pra} source={pl.lines.pra.source} fairLine={pl.lines.pra.fairLine} />
       </div>
       {open && (
         <ul className="mt-2 space-y-1 rounded-[4px] border border-white/[0.06] bg-black/20 p-2 text-[10.5px] leading-relaxed text-[var(--muted)]">
-          {pl.adjustments.map((a, i) => (
+          {[...(pl.gameFlow ?? []), ...pl.adjustments].map((a, i) => (
             <li key={i}>• {a}</li>
           ))}
         </ul>
@@ -519,7 +529,7 @@ function BasketballCard({ g, history }: { g: LiveBasketballGame; history: { p: n
             <MomentumBar home={p.momentum.home} away={p.momentum.away} label={p.momentum.label} score={p.momentum.score} />
             <p className="mt-1.5 text-[10.5px] text-[var(--faint)]">{p.momentum.runText}</p>
             {hasStats ? (
-              <div className="mt-3 grid grid-cols-2 gap-x-4">
+              <div className="mt-3 grid grid-cols-1 gap-x-5 gap-y-1 sm:grid-cols-2">
                 <StatRow label="FG%" home={p.efficiency.homeFgPct * 100} away={p.efficiency.awayFgPct * 100} fmt={(v) => `${v.toFixed(1)}%`} />
                 <StatRow label="3P%" home={p.efficiency.home3Pct * 100} away={p.efficiency.away3Pct * 100} fmt={(v) => `${v.toFixed(1)}%`} />
                 <StatRow label="Points per play" home={p.efficiency.homePpp} away={p.efficiency.awayPpp} fmt={(v) => v.toFixed(2)} />
@@ -589,6 +599,287 @@ function BasketballCard({ g, history }: { g: LiveBasketballGame; history: { p: n
   );
 }
 
+function MlbCard({ m, history }: { m: LiveMlbGame; history: { p: number }[] }) {
+  const s = m.situation;
+  const bases = [s.bases.first ? "1B" : "", s.bases.second ? "2B" : "", s.bases.third ? "3B" : ""].filter(Boolean);
+  const delta = m.homeProb - m.preHome;
+  const hasStats = Object.keys(m.homeStats).length > 0 && Object.keys(m.awayStats).length > 0;
+  const hitters = m.players.filter((p) => p.statLine && !/\bIP\b/.test(p.statLine));
+  const pitchers = m.players.filter((p) => p.statLine && /\bIP\b/.test(p.statLine));
+  const plays = m.plays.slice(-6).reverse();
+  const halfLabel = `${s.half === "top" ? "Top" : "Bot"} ${m.period}`;
+  const hs = m.homeStats;
+  const as = m.awayStats;
+  return (
+    <article className="card overflow-hidden p-4 sm:p-5">
+      <ScoreHeader
+        home={m.home}
+        away={m.away}
+        clockLabel={`${m.clock || halfLabel} · ${m.leagueName}`}
+        progress={m.progress}
+        startLabel="1st"
+        endLabel="9th"
+        league={m.leagueShort}
+        sources={m.meta.sources}
+        updatedAt={m.meta.updatedAt}
+      />
+      <div className="mt-4 grid gap-4 lg:grid-cols-[1.05fr_1fr]">
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              { k: "home", label: m.home.short, prob: m.homeProb, pre: m.preHome, tone: "text-[var(--accent)]" },
+              { k: "away", label: m.away.short, prob: m.awayProb, pre: m.preAway, tone: "text-[var(--blue)]" },
+            ].map((x) => (
+              <div key={x.k} className="card-soft p-2.5">
+                <div className="truncate text-[10.5px] uppercase tracking-wide text-[var(--faint)]">{x.label}</div>
+                <div className={`mono mt-1 text-[22px] font-extrabold leading-none ${x.tone}`}>{pctStr(x.prob)}</div>
+                <div className="mt-1.5 flex items-center justify-between text-[10.5px] text-[var(--faint)]">
+                  <span>pre-match {pctStr(x.pre)}</span>
+                  <span className={x.prob - x.pre >= 0 ? "text-[var(--accent)]" : "text-[var(--red)]"}>
+                    {x.prob - x.pre >= 0 ? "▲" : "▼"} {(Math.abs(x.prob - x.pre) * 100).toFixed(0)}pp
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="card-soft p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Live win chance</span>
+              <Pill tone="blue">In-play model</Pill>
+            </div>
+            <Sparkline points={history} />
+            <div className="mt-1 text-[10.5px] text-[var(--faint)]">
+              Pre-match {m.home.short} {pctStr(m.preHome)} → now {pctStr(m.homeProb)} ({delta >= 0 ? "+" : ""}{(delta * 100).toFixed(0)}pp)
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <div className="card-soft p-2.5">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">At the plate</div>
+              <div className="mono mt-1 text-[13px] font-bold text-[var(--heading)]">{halfLabel} · {s.outs} out{s.outs === 1 ? "" : "s"}</div>
+              <div className="mt-0.5 text-[10.5px] text-[var(--faint)]">Bases: {bases.length ? bases.join(", ") : "empty"} · count {s.balls}-{s.strikes}</div>
+            </div>
+            <div className="card-soft p-2.5">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">Scores this half</div>
+              <div className="mono mt-1 text-[16px] font-bold text-[var(--heading)]">{pctStr(m.prediction.scoreThisHalfProb)}</div>
+              <div className="text-[10.5px] text-[var(--faint)]">from {s.outs} out{s.outs === 1 ? "" : "s"} and this base state</div>
+            </div>
+            <div className="card-soft p-2.5">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">Projected final</div>
+              <div className="mono mt-1 text-[16px] font-bold text-[var(--heading)]">{m.projectedHome.toFixed(1)}–{m.projectedAway.toFixed(1)}</div>
+              <div className="text-[10.5px] text-[var(--faint)]">Total {m.projectedTotal.toFixed(2)}</div>
+            </div>
+            <div className="card-soft p-2.5">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">Leverage per run</div>
+              <div className="mono mt-1 text-[16px] font-bold text-[var(--heading)]">±{(m.prediction.leverage * 100).toFixed(1)}pp</div>
+              <div className="text-[10.5px] text-[var(--faint)]">win-prob swing of the next run</div>
+            </div>
+            <div className="card-soft col-span-2 p-2.5">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">If the next run scores</div>
+              <div className="mt-1 flex flex-wrap justify-between gap-2 text-[11.5px]">
+                <span className="text-[var(--accent)]">{m.home.abbr} {pctStr(m.prediction.winProbIfHomeScoresNext)}</span>
+                <span className="text-[var(--blue)]">{m.away.abbr} {pctStr(m.prediction.winProbIfAwayScoresNext)}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <div className="card-soft p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Team stats</div>
+            <div className="mt-2 grid grid-cols-2 gap-x-4">
+              {hasStats ? (
+                <>
+                  <StatRow label="Hits" home={hs.hits ?? 0} away={as.hits ?? 0} />
+                  <StatRow label="Home runs" home={hs.homeRuns ?? 0} away={as.homeRuns ?? 0} />
+                  <StatRow label="Walks" home={hs.baseOnBalls ?? 0} away={as.baseOnBalls ?? 0} />
+                  <StatRow label="Strikeouts" home={hs.strikeOuts ?? 0} away={as.strikeOuts ?? 0} />
+                  <StatRow label="Errors" home={hs.errors ?? 0} away={as.errors ?? 0} />
+                </>
+              ) : (
+                <p className="col-span-2 text-[11px] text-[var(--faint)]">Team stats unavailable from current feed; the model uses score, inning, outs, base state and pre-match run ratings.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="card-soft p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Play by play</div>
+            {plays.length === 0 ? (
+              <p className="mt-2 text-[11px] text-[var(--faint)]">No plays yet.</p>
+            ) : (
+              <ul className="mt-2 space-y-1.5">
+                {plays.map((ev, i) => (
+                  <li key={`${ev.period}-${i}`} className={`flex items-start gap-2 text-[11px] leading-snug ${ev.scoring ? "text-[var(--heading)]" : "text-[var(--ink)]"}`}>
+                    <span className="mono w-6 shrink-0 text-right text-[var(--faint)]">{ev.period}</span>
+                    <span className="line-clamp-2">{ev.text}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {(hitters.length > 0 || pitchers.length > 0) && (
+            <details className="card-soft p-3">
+              <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Box score</summary>
+              <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                {[
+                  { side: "home" as const, label: m.home.short },
+                  { side: "away" as const, label: m.away.short },
+                ].map((group) => {
+                  const rows = m.players.filter((pl) => pl.side === group.side && pl.statLine);
+                  return (
+                    <div key={group.side}>
+                      <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">{group.label}</div>
+                      <ul className="mt-1 space-y-0.5">
+                        {rows.slice(0, 14).map((pl) => (
+                          <li key={pl.id} className="flex items-baseline justify-between gap-2 text-[11px]">
+                            <span className="truncate text-[var(--ink)]">{pl.name}</span>
+                            <span className="mono shrink-0 text-[var(--muted)]">{pl.statLine}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
+            </details>
+          )}
+        </div>
+      </div>
+
+      <details className="mt-3 rounded-[4px] border border-white/[0.07] bg-black/15 px-3 py-2">
+        <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+          Why the model says this · data coverage {pctStr(m.meta.completeness)}
+        </summary>
+        <ul className="mt-2 space-y-1 text-[11px] leading-relaxed text-[var(--muted)]">
+          {[m.note, ...m.prediction.drivers].map((line, i) => (
+            <li key={i}>• {line}</li>
+          ))}
+        </ul>
+      </details>
+    </article>
+  );
+}
+
+function TennisCard({ m, history }: { m: LiveTennisMatch; history: { p: number }[] }) {
+  const p = m.prediction;
+  const delta = m.homeProb - m.preHome;
+  const setIndex = m.home.score + m.away.score + 1;
+  const scoreChips = [...m.sets.map((s) => `${s.a}-${s.b}`), `${m.gamesA}-${m.gamesB}`];
+  const hasPoints = m.pointsA != null && m.pointsB != null;
+  return (
+    <article className="card overflow-hidden p-4 sm:p-5">
+      <ScoreHeader
+        home={m.home}
+        away={m.away}
+        clockLabel={`${m.clock || `Set ${setIndex}`} · ${m.leagueName}`}
+        progress={m.progress}
+        startLabel="Match start"
+        endLabel="Finish"
+        league={m.leagueShort}
+        sources={m.meta.sources}
+        updatedAt={m.meta.updatedAt}
+      />
+      <div className="mt-3 text-[11px] text-[var(--muted)]">
+        Sets: <span className="mono text-[var(--ink)]">{scoreChips.join(" · ")}</span> · in set {setIndex}
+        {hasPoints ? <span> at <span className="mono text-[var(--ink)]">{m.pointsA}-{m.pointsB}</span> points</span> : null}
+      </div>
+      <div className="mt-4 grid gap-4 lg:grid-cols-[1.05fr_1fr]">
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              { k: "home", label: m.home.short, prob: m.homeProb, pre: m.preHome, tone: "text-[var(--accent)]" },
+              { k: "away", label: m.away.short, prob: m.awayProb, pre: m.preAway, tone: "text-[var(--blue)]" },
+            ].map((x) => (
+              <div key={x.k} className="card-soft p-2.5">
+                <div className="truncate text-[10.5px] uppercase tracking-wide text-[var(--faint)]">{x.label}</div>
+                <div className={`mono mt-1 text-[22px] font-extrabold leading-none ${x.tone}`}>{pctStr(x.prob)}</div>
+                <div className="mt-1.5 flex items-center justify-between text-[10.5px] text-[var(--faint)]">
+                  <span>pre-match {pctStr(x.pre)}</span>
+                  <span className={x.prob - x.pre >= 0 ? "text-[var(--accent)]" : "text-[var(--red)]"}>
+                    {x.prob - x.pre >= 0 ? "▲" : "▼"} {(Math.abs(x.prob - x.pre) * 100).toFixed(0)}pp
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="card-soft p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Live win chance</span>
+              <Pill tone="blue">Serve Markov chain</Pill>
+            </div>
+            <Sparkline points={history} />
+            <div className="mt-1 text-[10.5px] text-[var(--faint)]">
+              Pre-match {m.home.short} {pctStr(m.preHome)} → now {pctStr(m.homeProb)} ({delta >= 0 ? "+" : ""}{(delta * 100).toFixed(0)}pp)
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <div className="card-soft p-2.5">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">Current set</div>
+              <div className="mono mt-1 text-[16px] font-bold text-[var(--heading)]">{m.gamesA}–{m.gamesB}</div>
+              <div className="text-[10.5px] text-[var(--faint)]">set {setIndex}; holds {pctStr(p.holdA)} vs {pctStr(p.holdB)}</div>
+            </div>
+            <div className="card-soft p-2.5">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">Set win chance</div>
+              <div className="mono mt-1 text-[16px] font-bold text-[var(--heading)]">{pctStr(p.setWinHome)}</div>
+              <div className="text-[10.5px] text-[var(--faint)]">{m.home.short} to take this set</div>
+            </div>
+            <div className="card-soft p-2.5">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">Projected final sets</div>
+              <div className="mono mt-1 text-[16px] font-bold text-[var(--heading)]">{p.projectedSetScore.a}–{p.projectedSetScore.b}</div>
+              <div className="text-[10.5px] text-[var(--faint)]">most likely scoreline</div>
+            </div>
+            <div className="card-soft col-span-2 p-2.5 sm:col-span-3">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">Projected total games</div>
+              <div className="mono mt-1 text-[16px] font-bold text-[var(--heading)]">{p.projectedTotalGames.toFixed(1)}</div>
+              <div className="text-[10.5px] text-[var(--faint)]">
+                {hasPoints ? `current game points ${m.pointsA}-${m.pointsB} are priced in` : "points in the current game are not published by the feed; the game is priced from pre-match serve holds"}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <div className="card-soft p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Serve model</div>
+            <div className="mt-2 grid grid-cols-2 gap-x-4">
+              <StatRow label="Hold rate" home={p.holdA} away={p.holdB} fmt={(v) => `${(v * 100).toFixed(1)}%`} />
+              <StatRow label="Points on serve" home={p.pointServeA} away={p.pointServeB} fmt={(v) => `${(v * 100).toFixed(1)}%`} />
+              <StatRow label="Sets won" home={m.home.score} away={m.away.score} />
+              <StatRow label="Games this set" home={m.gamesA} away={m.gamesB} />
+            </div>
+          </div>
+          <div className="card-soft p-3">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">Set by set</div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {scoreChips.map((chip, i) => (
+                <span key={`${chip}-${i}`} className={`rounded-[4px] border px-1.5 py-0.5 text-[11px] ${i === scoreChips.length - 1 ? "border-[var(--accent)]/40 bg-[var(--accent)]/10 text-[var(--heading)]" : "border-white/10 bg-white/[0.04] text-[var(--ink)]"}`}>
+                  <span className="mono font-semibold">{chip}</span>
+                  <span className="ml-1 text-[var(--faint)]">{i === scoreChips.length - 1 ? "live" : `set ${i + 1}`}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <details className="mt-3 rounded-[4px] border border-white/[0.07] bg-black/15 px-3 py-2">
+        <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
+          Why the model says this · data coverage {pctStr(m.meta.completeness)}
+        </summary>
+        <ul className="mt-2 space-y-1 text-[11px] leading-relaxed text-[var(--muted)]">
+          {[m.note, ...p.drivers].map((line, i) => (
+            <li key={i}>• {line}</li>
+          ))}
+        </ul>
+      </details>
+    </article>
+  );
+}
+
 export default function LiveBoardClient({ initial = null }: { initial?: LiveBoard | null }) {
   const [board, setBoard] = useState<LiveBoard | null>(initial);
   const [filter, setFilter] = useState<SportFilter>("all");
@@ -604,6 +895,8 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
     const seed: Record<string, { p: number }[]> = {};
     for (const m of initial?.football ?? []) seed[m.id] = [{ p: m.homeProb }];
     for (const g of initial?.basketball ?? []) seed[g.id] = [{ p: g.homeProb }];
+    for (const g of initial?.mlb ?? []) seed[g.id] = [{ p: g.homeProb }];
+    for (const m of initial?.tennis ?? []) seed[m.id] = [{ p: m.homeProb }];
     return seed;
   });
   const appendHistory = useCallback((next: LiveBoard) => {
@@ -611,6 +904,8 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
       const out: Record<string, { p: number }[]> = { ...prev };
       for (const m of next.football) out[m.id] = [...(out[m.id] ?? []), { p: m.homeProb }].slice(-40);
       for (const g of next.basketball) out[g.id] = [...(out[g.id] ?? []), { p: g.homeProb }].slice(-40);
+      for (const g of next.mlb ?? []) out[g.id] = [...(out[g.id] ?? []), { p: g.homeProb }].slice(-40);
+      for (const m of next.tennis ?? []) out[m.id] = [...(out[m.id] ?? []), { p: m.homeProb }].slice(-40);
       return out;
     });
   }, []);
@@ -691,7 +986,9 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
 
   const football = filter === "all" || filter === "football" ? board.football : [];
   const basketball = filter === "all" || filter === "basketball" ? board.basketball : [];
-  const totalLive = board.football.length + board.basketball.length;
+  const mlb = filter === "all" || filter === "mlb" ? board.mlb ?? [] : [];
+  const tennis = filter === "all" || filter === "tennis" ? board.tennis ?? [] : [];
+  const totalLive = board.football.length + board.basketball.length + (board.mlb?.length ?? 0) + (board.tennis?.length ?? 0);
   const okProviders = board.providers.filter((p) => p.ok);
 
   return (
@@ -701,19 +998,19 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         <div>
           <div className="flex items-center gap-2">
             <Radio size={16} className="text-[var(--live)]" aria-hidden="true" />
-            <h1 className="text-[24px] font-extrabold tracking-tight text-[var(--heading)] sm:text-[30px]">Live matches</h1>
+            <h1 className="text-[30px] leading-[1.05] text-[var(--heading)] sm:text-[40px]">Live matches</h1>
             <Pill tone="live">
               <span className="live-dot inline-block h-1.5 w-1.5 rounded-full bg-[var(--live)]" aria-hidden="true" />
               {totalLive} LIVE
             </Pill>
           </div>
           <p className="mt-1 max-w-[680px] text-[12px] leading-relaxed text-[var(--muted)]">
-            Live win chances for football and basketball, updated as the score and clock change, plus player projections that adjust while the game is being played.
+            Live win chances for football, basketball, MLB and tennis, updated as the score and clock change, plus player projections that adjust while the game is being played.
           </p>
         </div>
         <div className="flex flex-col items-end gap-1">
           <button type="button" onClick={onManualRefresh} disabled={pending} className="btn btn-primary !px-3 !py-1.5 text-[12px]">
-            <RefreshCw size={13} className={pending ? "animate-spin" : ""} aria-hidden="true" />
+            <RefreshCw size={13} className={pending ? "motion-safe:animate-spin" : ""} aria-hidden="true" />
             {pending ? "Refreshing" : "Refresh now"}
           </button>
           <span className="text-[10.5px] text-[var(--faint)]">
@@ -739,21 +1036,29 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-1.5">
-        {(["all", "football", "basketball"] as SportFilter[]).map((f) => (
+        {(
+          [
+            { key: "all", label: `All (${totalLive})` },
+            { key: "football", label: `Football (${board.football.length})` },
+            { key: "basketball", label: `Basketball (${board.basketball.length})` },
+            { key: "mlb", label: `MLB (${(board.mlb ?? []).length})` },
+            { key: "tennis", label: `Tennis (${(board.tennis ?? []).length})` },
+          ] as { key: SportFilter; label: string }[]
+        ).map(({ key, label }) => (
           <button
-            key={f}
+            key={key}
             type="button"
-            onClick={() => setFilter(f)}
-            className={`chip ${filter === f ? "chip-active" : ""}`}
-            aria-pressed={filter === f}
+            onClick={() => setFilter(key)}
+            className={`chip ${filter === key ? "chip-active" : ""}`}
+            aria-pressed={filter === key}
           >
-            {f === "all" ? `All (${totalLive})` : f === "football" ? `Football (${board.football.length})` : `Basketball (${board.basketball.length})`}
+            {label}
           </button>
         ))}
       </div>
 
       {error && (
-        <p className="mt-3 rounded-[4px] border border-[var(--red)]/30 bg-[var(--red)]/10 px-3 py-2 text-[12px] text-[var(--red)]">
+        <p role="alert" className="mt-3 rounded-[4px] border border-[var(--red)]/30 bg-[var(--red)]/10 px-3 py-2 text-[12px] text-[var(--red)]">
           Refresh failed ({error}); showing the last good snapshot.
         </p>
       )}
@@ -791,10 +1096,10 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         )}
       </div>
 
-      {filter !== "basketball" && (
+      {(filter === "all" || filter === "football") && (
         <section className="mt-5" aria-label="Live football">
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-[13px] font-bold uppercase tracking-[0.14em] text-[var(--muted)]">Football live</h2>
+            <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-[var(--gold)]">Football live</h2>
             <span className="text-[10.5px] text-[var(--faint)]">{football.length} match{football.length === 1 ? "" : "es"}</span>
           </div>
           {football.length === 0 ? (
@@ -809,10 +1114,10 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         </section>
       )}
 
-      {filter !== "football" && (
+      {(filter === "all" || filter === "basketball") && (
         <section className="mt-6" aria-label="Live basketball">
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-[13px] font-bold uppercase tracking-[0.14em] text-[var(--muted)]">Basketball live</h2>
+            <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-[var(--gold)]">Basketball live</h2>
             <span className="text-[10.5px] text-[var(--faint)]">{basketball.length} game{basketball.length === 1 ? "" : "s"}</span>
           </div>
           {basketball.length === 0 ? (
@@ -827,8 +1132,44 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         </section>
       )}
 
+      {(filter === "all" || filter === "mlb") && (
+        <section className="mt-6" aria-label="Live MLB">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-[var(--gold)]">MLB live</h2>
+            <span className="text-[10.5px] text-[var(--faint)]">{mlb.length} game{mlb.length === 1 ? "" : "s"}</span>
+          </div>
+          {mlb.length === 0 ? (
+            <p className="card-soft p-4 text-[12px] text-[var(--faint)]">No MLB games live right now. In-progress games appear here with the in-play win model, box score and play-by-play.</p>
+          ) : (
+            <div className="space-y-4">
+              {mlb.map((g) => (
+                <MlbCard key={g.id} m={g} history={history[g.id] ?? [{ p: g.homeProb }]} />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {(filter === "all" || filter === "tennis") && (
+        <section className="mt-6" aria-label="Live tennis">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-[var(--gold)]">Tennis live</h2>
+            <span className="text-[10.5px] text-[var(--faint)]">{tennis.length} match{tennis.length === 1 ? "" : "es"}</span>
+          </div>
+          {tennis.length === 0 ? (
+            <p className="card-soft p-4 text-[12px] text-[var(--faint)]">No ATP or WTA matches live right now. In-progress matches appear here with live set-by-set win probabilities.</p>
+          ) : (
+            <div className="space-y-4">
+              {tennis.map((m) => (
+                <TennisCard key={m.id} m={m} history={history[m.id] ?? [{ p: m.homeProb }]} />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       <p className="mt-6 text-[10.5px] leading-relaxed text-[var(--faint)]">
-        Live data: {okProviders.length ? okProviders.map((p) => `${p.name} (${p.sport})`).join(", ") : "no data source reachable"}. The win chances are estimates, not guarantees; player over/under marks are our own half-point lines unless your bookmaker shows the same number.
+        Live data: {okProviders.length ? okProviders.map((p) => `${p.name} (${p.sport})`).join(", ") : "no data source reachable"}. The win chances are estimates, not guarantees. Player props show the real closing book line when captured before tip; otherwise the mark is our model fair line and labelled Fair line. MLB and tennis live cards use in-play state models (base-out run expectancy and a serve Markov chain) priced from the pre-match model; tennis serve order is assumed to alternate by set.
       </p>
     </main>
   );
