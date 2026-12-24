@@ -255,18 +255,33 @@ export async function expireStalePredictionsDetailed(
   }
   const stale = await countPendingPredictions(db, beforeIso);
   if (stale <= 0) return { changed: 0, requested: 0, limited: false };
-  const budget = await reserveD1WritesBudget(db, stale, { live: false, catchUp: opts.catchUp === true });
+  let budget = await reserveD1WritesBudget(db, stale, { live: false, catchUp: opts.catchUp === true });
+  let targets = stale;
   if (!budget.allowed) {
-    console.warn(`stale prediction expiry paused by daily D1 budget with ${stale} rows waiting`);
-    return { changed: 0, requested: stale, limited: true };
+    const room = budget.available;
+    if (room <= 0) {
+      console.warn(`stale prediction expiry paused by daily D1 budget with ${stale} rows waiting`);
+      return { changed: 0, requested: stale, limited: true };
+    }
+    targets = Math.min(stale, room);
+    budget = await reserveD1WritesBudget(db, targets, { live: false, catchUp: opts.catchUp === true });
+    if (!budget.allowed) {
+      console.warn(`stale prediction expiry paused by daily D1 budget with ${stale} rows waiting`);
+      return { changed: 0, requested: stale, limited: true };
+    }
   }
   const res = await db.prepare(
     `UPDATE predictions SET settled_at = ?, outcome = NULL, actual_value = NULL, settlement_detail = ?, settlement_source = 'expired'
-     WHERE settled_at IS NULL AND match_date < ?`,
-  ).bind(nowIso, "expired: no result found within 3 days", beforeIso).run();
+     WHERE prediction_id IN (
+       SELECT prediction_id FROM predictions WHERE settled_at IS NULL AND match_date < ?
+       ORDER BY match_date, prediction_id LIMIT ?
+     )`,
+  ).bind(nowIso, "expired: no result found within 3 days", beforeIso, targets).run();
   const changed = res?.meta?.changes ?? 0;
-  if (changed < stale) await refundD1WritesBudget(db, stale - changed, { live: false });
-  return { changed, requested: stale, limited: false };
+  if (changed < targets) await refundD1WritesBudget(db, targets - changed, { live: false });
+  const limited = targets < stale;
+  if (limited) console.warn(`stale prediction expiry paused by daily D1 budget after ${changed} of ${stale} rows`);
+  return { changed, requested: stale, limited };
 }
 
 export async function expireStalePredictions(db: D1Like | null, beforeIso: string, nowIso: string): Promise<number> {

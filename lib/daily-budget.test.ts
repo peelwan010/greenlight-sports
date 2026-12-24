@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { allocateDailyBudget, refundDailyBudget, reserveDailyBudget, type DailyBudgetPolicy } from "./daily-budget";
+import { allocateDailyBudget, catchUpRegularCap, refundDailyBudget, reserveDailyBudget, type DailyBudgetPolicy } from "./daily-budget";
 import { D1_DEFAULT_DAILY_WRITE_LIMIT, applyD1BudgetMigration, d1DailyWriteLimit, reserveD1WritesBudget, refundD1WritesBudget } from "./d1-budget";
 import type { D1Like } from "./ledger-store";
 
@@ -83,8 +83,13 @@ describe("daily budget", () => {
     const db = sqliteDb();
     const burst = await reserveDailyBudget(db, policy, { bucket: "regular", catchUp: true, cost: 150, nowMs: NOW });
     expect(burst).toMatchObject({ allowed: true, used: 150, regularUsed: 150, liveUsed: 0 });
+    expect(catchUpRegularCap(300)).toBe(210);
     const over = await reserveDailyBudget(db, policy, { bucket: "regular", catchUp: true, cost: 150, nowMs: NOW });
     expect(over).toMatchObject({ allowed: false, reason: "regular_pace", regularUsed: 150, liveUsed: 0 });
+    const remaining = await reserveDailyBudget(db, policy, { bucket: "regular", catchUp: true, cost: 60, nowMs: NOW });
+    expect(remaining.allowed).toBe(false);
+    const fits = await reserveDailyBudget(db, policy, { bucket: "regular", catchUp: true, cost: 56, nowMs: NOW });
+    expect(fits).toMatchObject({ allowed: true, regularUsed: 206 });
   });
 
   it("refunds rows a write did not actually change", async () => {

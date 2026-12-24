@@ -94,31 +94,79 @@ export function proplineQuotaScope(): "shared" | "process" {
 const NBA_GAME_MS = 3 * 60 * 60 * 1000;
 const SOCCER_GAME_MS = 165 * 60 * 1000;
 
-const SCHEDULE_BASE_MS = Date.UTC(2020, 0, 1);
-const SCHEDULE_UNIT_BITS = 24;
-const SCHEDULE_UNIT = 2 ** SCHEDULE_UNIT_BITS;
+const SCHEDULE_MINUTE_UNIT = 4096;
+const SCHEDULE_MERGE_GAP_MS = 30 * 60_000;
 
 function utcDay(nowMs: number): string {
   return new Date(nowMs).toISOString().slice(0, 10);
 }
 
-function encodeLiveSchedule(games: { start: number; end: number }[]): number {
-  if (!games.length) return 1;
-  const start = Math.min(...games.map((g) => g.start));
-  const end = Math.max(...games.map((g) => g.end));
-  const startMin = Math.max(0, Math.floor((start - SCHEDULE_BASE_MS) / 60_000));
-  const endMin = Math.max(0, Math.floor((end - SCHEDULE_BASE_MS) / 60_000));
-  return startMin * SCHEDULE_UNIT + endMin;
+function utcDayStart(day: string): number {
+  return Date.parse(`${day}T00:00:00.000Z`);
 }
 
-function decodeLiveSchedule(value: number): { start: number; end: number }[] | null {
+function mergedLiveWindows(games: { start: number; end: number }[]): { start: number; end: number }[] {
+  const sorted = games
+    .map((g) => ({ start: g.start, end: g.end }))
+    .sort((a, b) => a.start - b.start);
+  const windows: { start: number; end: number }[] = [];
+  for (const game of sorted) {
+    const last = windows[windows.length - 1];
+    if (last && game.start <= last.end + SCHEDULE_MERGE_GAP_MS) last.end = Math.max(last.end, game.end);
+    else windows.push(game);
+  }
+  while (windows.length > 2) {
+    let best = 0;
+    let bestGap = Infinity;
+    for (let i = 0; i < windows.length - 1; i++) {
+      const gap = windows[i + 1].start - windows[i].end;
+      if (gap < bestGap) {
+        bestGap = gap;
+        best = i;
+      }
+    }
+    windows.splice(best, 2, { start: windows[best].start, end: Math.max(windows[best].end, windows[best + 1].end) });
+  }
+  return windows;
+}
+
+function encodeLiveSchedule(games: { start: number; end: number }[], nowMs: number): number {
+  if (!games.length) return 1;
+  const day = utcDay(nowMs);
+  const dayStart = utcDayStart(day);
+  const dayEnd = dayStart + 86_400_000;
+  const offsets = mergedLiveWindows(games).map((g) => {
+    const start = Math.max(dayStart, Math.min(dayEnd, g.start));
+    const end = Math.max(dayStart, Math.min(dayEnd, g.end));
+    const startMin = Math.min(4095, Math.max(0, Math.floor((start - dayStart) / 60_000)));
+    const endMin = Math.min(4095, Math.max(0, Math.ceil((end - dayStart) / 60_000)));
+    return { startMin, endMin };
+  }).filter((w) => w.endMin > w.startMin);
+  if (!offsets.length) return 1;
+  const [first, second] = offsets;
+  const s1 = first.startMin;
+  const e1 = first.endMin;
+  const s2 = second?.startMin ?? 0;
+  const e2 = second?.endMin ?? 0;
+  return ((s1 * SCHEDULE_MINUTE_UNIT + e1) * SCHEDULE_MINUTE_UNIT + s2) * SCHEDULE_MINUTE_UNIT + e2;
+}
+
+function decodeLiveSchedule(value: number, day: string): { start: number; end: number }[] | null {
   if (value === 1) return [];
   if (!Number.isFinite(value) || value <= 1) return null;
-  const startMin = Math.floor(value / SCHEDULE_UNIT);
-  const endMin = value - startMin * SCHEDULE_UNIT;
-  const start = SCHEDULE_BASE_MS + startMin * 60_000;
-  const end = SCHEDULE_BASE_MS + endMin * 60_000;
-  return end > start ? [{ start, end }] : null;
+  let rest = Math.floor(value);
+  const e2 = rest % SCHEDULE_MINUTE_UNIT;
+  rest = Math.floor(rest / SCHEDULE_MINUTE_UNIT);
+  const s2 = rest % SCHEDULE_MINUTE_UNIT;
+  rest = Math.floor(rest / SCHEDULE_MINUTE_UNIT);
+  const e1 = rest % SCHEDULE_MINUTE_UNIT;
+  rest = Math.floor(rest / SCHEDULE_MINUTE_UNIT);
+  const s1 = rest;
+  const dayStart = utcDayStart(day);
+  const windows: { start: number; end: number }[] = [];
+  if (e1 > s1) windows.push({ start: dayStart + s1 * 60_000, end: dayStart + e1 * 60_000 });
+  if (e2 > s2) windows.push({ start: dayStart + s2 * 60_000, end: dayStart + e2 * 60_000 });
+  return windows.length ? windows : null;
 }
 
 function updateLiveSchedule(payload: unknown, nowMs: number, durationMs: number): void {
@@ -152,7 +200,7 @@ async function hydrateLiveSchedule(db: D1Like | null, nowMs: number): Promise<vo
     const row = await db.prepare(
       "SELECT live_until FROM provider_quota WHERE provider = ? AND day = ?",
     ).bind(PROPLINE_BUDGET.provider, day).first<{ live_until?: number }>();
-    const schedule = decodeLiveSchedule(Number(row?.live_until ?? 0));
+    const schedule = decodeLiveSchedule(Number(row?.live_until ?? 0), day);
     if (!schedule) return;
     liveGames = schedule.map((g) => ({ ...g, live: false }));
     liveScheduleKnown = true;
@@ -167,7 +215,7 @@ async function persistLiveSchedule(db: D1Like | null, nowMs: number): Promise<vo
   try {
     await db.prepare(
       "UPDATE provider_quota SET live_until = ? WHERE provider = ? AND day = ?",
-    ).bind(encodeLiveSchedule(liveGames), PROPLINE_BUDGET.provider, utcDay(nowMs)).run();
+    ).bind(encodeLiveSchedule(liveGames, nowMs), PROPLINE_BUDGET.provider, utcDay(nowMs)).run();
   } catch {
     // Schedule persistence is best-effort; quota accounting still works in memory.
   }

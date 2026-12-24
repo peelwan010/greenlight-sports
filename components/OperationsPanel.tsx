@@ -129,13 +129,19 @@ export default function OperationsPanel() {
 
   const rows: { n: number; title: string; detail: string; tone: Tone; action: React.ReactNode }[] = [];
   if (snapshot && health) {
-    const budgetTone: Tone = budget && snapshot.migrationReady ? "ok" : "error";
+    const writesPaused = Boolean(budget?.d1NewWritesPaused || budget?.d1BacklogPaused);
+    const budgetTone: Tone = budget && snapshot.migrationReady ? (writesPaused ? "warn" : "ok") : "error";
+    const pausedNote = budget?.d1NewWritesPaused
+      ? " New prediction writes are paused until 00:00 UTC."
+      : budget?.d1BacklogPaused
+        ? " Backlog settlement is paused until 00:00 UTC."
+        : "";
     rows.push({
       n: 1,
       title: "Daily budget split",
       detail:
         budget && snapshot.migrationReady
-          ? `PropLine ${budget.proplineUsed}/${budget.proplineLimit} · D1 ${budget.d1Used.toLocaleString()}/${budget.d1Limit.toLocaleString()} today.`
+          ? `PropLine ${budget.proplineUsed}/${budget.proplineLimit} · D1 ${budget.d1Used.toLocaleString()}/${budget.d1Limit.toLocaleString()} today (regular ${budget.d1RegularUsed.toLocaleString()}/${budget.d1RegularLimit.toLocaleString()}).${pausedNote}`
           : "Budget migration is not active; guarded writes are refused.",
       tone: budgetTone,
       action:

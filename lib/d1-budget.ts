@@ -1,5 +1,5 @@
 import type { D1Like } from "./ledger-store";
-import { allocateDailyBudget, refundDailyBudget, reserveDailyBudget, type DailyBudgetPolicy } from "./daily-budget";
+import { allocateDailyBudget, catchUpRegularCap, refundDailyBudget, reserveDailyBudget, type DailyBudgetPolicy } from "./daily-budget";
 
 /** Default matches the Cloudflare D1 free daily row-write allowance. */
 export const D1_DEFAULT_DAILY_WRITE_LIMIT = 100_000;
@@ -24,6 +24,9 @@ export interface D1BudgetReservation {
   regularLimit: number;
   liveLimit: number;
   used: number;
+  regularUsed: number;
+  regularCap: number;
+  available: number;
   reason?: "exhausted" | "regular_pace" | "live_reserve" | "live_inactive" | "migration_missing";
 }
 
@@ -38,23 +41,37 @@ export async function reserveD1WritesBudget(
 ): Promise<D1BudgetReservation> {
   if (!db || rows <= 0) {
     const allocation = allocateDailyBudget(d1DailyWriteLimit(), 0.3, 0.99);
-    return { allowed: true, totalLimit: allocation.total, regularLimit: allocation.regular, liveLimit: allocation.live, used: 0 };
+    const regularCap = opts.catchUp ? catchUpRegularCap(allocation.regular) : allocation.regular;
+    return {
+      allowed: true, totalLimit: allocation.total, regularLimit: allocation.regular, liveLimit: allocation.live,
+      used: 0, regularUsed: 0, regularCap, available: Math.max(0, regularCap - 1),
+    };
   }
   const nowMs = opts.nowMs ?? Date.now();
+  const borrowLive = !opts.live && d1LiveReserveReleased(nowMs);
   const reservation = await reserveDailyBudget(db, d1WriteBudgetPolicy(), {
     bucket: opts.live ? "live" : "regular",
     liveActive: opts.live,
-    borrowLive: !opts.live && d1LiveReserveReleased(nowMs),
+    borrowLive,
     catchUp: !opts.live && opts.catchUp === true,
     cost: Math.floor(rows) + 1,
     nowMs,
   });
+  const regularCap = borrowLive
+    ? reservation.totalLimit
+    : opts.catchUp
+      ? catchUpRegularCap(reservation.regularLimit)
+      : reservation.regularLimit;
+  const available = opts.live ? 0 : Math.max(0, regularCap - reservation.regularUsed - 1);
   return {
     allowed: reservation.allowed,
     totalLimit: reservation.totalLimit,
     regularLimit: reservation.regularLimit,
     liveLimit: reservation.liveLimit,
     used: reservation.used,
+    regularUsed: reservation.regularUsed,
+    regularCap,
+    available,
     ...(reservation.reason ? { reason: reservation.reason } : {}),
   };
 }

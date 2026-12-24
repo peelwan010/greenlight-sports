@@ -51,5 +51,22 @@ describe("operations snapshot", () => {
     expect(result.migrationReady).toBe(true);
     expect(result.budget).toMatchObject({ day: "2026-12-24", proplineUsed: 20, d1Used: 1000 });
     expect(result.budget?.proplineLimit).toBe(990);
+    expect(result.budget?.d1NewWritesPaused).toBe(false);
+  });
+
+  it("flags paused D1 writes when the regular bucket is full before the live release", async () => {
+    const rows = [
+      { provider: "propline", used: 20, regular_used: 5, live_used: 15 },
+      { provider: "d1_writes", used: 29_700, regular_used: 29_700, live_used: 0 },
+    ];
+    const db = {
+      prepare: (sql: string) => ({
+        all: async () => (sql.includes("PRAGMA") ? { results: [{ name: "regular_used" }, { name: "live_used" }, { name: "live_until" }] } : { results: rows }),
+        bind: () => ({ all: async () => ({ results: rows }) }),
+      }),
+    } as unknown as D1Like;
+    const result = await readOperationsBudget(db, NOW);
+    expect(result.budget?.d1NewWritesPaused).toBe(true);
+    expect(result.budget?.d1BacklogPaused).toBe(true);
   });
 });

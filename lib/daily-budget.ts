@@ -72,6 +72,13 @@ export function regularAllowanceAt(regularLimit: number, nowMs: number): number 
   return Math.min(regularLimit, Math.ceil((regularLimit * elapsed) / DAY_MS));
 }
 
+/** Backlog catch-up may use at most this share of the regular bucket, leaving room for new writes. */
+export const CATCH_UP_REGULAR_SHARE = 0.7;
+
+export function catchUpRegularCap(regularLimit: number): number {
+  return Math.floor(Math.max(0, regularLimit) * CATCH_UP_REGULAR_SHARE);
+}
+
 function resultFrom(
   allowed: boolean,
   allocation: DailyBudgetAllocation,
@@ -117,7 +124,7 @@ export async function reserveDailyBudget(
     : opts.borrowLive
       ? allocation.total
       : opts.catchUp
-        ? allocation.regular
+        ? catchUpRegularCap(allocation.regular)
         : Math.min(allocation.regular, regularAllowanceAt(allocation.regular, nowMs));
   const bucketCap = bucket === "live" ? allocation.live : regularCap;
   if (cost > allocation.total || cost > bucketCap) {

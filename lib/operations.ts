@@ -1,6 +1,6 @@
 import type { D1Like } from "./ledger-store";
-import { allocateDailyBudget } from "./daily-budget";
-import { budgetMigrationState, d1WriteBudgetPolicy } from "./d1-budget";
+import { allocateDailyBudget, catchUpRegularCap } from "./daily-budget";
+import { budgetMigrationState, d1LiveReserveReleased, d1WriteBudgetPolicy } from "./d1-budget";
 import { DAILY_REQUEST_GUARD } from "./propline";
 
 export interface OperationsBudget {
@@ -9,6 +9,11 @@ export interface OperationsBudget {
   proplineLimit: number;
   d1Used: number;
   d1Limit: number;
+  d1RegularUsed: number;
+  d1RegularLimit: number;
+  d1BacklogCap: number;
+  d1NewWritesPaused: boolean;
+  d1BacklogPaused: boolean;
 }
 
 export interface OperationsGithub {
@@ -52,10 +57,30 @@ export async function readOperationsBudget(db: D1Like | null, nowMs: number): Pr
       if (!row) return 0;
       return Math.max(0, Number(row.used ?? 0), Number(row.regular_used ?? 0) + Number(row.live_used ?? 0));
     };
-    const d1Limit = allocateDailyBudget(d1WriteBudgetPolicy().planLimit, d1WriteBudgetPolicy().regularShare, d1WriteBudgetPolicy().utilization).total;
+    const d1Policy = d1WriteBudgetPolicy();
+    const allocation = allocateDailyBudget(d1Policy.planLimit, d1Policy.regularShare, d1Policy.utilization);
+    const d1Limit = allocation.total;
+    const d1RegularLimit = allocation.regular;
+    const d1BacklogCap = catchUpRegularCap(d1RegularLimit);
+    const d1Used = total("d1_writes");
+    const d1Row = byProvider.get("d1_writes");
+    const d1RegularUsed = Math.max(0, Number(d1Row?.regular_used ?? 0));
+    const d1NewWritesPaused = d1Used >= d1Limit || (d1RegularUsed >= d1RegularLimit && !d1LiveReserveReleased(nowMs));
+    const d1BacklogPaused = d1Used >= d1Limit || d1RegularUsed >= d1BacklogCap;
     return {
       migrationReady: true,
-      budget: { day, proplineUsed: total("propline"), proplineLimit: DAILY_REQUEST_GUARD, d1Used: total("d1_writes"), d1Limit },
+      budget: {
+        day,
+        proplineUsed: total("propline"),
+        proplineLimit: DAILY_REQUEST_GUARD,
+        d1Used,
+        d1Limit,
+        d1RegularUsed,
+        d1RegularLimit,
+        d1BacklogCap,
+        d1NewWritesPaused,
+        d1BacklogPaused,
+      },
     };
   } catch {
     return { migrationReady: false, budget: null };
