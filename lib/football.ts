@@ -14,9 +14,9 @@ import { loadProplineSoccerOdds, proplineSoccerKey, type ProplineFixtureOdds } f
 import { softnessWeight, staleLineSignal, footballCorrelatedPairs } from "./market-edges";
 import { simulateFootball, hashSeed } from "./monte-carlo";
 
-// ESPN rate-limits bursts (HTTP 403) once a build fires more than ~60 requests, so each build
-// fetches a capped slice of scoreboards and intel and serves the rest from snapshots.
-const SCOREBOARD_FETCH_BUDGET = 56;
+// ESPN rate-limits bursts (HTTP 403) and Cloudflare caps subrequests per invocation (50), so
+// each build fetches a capped slice of scoreboards and intel and serves the rest from snapshots.
+const SCOREBOARD_FETCH_BUDGET = 32;
 const INTEL_FETCH_BUDGET = 16;
 
 function normalizeFixtureTeam(raw: string): string {
