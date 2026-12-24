@@ -1,4 +1,7 @@
 import { espnJson, parseEspnOdds } from "../espn";
+import { resolveLedgerDb } from "../ledger-store";
+import { loadEvqbetSportOdds } from "../odds-fallback";
+import { loadProplineSportOdds } from "../propline";
 import { isSportEnabled, SPORT_DISABLED_MESSAGE } from "../sport-settings";
 import { evaluateCandidate, finalizePicks, rankTopPicks, toMarketQuote } from "./markets";
 import { clamp, mean, quantile, roundToHalf, seededRng } from "./ratings";
@@ -564,6 +567,18 @@ export async function getTennisBoard(opts: { force?: boolean; now?: Date; ignore
     wtaRankings: wtaR.map,
     generatedAt: stamp,
   });
+  try {
+    const propSnap = await loadProplineSportOdds("tennis", "tennis_atp", Boolean(opts.force), now.getTime());
+    if (propSnap.fixtures.length) {
+      board.dataNotes.push(`PropLine tennis odds loaded (${propSnap.fixtures.length} events).`);
+    } else {
+      const db = await resolveLedgerDb().catch(() => null);
+      const evq = await loadEvqbetSportOdds("tennis_atp", db, now.getTime());
+      if (evq.games.length) board.dataNotes.push(`EvqBet tennis backup odds loaded (${evq.games.length} events).`);
+    }
+  } catch {
+    // Odds feed failures never break the Tennis board.
+  }
   cache = { at: now.getTime(), board };
   return board;
 }

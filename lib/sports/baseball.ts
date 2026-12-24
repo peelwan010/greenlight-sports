@@ -1,4 +1,7 @@
 import { espnJson, eventStatus, parseCompetitors, parseEspnOdds } from "../espn";
+import { resolveLedgerDb } from "../ledger-store";
+import { loadEvqbetSportOdds } from "../odds-fallback";
+import { loadProplineSportOdds } from "../propline";
 import { isSportEnabled, SPORT_DISABLED_MESSAGE } from "../sport-settings";
 import { evaluateCandidate, finalizePicks, rankTopPicks, toMarketQuote } from "./markets";
 import { clamp, mean, negativeBinomialSample, quantile, roundToHalf, seededRng } from "./ratings";
@@ -713,6 +716,18 @@ export async function getMlbBoard(opts: { force?: boolean; now?: Date; ignoreSwi
     form: inputs.form,
     inputsStatus: inputs,
   });
+  try {
+    const propSnap = await loadProplineSportOdds("mlb", "baseball_mlb", Boolean(opts.force), now.getTime());
+    if (propSnap.fixtures.length) {
+      board.dataNotes.push(`PropLine MLB odds loaded (${propSnap.fixtures.length} events).`);
+    } else {
+      const db = await resolveLedgerDb().catch(() => null);
+      const evq = await loadEvqbetSportOdds("mlb", db, now.getTime());
+      if (evq.games.length) board.dataNotes.push(`EvqBet MLB backup odds loaded (${evq.games.length} events).`);
+    }
+  } catch {
+    // Odds feed failures never break the MLB board.
+  }
   cache = { at: now.getTime(), board };
   return board;
 }

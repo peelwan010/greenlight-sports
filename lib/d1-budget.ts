@@ -146,7 +146,7 @@ export async function applyD1BudgetMigration(db: D1Like | null): Promise<{ ok: b
   const state = await budgetMigrationState(db);
   if (state === "ready") {
     await recordBudgetMigration(db);
-    return { ok: true, added: [], detail: "The 70/30 budget columns are already present." };
+    return { ok: true, added: [], detail: "The daily budget split columns are already present." };
   }
   if (state !== "missing_columns") {
     return {

@@ -295,6 +295,9 @@ export interface LedgerTotals {
   pending: number;
 }
 
+const TOTALS_CACHE_KEY = "__greenlightLedgerTotalsCache";
+const TOTALS_CACHE_TTL_MS = 60_000;
+
 /** Exact row totals for the ledger, independent of the row sample returned to APIs. */
 export async function countLedgerTotals(db: D1Like | null): Promise<LedgerTotals> {
   if (!db) {
@@ -303,6 +306,9 @@ export async function countLedgerTotals(db: D1Like | null): Promise<LedgerTotals
     const pushes = rows.filter((r) => r.outcome !== null && r.outcome !== undefined && Math.abs(r.outcome - 0.5) < 1e-9).length;
     return { total: rows.length, settled: rows.length - pending - pushes, pushes, pending };
   }
+  const now = Date.now();
+  const cached = (globalThis as any)[TOTALS_CACHE_KEY] as { at: number; totals: LedgerTotals } | undefined;
+  if (cached && now - cached.at < TOTALS_CACHE_TTL_MS) return cached.totals;
   const row = await db.prepare(
     `SELECT COUNT(*) AS total,
             SUM(CASE WHEN outcome IS NULL THEN 1 ELSE 0 END) AS pending,
@@ -312,7 +318,9 @@ export async function countLedgerTotals(db: D1Like | null): Promise<LedgerTotals
   const total = Number(row?.total ?? 0);
   const pending = Number(row?.pending ?? 0);
   const pushes = Number(row?.pushes ?? 0);
-  return { total, settled: Math.max(0, total - pending - pushes), pushes, pending };
+  const totals = { total, settled: Math.max(0, total - pending - pushes), pushes, pending };
+  (globalThis as any)[TOTALS_CACHE_KEY] = { at: now, totals };
+  return totals;
 }
 
 export async function countPendingPredictions(db: D1Like | null, beforeIso: string): Promise<number> {
