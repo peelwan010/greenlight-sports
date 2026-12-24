@@ -5,6 +5,7 @@ import { resolveLedgerDb, type D1Like } from "./ledger-store";
 import { powerNoVig } from "./odds";
 import { allocateDailyBudget, reserveDailyBudget, resetProcessDailyBudgets } from "./daily-budget";
 import { clearOddsFallbackCache, loadEvqbetNbaMarkets, loadUnabatedNbaMarkets, retryAfterMs } from "./odds-fallback";
+import { seasonInfo } from "./sport-settings";
 
 export const PROPLINE_BASE = "https://api.prop-line.com/v1";
 export const PROPLINE_MARKETS = [
@@ -77,6 +78,33 @@ let liveGames: { start: number; end: number; live: boolean }[] = [];
 let liveScheduleKnown = false;
 let liveScheduleDay = "";
 
+let sportQuota = new Map<string, { pre: number; live: number }>();
+let sportQuotaDay = "";
+
+export type ProplineBudgetSport = "nba" | "football" | "mlb" | "tennis";
+
+/** Active daily cap for one sport, shifting MLB's 10% to NBA during MLB off-season. */
+export function proplineSportBudget(sport: ProplineBudgetSport, nowMs: number = Date.now()): { share: number; total: number; pre: number; live: number } {
+  const mlbActive = seasonInfo("mlb", new Date(nowMs)).inSeason;
+  return (mlbActive ? PROPLINE_SPORT_BUDGETS.inSeason : PROPLINE_SPORT_BUDGETS.mlbOffSeason)[sport];
+}
+
+function allowSportCall(sport: ProplineBudgetSport, liveActive: boolean, nowMs: number): boolean {
+  const day = new Date(nowMs).toISOString().slice(0, 10);
+  if (sportQuotaDay !== day) {
+    sportQuotaDay = day;
+    sportQuota.clear();
+  }
+  const budget = proplineSportBudget(sport, nowMs);
+  const cap = liveActive ? budget.live : budget.pre;
+  if (cap <= 0) return false;
+  const cur = sportQuota.get(sport) ?? { pre: 0, live: 0 };
+  const used = liveActive ? cur.live : cur.pre;
+  if (used >= cap) return false;
+  sportQuota.set(sport, liveActive ? { pre: cur.pre, live: cur.live + 1 } : { pre: cur.pre + 1, live: cur.live });
+  return true;
+}
+
 export function clearProplineCache(): void {
   cache = null;
   soccerCache.clear();
@@ -88,6 +116,8 @@ export function clearProplineCache(): void {
   liveGames = [];
   liveScheduleKnown = false;
   liveScheduleDay = "";
+  sportQuota.clear();
+  sportQuotaDay = "";
   clearOddsFallbackCache();
   resetProcessDailyBudgets();
 }
@@ -422,6 +452,7 @@ export async function loadProplineNbaMarkets(force = false, nowMs: number = Date
     };
 
     const key = proplineApiKey();
+    let liveState = { liveActive: false, borrowLive: false };
     if (!key) {
       errors.push("PropLine API key not configured");
     } else if (failureUntil > nowMs) {
@@ -429,8 +460,8 @@ export async function loadProplineNbaMarkets(force = false, nowMs: number = Date
     } else {
       try {
         await hydrateLiveSchedule(db, nowMs);
-        const live = proplineLiveState(nowMs);
-        const reservation = await reserveProplineQuota(db, nowMs, live);
+        liveState = proplineLiveState(nowMs);
+        const reservation = await reserveProplineQuota(db, nowMs, liveState);
         if (!reservation.allowed) {
           errors.push(
             reservation.reason === "migration_missing"
@@ -465,7 +496,7 @@ export async function loadProplineNbaMarkets(force = false, nowMs: number = Date
       }
     }
 
-    const evqbet = await loadEvqbetNbaMarkets(db, nowMs, force).catch((e) => ({
+    const evqbet = await loadEvqbetNbaMarkets(db, nowMs, force, liveState).catch((e) => ({
       markets: [] as PlayerMarket[],
       error: e instanceof Error ? e.message : "EvqBet request failed",
     }));
@@ -693,6 +724,9 @@ export async function loadProplineSoccerOdds(
     const db = await resolveLedgerDb().catch(() => null);
     await hydrateLiveSchedule(db, nowMs);
     const live = proplineLiveState(nowMs);
+    if (!allowSportCall("football", live.liveActive, nowMs)) {
+      return hit ? { ...hit.snapshot, stale: true, error: "PropLine football daily budget reached" } : { ...empty, error: "PropLine football daily budget reached" };
+    }
     const quotaCheck = await reserveProplineQuota(db, nowMs, live);
     if (!quotaCheck.allowed) return hit ? { ...hit.snapshot, stale: true, error: "PropLine daily quota reached" } : { ...empty, error: "PropLine daily quota reached" };
     const url = `${PROPLINE_BASE}/sports/${sportKey}/odds?markets=h2h,spreads,totals&bookmakers=${PROPLINE_BOOKMAKERS.join(",")}`;
@@ -712,6 +746,51 @@ export async function loadProplineSoccerOdds(
     return snapshot;
   } catch (e) {
     const message = e instanceof Error ? e.message : "PropLine soccer request failed";
+    return hit ? { ...hit.snapshot, stale: true, error: message } : { ...empty, error: message };
+  }
+}
+
+/**
+ * Season-aware pre-game PropLine odds loader for MLB and Tennis.
+ * Respects PROPLINE_SPORT_BUDGETS (MLB is automatically 0 in off-season; Tennis is pre-game only).
+ */
+export async function loadProplineSportOdds(
+  sport: "mlb" | "tennis",
+  sportKey: string,
+  force = false,
+  nowMs: number = Date.now(),
+): Promise<ProplineSoccerSnapshot> {
+  const empty: ProplineSoccerSnapshot = { fixtures: [], fetchedAt: null, stale: true, error: null };
+  const cacheKey = `${sport}:${sportKey}`;
+  const hit = soccerCache.get(cacheKey);
+  const ttl = force ? 5 * 60_000 : sport === "tennis" ? 30 * 60_000 : 15 * 60_000;
+  if (hit && nowMs - hit.at < ttl) return hit.snapshot;
+  const budget = proplineSportBudget(sport, nowMs);
+  if (budget.pre <= 0) return { ...empty, error: `${sport.toUpperCase()} PropLine odds paused (off-season or 0 budget)` };
+  const key = proplineApiKey();
+  if (!key) return hit ? { ...hit.snapshot, stale: true, error: "PropLine API key not configured" } : { ...empty, error: "PropLine API key not configured" };
+  try {
+    const db = await resolveLedgerDb().catch(() => null);
+    if (!allowSportCall(sport, false, nowMs)) {
+      return hit ? { ...hit.snapshot, stale: true, error: `PropLine ${sport} daily budget reached` } : { ...empty, error: `PropLine ${sport} daily budget reached` };
+    }
+    const quotaCheck = await reserveProplineQuota(db, nowMs, { liveActive: false, borrowLive: false });
+    if (!quotaCheck.allowed) return hit ? { ...hit.snapshot, stale: true, error: "PropLine daily quota reached" } : { ...empty, error: "PropLine daily quota reached" };
+    const url = `${PROPLINE_BASE}/sports/${sportKey}/odds?markets=h2h,spreads,totals&bookmakers=${PROPLINE_BOOKMAKERS.join(",")}`;
+    const res = await fetch(url, {
+      headers: { Accept: "application/json", "X-API-Key": key },
+      cache: "no-store",
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`PropLine ${res.status}`);
+    const retrievedAt = new Date(nowMs).toISOString();
+    const payload = await res.json();
+    const fixtures = parseProplineSoccerOdds(payload, retrievedAt);
+    const snapshot: ProplineSoccerSnapshot = { fixtures, fetchedAt: retrievedAt, stale: false, error: null };
+    soccerCache.set(cacheKey, { at: nowMs, snapshot });
+    return snapshot;
+  } catch (e) {
+    const message = e instanceof Error ? e.message : `PropLine ${sport} request failed`;
     return hit ? { ...hit.snapshot, stale: true, error: message } : { ...empty, error: message };
   }
 }

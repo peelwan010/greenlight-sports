@@ -182,15 +182,18 @@ export async function loadEvqbetNbaMarkets(
   db: D1Like | null,
   nowMs: number,
   force = false,
+  opts: { liveActive?: boolean; borrowLive?: boolean } = {},
 ): Promise<FallbackResult> {
   const key = evqbetApiKey();
   if (!key) return { markets: [], error: "EvqBet API key not configured" };
   if (evqbetFailureUntil > nowMs) {
     return { markets: [], error: "EvqBet temporarily paused after a rate limit or failure" };
   }
+  const liveActive = opts.liveActive === true;
   const reservation = await reserveDailyBudget(db, EVQBET_BUDGET, {
-    bucket: "regular",
-    borrowLive: true,
+    bucket: liveActive ? "live" : "regular",
+    liveActive,
+    borrowLive: opts.borrowLive === true,
     nowMs,
   });
   if (!reservation.allowed) {
@@ -221,6 +224,58 @@ export async function loadEvqbetNbaMarkets(
   } catch (e) {
     evqbetFailureUntil = nowMs + FAILURE_BACKOFF_MS;
     return { markets: [], error: e instanceof Error ? e.message : "EvqBet request failed" };
+  }
+}
+
+export type EvqbetSportSlug = "soccer" | "mlb" | "tennis_atp" | "tennis_wta";
+
+/** Active EvqBet backup game-line loader for Football (with live pinch), MLB, and Tennis. */
+export async function loadEvqbetSportOdds(
+  sport: EvqbetSportSlug,
+  db: D1Like | null,
+  nowMs: number,
+  opts: { liveActive?: boolean; borrowLive?: boolean } = {},
+): Promise<{ games: unknown[]; error: string | null }> {
+  const key = evqbetApiKey();
+  if (!key) return { games: [], error: "EvqBet API key not configured" };
+  if (evqbetFailureUntil > nowMs) {
+    return { games: [], error: "EvqBet temporarily paused after a rate limit or failure" };
+  }
+  // Only Football is allowed to use live EvqBet game-line calls (small 10/day pinch).
+  const liveActive = sport === "soccer" && opts.liveActive === true;
+  const reservation = await reserveDailyBudget(db, EVQBET_BUDGET, {
+    bucket: liveActive ? "live" : "regular",
+    liveActive,
+    borrowLive: opts.borrowLive === true,
+    nowMs,
+  });
+  if (!reservation.allowed) {
+    return {
+      games: [],
+      error: reservation.reason === "migration_missing"
+        ? "EvqBet budget storage is not migrated"
+        : "EvqBet daily/monthly request guard reached",
+    };
+  }
+  const waitMs = Math.max(0, evqbetLastRequestAt + 2_000 - Date.now());
+  if (waitMs > 0) await sleep(waitMs);
+  evqbetLastRequestAt = Date.now();
+  try {
+    const res = await fetch(`${EVQBET_BASE}/odds?sport=${encodeURIComponent(sport)}&markets=moneyline,spread,total`, {
+      headers: { Accept: "application/json", Authorization: `Bearer ${key}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      evqbetFailureUntil = nowMs + retryAfterMs(res, FAILURE_BACKOFF_MS);
+      return { games: [], error: `EvqBet HTTP ${res.status}` };
+    }
+    const payload = (await res.json()) as { data?: unknown };
+    const games = Array.isArray(payload?.data) ? payload.data : [];
+    return { games, error: null };
+  } catch (e) {
+    evqbetFailureUntil = nowMs + FAILURE_BACKOFF_MS;
+    return { games: [], error: e instanceof Error ? e.message : "EvqBet request failed" };
   }
 }
 
