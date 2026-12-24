@@ -27,6 +27,7 @@ interface HealResult {
   action: string;
   title: string;
   detail: string;
+  remaining?: number;
 }
 
 const PILL_BASE = "inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.08em]";
@@ -36,6 +37,8 @@ const PILL_TONE: Record<Status, string> = {
   warn: `${PILL_BASE} border-[var(--amber)]/40 bg-[var(--amber)]/10 text-[var(--amber)]`,
   error: `${PILL_BASE} border-[var(--red)]/40 bg-[var(--red)]/10 text-[var(--red)]`,
 };
+
+const SETTLE_PASS_LIMIT = 8;
 
 const STATUS_STYLE: Record<Status, { pill: string; icon: typeof CheckCircle2; iconClass: string }> = {
   ok: { pill: PILL_TONE.ok, icon: CheckCircle2, iconClass: "text-[var(--accent)]" },
@@ -71,6 +74,7 @@ export default function SelfHealPanel() {
   const [loading, setLoading] = useState(true);
   const [reloading, setReloading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<HealResult[]>([]);
 
@@ -107,22 +111,6 @@ export default function SelfHealPanel() {
     return json.result as HealResult;
   }, []);
 
-  const runOne = useCallback(
-    async (action: string) => {
-      setBusy(action);
-      setError(null);
-      try {
-        const result = await postAction(action);
-        setResults((prev) => [result, ...prev].slice(0, 12));
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Repair failed");
-      } finally {
-        setBusy(null);
-      }
-    },
-    [postAction],
-  );
-
   const runSequence = useCallback(
     async (key: string, actions: string[]) => {
       setBusy(key);
@@ -130,19 +118,30 @@ export default function SelfHealPanel() {
       const collected: HealResult[] = [];
       try {
         for (const action of actions) {
-          try {
-            collected.unshift(await postAction(action));
-          } catch (e) {
-            setError(e instanceof Error ? e.message : "Repair failed");
+          const maxPasses = action === "settle" ? SETTLE_PASS_LIMIT : 1;
+          let more = true;
+          for (let pass = 1; pass <= maxPasses && more; pass++) {
+            setProgress(action === "settle" && pass > 1 ? `Settling… pass ${pass}` : null);
+            try {
+              const result = await postAction(action);
+              collected.unshift(result);
+              more = action === "settle" && result.ok && (result.remaining ?? 0) > 0;
+            } catch (e) {
+              setError(e instanceof Error ? e.message : "Repair failed");
+              more = false;
+            }
           }
         }
       } finally {
         if (collected.length > 0) setResults((prev) => [...collected, ...prev].slice(0, 12));
         setBusy(null);
+        setProgress(null);
       }
     },
     [postAction],
   );
+
+  const runOne = useCallback((action: string) => runSequence(action, [action]), [runSequence]);
 
   if (loading) {
     return (
@@ -223,7 +222,7 @@ export default function SelfHealPanel() {
                         onClick={() => void runOne(c.action as string)}
                       >
                         <Wrench size={13} className={isRunning ? "motion-safe:animate-pulse" : ""} aria-hidden="true" />
-                        {isRunning ? "Working…" : c.fixLabel ?? "Fix"}
+                        {isRunning ? progress ?? "Working…" : c.fixLabel ?? "Fix"}
                       </button>
                     ) : null}
                   </div>

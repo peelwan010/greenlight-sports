@@ -65,6 +65,7 @@ export interface HealResult {
   action: HealAction;
   title: string;
   detail: string;
+  remaining?: number;
 }
 
 const SETTLE_GRACE_MS = 2 * 60 * 60 * 1000;
@@ -370,7 +371,7 @@ async function defaultSettle(db: D1Like | null, now: Date): Promise<HealResult> 
     `Settled ${main.settled} prediction${main.settled === 1 ? "" : "s"} (${main.matchesResolved} match${main.matchesResolved === 1 ? "" : "es"}), ` +
     `${live.settled} live snapshot${live.settled === 1 ? "" : "s"} and ${overview.settled} overview pick${overview.settled === 1 ? "" : "s"}.` +
     (remaining > 0 ? ` ${remaining} still pending — press again to continue.` : " Nothing is left pending.");
-  return { ok: true, action: "settle", title: settled > 0 ? "Settlement ran" : "Nothing left to settle", detail };
+  return { ok: true, action: "settle", title: settled > 0 ? "Settlement ran" : "Nothing left to settle", detail, remaining };
 }
 
 async function defaultLearn(db: D1Like | null, now: Date): Promise<HealResult> {
