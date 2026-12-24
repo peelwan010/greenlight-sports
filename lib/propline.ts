@@ -39,9 +39,26 @@ export interface ProplineSnapshot {
 }
 
 export const PROPLINE_PLAN_LIMIT = 1000;
-export const DAILY_REQUEST_GUARD = allocateDailyBudget(PROPLINE_PLAN_LIMIT).total;
-const PROPLINE_REGULAR_SHARE = 0.3;
-const PROPLINE_BUDGET = { provider: "propline", planLimit: PROPLINE_PLAN_LIMIT, regularShare: PROPLINE_REGULAR_SHARE, utilization: 0.99 };
+export const PROPLINE_UTILIZATION = 0.9;
+export const DAILY_REQUEST_GUARD = allocateDailyBudget(PROPLINE_PLAN_LIMIT, 0.4, PROPLINE_UTILIZATION).total;
+const PROPLINE_REGULAR_SHARE = 0.4;
+const PROPLINE_BUDGET = { provider: "propline", planLimit: PROPLINE_PLAN_LIMIT, regularShare: PROPLINE_REGULAR_SHARE, utilization: PROPLINE_UTILIZATION };
+
+/** Target daily sport shares of the 90% PropLine cap (includes a small live football share). */
+export const PROPLINE_SPORT_BUDGETS = {
+  inSeason: {
+    nba: { share: 0.7, total: 630, pre: 252, live: 378 },
+    football: { share: 0.15, total: 135, pre: 105, live: 30 },
+    mlb: { share: 0.1, total: 90, pre: 90, live: 0 },
+    tennis: { share: 0.05, total: 45, pre: 45, live: 0 },
+  },
+  mlbOffSeason: {
+    nba: { share: 0.8, total: 720, pre: 290, live: 430 },
+    football: { share: 0.15, total: 135, pre: 105, live: 30 },
+    mlb: { share: 0, total: 0, pre: 0, live: 0 },
+    tennis: { share: 0.05, total: 45, pre: 45, live: 0 },
+  },
+} as const;
 const FAILURE_BACKOFF_MS = 30_000;
 
 let cache: { at: number; snapshot: ProplineSnapshot } | null = null;
@@ -85,7 +102,7 @@ export function proplineQuota(nowMs: number = Date.now()): {
   liveLimit: number;
 } {
   const day = new Date(nowMs).toISOString().slice(0, 10);
-  const allocation = allocateDailyBudget(PROPLINE_PLAN_LIMIT, PROPLINE_REGULAR_SHARE, 0.99);
+  const allocation = allocateDailyBudget(PROPLINE_PLAN_LIMIT, PROPLINE_REGULAR_SHARE, PROPLINE_UTILIZATION);
   const current = quota.day === day ? quota : { used: 0, regularUsed: 0, liveUsed: 0 };
   return {
     day,

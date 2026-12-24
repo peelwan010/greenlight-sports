@@ -5,14 +5,30 @@ import type { D1Like } from "./ledger-store";
 
 export const EVQBET_BASE = "https://evqbet.com/v1";
 export const UNABATED_BASE = "https://data.unabated.com";
+export const ODDS_UTILIZATION = 0.9;
 export const EVQBET_MONTHLY_CREDITS = 10_000;
-// Worst-case 31-day month, 99% utilization: 318 requests/day stays under 10,000/month.
-export const EVQBET_DAILY_GUARD = Math.floor(Math.floor(EVQBET_MONTHLY_CREDITS / 31) * 0.99);
+// Worst-case 31-day month, 90% utilization: 289 requests/day stays safely under 10,000/month.
+export const EVQBET_DAILY_GUARD = Math.floor(Math.floor(EVQBET_MONTHLY_CREDITS / 31) * ODDS_UTILIZATION);
 export const UNABATED_MIN_INTERVAL_MS = 5_000;
-// Free API allows one odds request every 5s; cap the day far below the theoretical
-// 17,280 so bursts across isolates cannot drain the key.
+// Free API allows one odds request every 5s; cap the day at 90% of our 3,600 safety ceiling (3,240/day).
 export const UNABATED_DAILY_LIMIT = 3_600;
-export const UNABATED_DAILY_GUARD = Math.floor(UNABATED_DAILY_LIMIT * 0.99);
+export const UNABATED_DAILY_GUARD = Math.floor(UNABATED_DAILY_LIMIT * ODDS_UTILIZATION);
+
+/** Target daily sport shares of the 90% EvqBet cap (includes a small live football share). */
+export const EVQBET_SPORT_BUDGETS = {
+  inSeason: {
+    nba: { share: 0.7, total: 202, pre: 101, live: 101 },
+    football: { share: 0.15, total: 43, pre: 33, live: 10 },
+    mlb: { share: 0.1, total: 29, pre: 29, live: 0 },
+    tennis: { share: 0.05, total: 15, pre: 15, live: 0 },
+  },
+  mlbOffSeason: {
+    nba: { share: 0.8, total: 231, pre: 115, live: 116 },
+    football: { share: 0.15, total: 43, pre: 33, live: 10 },
+    mlb: { share: 0, total: 0, pre: 0, live: 0 },
+    tennis: { share: 0.05, total: 15, pre: 15, live: 0 },
+  },
+} as const;
 const FETCH_TIMEOUT_MS = 15_000;
 const FAILURE_BACKOFF_MS = 30_000;
 const BET_TYPE_CACHE_MS = 24 * 60 * 60_000;
@@ -54,8 +70,8 @@ export interface FallbackResult {
 const EVQBET_BUDGET = {
   provider: "evqbet",
   planLimit: Math.floor(EVQBET_MONTHLY_CREDITS / 31),
-  regularShare: 1,
-  utilization: 0.99,
+  regularShare: 0.5,
+  utilization: ODDS_UTILIZATION,
 };
 
 let evqbetFailureUntil = 0;

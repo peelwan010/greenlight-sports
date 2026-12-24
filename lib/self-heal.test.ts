@@ -119,7 +119,7 @@ describe("diagnoseHealth", () => {
       overviewPending: 2,
       lastSettled: "2026-12-24T11:00:00.000Z",
       lastExperiment: "2026-12-24T09:00:00.000Z",
-      quotaUsed: 990,
+      quotaUsed: 900,
     });
     const report = await diagnoseHealth(fakeDb(state), NOW);
     const byId = new Map(report.checks.map((c) => [c.id, c]));
@@ -240,10 +240,10 @@ describe("performHeal", () => {
   });
 
   it("resets today's PropLine counter against the database", async () => {
-    const state = baseState({ quotaUsed: 990 });
+    const state = baseState({ quotaUsed: 900 });
     const out = await performHeal("clear-quota", fakeDb(state), NOW);
     expect(out.ok).toBe(true);
-    expect(out.detail).toContain("990/990");
+    expect(out.detail).toContain("900/900");
     expect(state.quotaUsed).toBeNull();
   });
 

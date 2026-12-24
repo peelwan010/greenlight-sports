@@ -229,11 +229,11 @@ describe("PropLine cache and failure handling", () => {
     expect(proplineQuota(NOW)).toMatchObject({
       day: "2026-12-22",
       used: 1,
-      limit: 990,
+      limit: 900,
       regularUsed: 1,
       liveUsed: 0,
-      regularLimit: 297,
-      liveLimit: 693,
+      regularLimit: 360,
+      liveLimit: 540,
     });
 
     const cached = await loadProplineNbaMarkets(false, NOW + 30_000);
@@ -265,18 +265,18 @@ describe("PropLine cache and failure handling", () => {
     expect(snap.markets).toHaveLength(3);
   }, 10_000);
 
-  it("splits the guard 70/30 and lets live requests use only the live reserve", async () => {
+  it("splits the guard 40/60 and lets live requests use only the live reserve", async () => {
     const regular = await reserveProplineQuota(null, NOW);
     expect(regular).toEqual({ allowed: true, used: 1, shared: false });
     expect(proplineQuotaScope()).toBe("process");
     expect(proplineQuota(NOW)).toMatchObject({
       day: "2026-12-22",
       used: 1,
-      limit: 990,
+      limit: 900,
       regularUsed: 1,
       liveUsed: 0,
-      regularLimit: 297,
-      liveLimit: 693,
+      regularLimit: 360,
+      liveLimit: 540,
     });
 
     const beforeGame = await reserveProplineQuota(null, NOW, { liveActive: false });
@@ -289,8 +289,8 @@ describe("PropLine cache and failure handling", () => {
   });
 
   it("paces the daytime share across the day before releasing the live reserve", async () => {
-    // NOW is 18:00 UTC, so 75% of the 297 regular allowance (223) has accrued.
-    for (let i = 0; i < 223; i++) {
+    // NOW is 18:00 UTC, so 75% of the 360 regular allowance (270) has accrued.
+    for (let i = 0; i < 270; i++) {
       expect((await reserveProplineQuota(null, NOW)).allowed).toBe(true);
     }
     expect((await reserveProplineQuota(null, NOW)).reason).toBe("regular_pace");

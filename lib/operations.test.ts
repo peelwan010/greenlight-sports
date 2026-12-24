@@ -53,15 +53,15 @@ describe("operations snapshot", () => {
     const result = await readOperationsBudget(db, NOW);
     expect(result.migrationReady).toBe(true);
     expect(result.budget).toMatchObject({ day: "2026-12-24", proplineUsed: 20, d1Used: 1000 });
-    expect(result.budget?.proplineLimit).toBe(990);
-    expect(result.budget?.d1RegularLimit).toBe(74_000);
+    expect(result.budget?.proplineLimit).toBe(900);
+    expect(result.budget?.d1RegularLimit).toBe(27_000);
     expect(result.budget?.d1NewWritesPaused).toBe(false);
   });
 
   it("flags paused D1 writes when the regular bucket is full before the live release", async () => {
     const rows = [
       { provider: "propline", used: 20, regular_used: 5, live_used: 15 },
-      { provider: "d1_writes", used: 74_000, regular_used: 74_000, live_used: 0 },
+      { provider: "d1_writes", used: 27_000, regular_used: 27_000, live_used: 0 },
     ];
     const db = {
       prepare: (sql: string) => ({
