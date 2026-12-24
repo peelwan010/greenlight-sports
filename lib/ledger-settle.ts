@@ -305,7 +305,7 @@ export async function settleDuePredictions(db: D1Like | null, now = new Date()):
   const expired = await expireStalePredictions(db, staleCutoff, now.toISOString());
   // Pick matches, not raw rows: one prop-heavy game can hold hundreds of rows and used to
   // consume the whole per-run row cap, leaving other matches unsettled.
-  const keys = await pendingMatchKeys(db, cutoff, 25);
+  const keys = await pendingMatchKeys(db, cutoff, 60);
   if (!keys.length) {
     const remaining = await countPendingPredictions(db, cutoff);
     return { checked: 0, matchesResolved: 0, settled: 0, voided: 0, expired, remaining };
@@ -327,7 +327,7 @@ export async function settleDuePredictions(db: D1Like | null, now = new Date()):
   const cache = new Map<string, any>();
   const results = new Map<string, MatchResult>();
   let checked = 0;
-  const maxGroups = 25;
+  const maxGroups = 60;
   for (const group of [...groups.values()].slice(0, maxGroups)) {
     const first = group[0];
     checked += group.length;

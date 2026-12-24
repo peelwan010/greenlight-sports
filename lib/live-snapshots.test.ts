@@ -31,11 +31,16 @@ function fakeDb(handlers: { rows?: any[]; pendingCount?: number } = {}) {
           return { success: true };
         },
         async all() {
-          calls.push({ sql, args: stmt.args });
+          if (sql.includes("INSERT INTO provider_quota")) {
+            const live = Number(stmt.args[4] ?? 0);
+            const regular = Number(stmt.args[3] ?? 0);
+            return { results: [{ used: live + regular, regular_used: regular, live_used: live }] };
+          }
+          if (!sql.includes("provider_quota")) calls.push({ sql, args: stmt.args });
           return { results: handlers.rows ?? [] };
         },
         async first() {
-          calls.push({ sql, args: stmt.args });
+          if (!sql.includes("provider_quota")) calls.push({ sql, args: stmt.args });
           return { n: handlers.pendingCount ?? 0 };
         },
       };

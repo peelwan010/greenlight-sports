@@ -390,12 +390,12 @@ describe("settlement parser", () => {
     }
     const { settleDuePredictions } = await import("./ledger-settle");
     const first = await settleDuePredictions(null);
-    expect(first.settled).toBe(25);
-    expect(first.voided).toBe(25);
-    expect(first.remaining).toBe(2);
+    expect(first.settled).toBe(26);
+    expect(first.voided).toBe(26);
+    expect(first.remaining).toBe(0);
     const second = await settleDuePredictions(null);
-    expect(second.settled).toBe(1);
-    expect(second.voided).toBe(1);
+    expect(second.settled).toBe(0);
+    expect(second.voided).toBe(0);
     expect(second.remaining).toBe(0);
     const stored = await listPredictions(null);
     const voided = stored.filter((p) => p.settlementSource === "void");

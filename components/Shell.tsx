@@ -22,13 +22,13 @@ function LogoMark({ size = 34 }: { size?: number }) {
     <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true" className="shrink-0">
       <defs>
         <linearGradient id="gl-tile" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#16241d" />
-          <stop offset="100%" stopColor="#0a100d" />
+          <stop offset="0%" stopColor="#1b2a47" />
+          <stop offset="100%" stopColor="#0b1222" />
         </linearGradient>
         <linearGradient id="gl-mark" x1="6" y1="6" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#d1fae5" />
-          <stop offset="48%" stopColor="#4ade80" />
-          <stop offset="100%" stopColor="#22c55e" />
+          <stop offset="0%" stopColor="#e0f2fe" />
+          <stop offset="48%" stopColor="#38bdf8" />
+          <stop offset="100%" stopColor="#0284c7" />
         </linearGradient>
       </defs>
       <rect x="0.75" y="0.75" width="34.5" height="34.5" rx="6" fill="url(#gl-tile)" stroke="url(#gl-mark)" strokeOpacity="0.55" strokeWidth="1.2" />
@@ -45,11 +45,11 @@ function LogoMark({ size = 34 }: { size?: number }) {
 function Logo() {
   return (
     <Link href="/" prefetch={false} aria-label="GreenLight home" className="group flex shrink-0 items-center gap-2.5">
-      <span className="relative flex items-center justify-center drop-shadow-[0_0_16px_rgba(74,222,128,0.26)] transition-transform duration-200 group-hover:-translate-y-px">
+      <span className="relative flex items-center justify-center drop-shadow-[0_0_16px_rgba(56,189,248,0.3)] transition-transform duration-200 group-hover:-translate-y-px">
         <LogoMark />
       </span>
       <span className="flex flex-col gap-1 leading-none">
-        <span className="font-display bg-[linear-gradient(90deg,#ffffff_0%,#f0f7f2_50%,#86efac_76%,#4ade80_100%)] bg-clip-text text-[22px] font-semibold leading-5 tracking-[-0.04em] text-transparent">
+        <span className="font-display bg-[linear-gradient(90deg,#ffffff_0%,#e6ecf5_50%,#bae6fd_76%,#38bdf8_100%)] bg-clip-text text-[22px] font-semibold leading-5 tracking-[-0.04em] text-transparent">
           GreenLight
         </span>
         <span className="block text-[9px] font-bold uppercase tracking-[0.28em] text-[var(--gold)]">Connect the dots</span>
@@ -86,7 +86,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="relative z-30 border-b border-white/[0.08] bg-[#070b09]">
+      <header className="relative z-30 border-b border-white/[0.08] bg-[var(--bg)]">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <Logo />
 
@@ -136,7 +136,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         </div>
 
         {mobileOpen && (
-          <nav id="mobile-nav" aria-label="Mobile" className="border-t border-white/[0.08] bg-[#070b09] px-4 pb-5 pt-3 lg:hidden">
+          <nav id="mobile-nav" aria-label="Mobile" className="border-t border-white/[0.08] bg-[var(--bg)] px-4 pb-5 pt-3 lg:hidden">
             <div className="grid grid-cols-2 gap-1.5">
               {PRIMARY.map((item) => {
                 const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
@@ -197,7 +197,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         )}
       </header>
 
-      <nav aria-label="Sports" className="border-b border-white/[0.08] bg-[#070b09] lg:hidden">
+      <nav aria-label="Sports" className="border-b border-white/[0.08] bg-[var(--bg)] lg:hidden">
         <div className="mx-auto flex max-w-6xl items-center gap-1.5 overflow-x-auto px-4 py-2 sm:px-6">
           {SPORTS.map((s) => {
             const active = pathname === s.href || pathname.startsWith(`${s.href}/`);

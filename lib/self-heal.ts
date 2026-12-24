@@ -1,5 +1,6 @@
 import type { D1Like } from "./ledger-store";
-import { DAILY_REQUEST_GUARD, proplineApiKey } from "./propline";
+import { DAILY_REQUEST_GUARD, proplineApiKey, verifyProplineKey, type ProplineKeyCheck } from "./propline";
+import { applyD1BudgetMigration, budgetMigrationState } from "./d1-budget";
 import { getResolvedSportSettings, saveSportSetting, type SwitchableSport } from "./sport-settings";
 import { settleDuePredictions } from "./ledger-settle";
 import { settleOverviewPicks } from "./overview-picks";
@@ -20,6 +21,7 @@ export type HealAction =
   | "settle"
   | "learn"
   | "clear-quota"
+  | "apply-budget-migration"
   | `sport:${SwitchableSport}`
   | `refresh:${BoardSport}`;
 
@@ -28,7 +30,7 @@ const BOARD_KEYS = ["football", "basketball", "mlb", "tennis", "live"] as const;
 
 export function isHealAction(value: unknown): value is HealAction {
   if (typeof value !== "string") return false;
-  if (value === "settle" || value === "learn" || value === "clear-quota") return true;
+  if (value === "settle" || value === "learn" || value === "clear-quota" || value === "apply-budget-migration") return true;
   if (value.startsWith("sport:")) return (SWITCHABLE as readonly string[]).includes(value.slice(6));
   if (value.startsWith("refresh:")) return (BOARD_KEYS as readonly string[]).includes(value.slice(8));
   return false;
@@ -177,6 +179,26 @@ export async function diagnoseHealth(db: D1Like | null, now = new Date()): Promi
   }
 
   if (dbChecked && db) {
+    const migration = await budgetMigrationState(db);
+    if (migration === "missing_columns" || migration === "missing_table") {
+      checks.push({
+        id: "budget-migration",
+        status: "error",
+        title: "Daily budget split is not active",
+        detail:
+          migration === "missing_columns"
+            ? "provider_quota lacks the 70/30 bucket columns, so budget-guarded writes are refused instead of risking an overrun."
+            : "provider_quota is missing, so the API split, write budget and settlement cannot record anything.",
+        ...(migration === "missing_columns" ? { action: "apply-budget-migration" as const, fixLabel: "Apply budget migration" } : {}),
+      });
+    } else if (migration === "unknown") {
+      checks.push({
+        id: "budget-migration",
+        status: "warn",
+        title: "Daily budget schema could not be checked",
+        detail: "The provider_quota schema query failed; retry before relying on the daily split.",
+      });
+    }
     const pending = await scalar(db, "SELECT COUNT(*) AS n FROM predictions WHERE settled_at IS NULL AND match_date < ?", cutoff);
     if (pending === null) {
       checks.push({ id: "pending-settlements", status: "warn", title: "Could not read pending predictions", detail: "The settlement check query failed; try again or check the predictions table.", action: "settle", fixLabel: "Settle now" });
@@ -269,7 +291,7 @@ export async function diagnoseHealth(db: D1Like | null, now = new Date()): Promi
     }
   }
 
-  checks.push(proplineKeyCheck());
+  checks.push(await proplineKeyCheck());
 
   try {
     const settings = await getResolvedSportSettings({ db, now });
@@ -318,15 +340,48 @@ export async function diagnoseHealth(db: D1Like | null, now = new Date()): Promi
   };
 }
 
-export function proplineKeyCheck(): HealthCheck {
-  if (proplineApiKey()) {
-    return { id: "propline-key", status: "ok", title: "Player-prop data source is configured", detail: "PROPLINE_API_KEY is present, so basketball player props and live props can be priced." };
+export async function proplineKeyCheck(check: () => Promise<ProplineKeyCheck> = () => verifyProplineKey()): Promise<HealthCheck> {
+  if (!proplineApiKey()) {
+    return {
+      id: "propline-key",
+      status: "warn",
+      title: "Player-prop data source key is missing",
+      detail: "PROPLINE_API_KEY is not set in this environment, so basketball player props and live props are skipped. Add it in the host's environment settings (Vault).",
+    };
+  }
+  const result = await check();
+  if (result.ok) {
+    return { id: "propline-key", status: "ok", title: "PropLine key accepted", detail: "A small authenticated request succeeded, so player props and live props can be priced." };
+  }
+  if (result.error === "rejected") {
+    return {
+      id: "propline-key",
+      status: "error",
+      title: "PropLine rejected the API key",
+      detail: `The provider returned ${result.status ?? 401}. Replace PROPLINE_API_KEY in the host's environment settings; lines stay stale until then.`,
+    };
+  }
+  if (result.error === "rate_limited") {
+    return {
+      id: "propline-key",
+      status: "warn",
+      title: "PropLine key check was rate-limited",
+      detail: "The key is present, but the provider returned 429. Retry later to confirm the key and quota.",
+    };
+  }
+  if (result.error === "unreachable") {
+    return {
+      id: "propline-key",
+      status: "warn",
+      title: "PropLine key could not be verified",
+      detail: "The key is present, but the provider did not answer. This is a network check, not proof the key is valid.",
+    };
   }
   return {
     id: "propline-key",
     status: "warn",
-    title: "Player-prop data source key is missing",
-    detail: "PROPLINE_API_KEY is not set in this environment, so basketball player props and live props are skipped. Add it in the host's environment settings (Vault).",
+    title: "PropLine key check was inconclusive",
+    detail: `The provider answered ${result.error ?? "with an unexpected status"}. Confirm the key and plan in the provider dashboard.`,
   };
 }
 
@@ -347,6 +402,7 @@ export async function performHeal(
   if (action === "settle") return (deps.settle ?? (() => defaultSettle(db, now)))();
   if (action === "learn") return (deps.learn ?? (() => defaultLearn(db, now)))();
   if (action === "clear-quota") return (deps.clearQuota ?? (() => defaultClearQuota(db, now)))();
+  if (action === "apply-budget-migration") return defaultApplyBudgetMigration(db);
   if (action.startsWith("sport:")) {
     const sport = action.slice(6) as SwitchableSport;
     return (deps.setAuto ?? ((s) => defaultSetAuto(s, db, now)))(sport);
@@ -397,6 +453,16 @@ async function defaultLearn(db: D1Like | null, now: Date): Promise<HealResult> {
     `Evaluated ${report.settled} settled predictions across ${report.groups.length} group${report.groups.length === 1 ? "" : "s"} (version ${report.version}). ` +
     (promoted.length > 0 ? `Promoted: ${promoted.join(", ")}.` : "No threshold beat the champion, so nothing changed.");
   return { ok: true, action: "learn", title: "Learning ran", detail };
+}
+
+async function defaultApplyBudgetMigration(db: D1Like | null): Promise<HealResult> {
+  const result = await applyD1BudgetMigration(db);
+  return {
+    ok: result.ok,
+    action: "apply-budget-migration",
+    title: result.ok ? "Daily budget migration applied" : "Budget migration could not run",
+    detail: result.detail,
+  };
 }
 
 async function defaultClearQuota(db: D1Like | null, now: Date): Promise<HealResult> {

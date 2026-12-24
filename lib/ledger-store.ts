@@ -1,4 +1,5 @@
 import type { NewPrediction, Prediction } from "./ledger";
+import { refundD1WritesBudget, reserveD1WritesBudget } from "./d1-budget";
 
 export interface D1Result<T = any> {
   results?: T[];
@@ -100,9 +101,13 @@ export async function recordPredictions(db: D1Like | null, rows: NewPrediction[]
   for (let i = 0; i < full.length; i += 40) {
     const chunk = full.slice(i, i + 40).filter((p) => new Date(p.matchDate).getTime() > new Date(now).getTime());
     if (!chunk.length) continue;
+    const budget = await reserveD1WritesBudget(db, chunk.length, { live: false });
+    if (!budget.allowed) break;
     const stmts = chunk.map((p) => db.prepare(INSERT_SQL).bind(...rowValues(p)));
     const results = await db.batch(stmts);
-    inserted += results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
+    const changed = results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
+    inserted += changed;
+    await refundD1WritesBudget(db, chunk.length - changed, { live: false });
   }
   return inserted;
 }

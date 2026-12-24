@@ -2,6 +2,7 @@ import { espnJson, eventStatus, parseCompetitors, parseEspnOdds } from "../espn"
 import { isSportEnabled, SPORT_DISABLED_MESSAGE } from "../sport-settings";
 import { evaluateCandidate, finalizePicks, rankTopPicks, toMarketQuote } from "./markets";
 import { clamp, mean, negativeBinomialSample, quantile, roundToHalf, seededRng } from "./ratings";
+import { clearMlbInputsCache, formForTeam, loadMlbInputs, type MlbGameInputs, type MlbInputLoad, type MlbTeamForm } from "./mlb-inputs";
 import type { MarketQuote, PickRecommendation, PlayerProjection, SimulationDetail, SportsBoard, SportsGame, SportsModel, SportsTeam } from "./types";
 
 export const MLB_SPORT_PATH = "baseball/mlb";
@@ -64,14 +65,45 @@ export interface BaseballForecast {
   margins: number[];
 }
 
+export interface StarterStats {
+  era: number | null;
+  innings: number | null;
+  strikeoutsPer9?: number | null;
+  walksPer9?: number | null;
+  homeRunsPer9?: number | null;
+  whip?: number | null;
+}
+
 export interface BaseballInput {
   homeRating: BaseballRating | null;
   awayRating: BaseballRating | null;
-  homeStarter?: { era: number | null; innings: number | null } | null;
-  awayStarter?: { era: number | null; innings: number | null } | null;
+  homeStarter?: StarterStats | null;
+  awayStarter?: StarterStats | null;
   /** Long-run venue run environment (1 = neutral). Applied equally to both teams. */
   parkFactor?: number;
+  /** Open-air temperature run environment (1 = neutral). Applied equally to both teams. */
+  weatherFactor?: number;
+  /** Descriptive temperature behind weatherFactor, for the inputs log. */
+  weatherNote?: string | null;
+  /** Tired home bullpen raises the away team's expected runs (1 = neutral). */
+  homeBullpenFactor?: number;
+  /** Tired away bullpen raises the home team's expected runs (1 = neutral). */
+  awayBullpenFactor?: number;
+  /** Descriptive reliever workload behind the bullpen factors, for the inputs log. */
+  bullpenNote?: string | null;
+  formNote?: string | null;
   seed: string;
+}
+
+/** Blend up to 25% of a team's recent time-decayed scoring form into its season rating. */
+function withRecentForm(rating: BaseballRating | null, form: MlbTeamForm | null): BaseballRating | null {
+  if (!rating || !form) return rating;
+  const weight = 0.25 * (form.games / (form.games + 8));
+  return {
+    ...rating,
+    runsFor: rating.runsFor * (1 - weight) + form.runsFor * weight,
+    runsAgainst: rating.runsAgainst * (1 - weight) + form.runsAgainst * weight,
+  };
 }
 
 const PARK_FACTORS: Record<string, number> = {
@@ -85,11 +117,80 @@ export function parkFactorFor(abbreviation: string | null | undefined): number {
   return PARK_FACTORS[String(abbreviation ?? "").toUpperCase()] ?? 1;
 }
 
-function pitcherFactor(era: number | null | undefined, innings: number | null | undefined): number | null {
+function pitcherFactor(starter: StarterStats | null | undefined): number | null {
+  if (!starter) return null;
+  const { era, innings } = starter;
   if (era === null || era === undefined || !Number.isFinite(era) || era <= 0) return null;
   if (innings !== null && innings !== undefined && innings < 25) return null;
-  // A starter better than the ~4.30 league ERA suppresses the opposing run expectation; six innings of a nine-inning game.
-  return clamp(0.6 + 0.4 * (era / 4.3), 0.7, 1.3);
+  const fipParts = [starter.strikeoutsPer9, starter.walksPer9, starter.homeRunsPer9];
+  const hasFip = fipParts.every((v) => v !== null && v !== undefined && Number.isFinite(v));
+  let skillEra = era;
+  if (hasFip) {
+    // FIP = (13*HR + 3*BB - 2*K)/IP + ~3.10 using per-nine rates; blends strikeout/walk/home-run skill with ERA.
+    const fip = (13 * Number(starter.homeRunsPer9) + 3 * Number(starter.walksPer9) - 2 * Number(starter.strikeoutsPer9)) / 9 + 3.1;
+    skillEra = 0.6 * era + 0.4 * fip;
+  }
+  // Innings-based shrinkage toward the ~4.30 league ERA, so short samples move the projection less.
+  const ip = innings ?? 0;
+  const weight = ip / (ip + 40);
+  const regressed = 4.3 + weight * (skillEra - 4.3);
+  // A starter better than league average suppresses the opposing run expectation; six innings of a nine-inning game.
+  return clamp(0.6 + 0.4 * (regressed / 4.3), 0.7, 1.3);
+}
+
+const REFERENCE_AIR_DENSITY = 1.194;
+
+/** Air density (kg/m³) from temperature, pressure (hPa) and relative humidity (%). */
+export function airDensity(tempF: number, pressureHpa: number, humidityPct: number): number | null {
+  if (!Number.isFinite(tempF) || !Number.isFinite(pressureHpa) || !Number.isFinite(humidityPct)) return null;
+  if (pressureHpa <= 0) return null;
+  const tempC = ((tempF - 32) * 5) / 9;
+  const tempK = tempC + 273.15;
+  const rh = clamp(humidityPct, 0, 100);
+  const saturation = 6.112 * Math.exp((17.67 * tempC) / (tempC + 243.5));
+  const vapor = (rh / 100) * saturation;
+  const dry = Math.max(0, pressureHpa - vapor);
+  const rho = (dry * 100) / (287.058 * tempK) + (vapor * 100) / (461.495 * tempK);
+  return Number.isFinite(rho) && rho > 0 ? rho : null;
+}
+
+/**
+ * Open-air run environment from air density: thinner air (hot, humid, low pressure)
+ * lets fly balls carry, denser air suppresses scoring. Compared with 70°F/50%RH/1013 hPa,
+ * capped at ±10%; falls back to a temperature-only curve when pressure/humidity are missing.
+ */
+/** Approximate wind run effect: ~0.8% per mph blowing out toward center, opposite when blowing in, capped ±8%. */
+export function windRunFactor(windOutMph: number | null | undefined): number {
+  if (windOutMph === null || windOutMph === undefined || !Number.isFinite(windOutMph)) return 1;
+  return clamp(1 + clamp(windOutMph * 0.008, -0.08, 0.08), 0.92, 1.08);
+}
+
+export function weatherRunFactor(
+  tempF: number | null | undefined,
+  pressureHpa?: number | null,
+  humidityPct?: number | null,
+  windOutMph?: number | null,
+): number {
+  if (tempF === null || tempF === undefined || !Number.isFinite(tempF)) return 1;
+  let base: number;
+  if (pressureHpa !== null && pressureHpa !== undefined && humidityPct !== null && humidityPct !== undefined) {
+    const rho = airDensity(tempF, pressureHpa, humidityPct);
+    if (rho !== null) {
+      const relative = (REFERENCE_AIR_DENSITY - rho) / REFERENCE_AIR_DENSITY;
+      base = clamp(1 + clamp(relative * 0.9, -0.1, 0.1), 0.9, 1.1);
+    } else {
+      base = clamp(1 + clamp((tempF - 70) * 0.0025, -0.1, 0.1), 0.9, 1.1);
+    }
+  } else {
+    base = clamp(1 + clamp((tempF - 70) * 0.0025, -0.1, 0.1), 0.9, 1.1);
+  }
+  return clamp(base * windRunFactor(windOutMph), 0.88, 1.12);
+}
+
+/** Reliever pitch workload over the last two days: neutral to 90 pitches, up to +6% opponent runs beyond that. */
+export function bullpenRunFactor(pitches: number | null | undefined): number {
+  if (pitches === null || pitches === undefined || !Number.isFinite(pitches)) return 1;
+  return clamp(1 + clamp((pitches - 90) / 400, 0, 0.06), 1, 1.06);
 }
 
 /** Empirical-Bayes shrinkage toward league average; small samples move less. */
@@ -133,16 +234,19 @@ export function predictBaseball(input: BaseballInput): BaseballForecast {
   const awayDef = input.awayRating
     ? clamp(regressRuns(input.awayRating.runsAgainst, input.awayRating.games) / LEAGUE_RUNS, 0.72, 1.32)
     : 1;
-  const homePitch = pitcherFactor(input.homeStarter?.era, input.homeStarter?.innings);
-  const awayPitch = pitcherFactor(input.awayStarter?.era, input.awayStarter?.innings);
+  const homePitch = pitcherFactor(input.homeStarter);
+  const awayPitch = pitcherFactor(input.awayStarter);
 
   let lambdaHome = LEAGUE_RUNS * homeOff * awayDef * HOME_RUN_FACTOR;
   let lambdaAway = (LEAGUE_RUNS * awayOff * homeDef) / HOME_RUN_FACTOR;
   const park = clamp(input.parkFactor ?? 1, 0.88, 1.22);
-  lambdaHome *= park;
-  lambdaAway *= park;
+  const weather = clamp(input.weatherFactor ?? 1, 0.88, 1.12);
+  lambdaHome *= park * weather;
+  lambdaAway *= park * weather;
   if (awayPitch !== null) lambdaHome *= awayPitch;
   if (homePitch !== null) lambdaAway *= homePitch;
+  lambdaHome *= clamp(input.awayBullpenFactor ?? 1, 0.94, 1.08);
+  lambdaAway *= clamp(input.homeBullpenFactor ?? 1, 0.94, 1.08);
   lambdaHome = clamp(lambdaHome, 2.2, 8.5);
   lambdaAway = clamp(lambdaAway, 2.2, 8.5);
 
@@ -198,7 +302,10 @@ export function predictBaseball(input: BaseballInput): BaseballForecast {
     input.awayRating
       ? `${input.awayRating.name || "Away"} score ${input.awayRating.runsFor.toFixed(2)} / allow ${input.awayRating.runsAgainst.toFixed(2)} runs per game`
       : "Away team run rates unavailable — league average used",
-    "Run rates regressed 40 games toward league average; home-field factor 1.045; starter ERA adjustment applied when available",
+    "Run rates regressed 40 games toward league average; home-field factor 1.045; starter ERA/FIP adjustment applied when available",
+    ...(input.formNote ? [input.formNote] : []),
+    ...(input.bullpenNote ? [input.bullpenNote] : []),
+    ...(input.weatherNote ? [input.weatherNote] : []),
   ];
 
   return {
@@ -387,19 +494,57 @@ export function probableStarter(competitor: any): { era: number | null; innings:
   return { era, innings };
 }
 
-export function buildBaseballGame(ev: any, ratings: Map<string, BaseballRating>): SportsGame | null {
+export function buildBaseballGame(
+  ev: any,
+  ratings: Map<string, BaseballRating>,
+  inputs?: Map<string, MlbGameInputs>,
+  form?: Map<string, MlbTeamForm>,
+): SportsGame | null {
   const comp = ev?.competitions?.[0];
   const { home, away } = parseCompetitors(comp);
   const homeTeam = teamFromCompetitor(home);
   const awayTeam = teamFromCompetitor(away);
   if (!homeTeam || !awayTeam) return null;
   const status = eventStatus(ev);
+  const homeForm = formForTeam(form, homeTeam.name || home?.team?.displayName);
+  const awayForm = formForTeam(form, awayTeam.name || away?.team?.displayName);
+  const homeRating = withRecentForm(ratings.get(homeTeam.id) ?? null, homeForm);
+  const awayRating = withRecentForm(ratings.get(awayTeam.id) ?? null, awayForm);
+  const formNote = homeForm || awayForm ? "Recent 21-day time-decayed scoring form blends up to 25% into team run rates." : null;
+  const extra = inputs?.get(String(ev?.id ?? ""));
+  const weatherFactor = extra?.weather
+    ? weatherRunFactor(extra.weather.tempF, extra.weather.pressureHpa, extra.weather.humidityPct, extra.weather.windOutMph)
+    : 1;
+  const density = extra?.weather
+    ? airDensity(extra.weather.tempF, extra.weather.pressureHpa ?? Number.NaN, extra.weather.humidityPct ?? Number.NaN)
+    : null;
+  const windNote =
+    extra?.weather?.windOutMph !== null && extra?.weather?.windOutMph !== undefined
+      ? `, wind ${Math.abs(extra.weather.windOutMph).toFixed(0)} mph ${extra.weather.windOutMph >= 0 ? "out to center" : "in from center"}`
+      : "";
+  const weatherNote = extra?.weather
+    ? density !== null
+      ? `Open-air air density ${density.toFixed(3)} kg/m³ (${extra.weather.tempF.toFixed(0)}°F, ${(extra.weather.humidityPct ?? 0).toFixed(0)}% humidity, ${(extra.weather.pressureHpa ?? 0).toFixed(0)} hPa${windNote}) adjusts the run environment ×${weatherFactor.toFixed(2)}.`
+      : `Open-air temperature ${extra.weather.tempF.toFixed(0)}°F${windNote} adjusts the run environment ×${weatherFactor.toFixed(2)}.`
+    : null;
+  const homeBullpenFactor = bullpenRunFactor(extra?.homeBullpenPitches);
+  const awayBullpenFactor = bullpenRunFactor(extra?.awayBullpenPitches);
+  const bullpenNote =
+    homeBullpenFactor !== 1 || awayBullpenFactor !== 1
+      ? `Reliever workload over the last two days (${homeTeam.shortName} ${extra?.homeBullpenPitches ?? 0} pitches, ${awayTeam.shortName} ${extra?.awayBullpenPitches ?? 0} pitches) adjusts opponent run expectations ×${homeBullpenFactor.toFixed(2)} / ×${awayBullpenFactor.toFixed(2)}.`
+      : null;
   const forecast = predictBaseball({
-    homeRating: ratings.get(homeTeam.id) ?? null,
-    awayRating: ratings.get(awayTeam.id) ?? null,
-    homeStarter: probableStarter(home),
-    awayStarter: probableStarter(away),
+    homeRating,
+    awayRating,
+    homeStarter: extra?.homeStarter ?? probableStarter(home),
+    awayStarter: extra?.awayStarter ?? probableStarter(away),
     parkFactor: parkFactorFor(home?.team?.abbreviation),
+    weatherFactor,
+    weatherNote,
+    homeBullpenFactor,
+    awayBullpenFactor,
+    bullpenNote,
+    formNote,
     seed: `${ev.id ?? ev.uid}:${ev.date}`,
   });
   const market = toMarketQuote(parseEspnOdds(comp));
@@ -445,13 +590,16 @@ export function buildMlbBoardFromPayloads(args: {
   standings: Map<string, BaseballRating>;
   generatedAt?: string;
   standingsOk?: boolean;
+  inputs?: Map<string, MlbGameInputs>;
+  form?: Map<string, MlbTeamForm>;
+  inputsStatus?: Pick<MlbInputLoad, "attempted" | "statsApiOk" | "openMeteoOk" | "recentOk" | "bullpenOk">;
 }): SportsBoard {
   const generatedAt = args.generatedAt ?? new Date().toISOString();
   const events: any[] = Array.isArray(args.scoreboard?.events) ? args.scoreboard.events : [];
   const season = events[0]?.season?.year ? String(events[0].season.year) : null;
   const phase = events[0]?.season?.slug ?? null;
   const games = events
-    .map((ev) => buildBaseballGame(ev, args.standings))
+    .map((ev) => buildBaseballGame(ev, args.standings, args.inputs, args.form))
     .filter((g): g is SportsGame => g !== null)
     .sort((a, b) => a.date.localeCompare(b.date));
   // Actionable top picks require a genuine verified market price; unpriced model leans stay on the game card only.
@@ -470,17 +618,29 @@ export function buildMlbBoardFromPayloads(args: {
       sources: [
         { name: "ESPN MLB scoreboard", ok: scoreboardOk },
         { name: "ESPN MLB standings", ok: args.standingsOk ?? args.standings.size > 0 },
+        ...(args.inputsStatus?.attempted
+          ? [
+              { name: "MLB StatsAPI probable starters", ok: args.inputsStatus.statsApiOk },
+              { name: "MLB StatsAPI recent form", ok: args.inputsStatus.recentOk },
+              { name: "MLB StatsAPI bullpen usage", ok: args.inputsStatus.bullpenOk },
+              { name: "Open-Meteo venue weather", ok: args.inputsStatus.openMeteoOk },
+            ]
+          : []),
       ],
     },
     games,
     topPicks,
     methods: [
-      "Team scoring rates blended from season runs scored and allowed per game (regressed toward the 4.5 run league average).",
-      "Overdispersed Poisson-Gamma run simulation with a 1.045 home factor, venue park factor and real extra-inning half-innings; starter ERA adjusts the opposing run rate when available.",
+      "Team scoring rates blended from season runs scored and allowed per game (regressed toward the 4.5 run league average) with up to 25% recent 21-day time-decayed form when available.",
+      "Overdispersed Poisson-Gamma run simulation with a 1.045 home factor, venue park factor and real extra-inning half-innings; starter ERA blended with FIP (strikeout/walk/home-run rates) adjusts the opposing run rate when available.",
+      "Open-air games adjust the run environment by air density (forecast temperature, humidity, sea-level-normalized pressure) and wind blowing out/in relative to the park's home-plate-to-center-field bearing; domes and retractable roofs stay neutral.",
+      "Reliever pitch counts over the last two days raise the opponent's run expectation up to 6% when a bullpen is heavily used; neutral below 90 pitches.",
       "Moneyline, run line and totals are compared with the no-vig price from the verified feed only. No price is invented.",
     ],
     dataNotes: [
-      "Starting pitcher adjustment is applied only when a probable starter with at least 25 innings is present in the verified feed.",
+      "Starting pitcher adjustment is applied only when a probable starter with at least 25 innings is present; StatsAPI season stats are preferred and fall back to ESPN.",
+      "Weather adjustment uses Open-Meteo forecasts at the StatsAPI venue coordinates and is skipped when the roof is not open, the park bearing is unknown, or the forecast is unavailable; station pressure is normalized to sea level so the park factor keeps carrying stadium altitude.",
+      "Bullpen workload sums pitches by relievers across the team's last two days of completed games from StatsAPI boxscores; lineup quality is not adjusted because the free feed publishes only names and batting order.",
       "Player props are not published by the free MLB feed; no individual player lines are shown rather than inventing them.",
     ],
   };
@@ -491,6 +651,7 @@ const CACHE_MS = 60_000;
 
 export function clearMlbCache(): void {
   cache = null;
+  clearMlbInputsCache();
 }
 
 async function loadMlbStandings(seasonYear: number): Promise<{ map: Map<string, BaseballRating>; ok: boolean }> {
@@ -529,7 +690,29 @@ export async function getMlbBoard(opts: { force?: boolean; now?: Date; ignoreSwi
   const events: any[] = Array.isArray(scoreboard?.events) ? scoreboard.events : [];
   const seasonYear = Number(events[0]?.season?.year ?? now.getUTCFullYear()) || now.getUTCFullYear();
   const { map, ok } = await loadMlbStandings(seasonYear);
-  const board = buildMlbBoardFromPayloads({ scoreboard, standings: map, generatedAt: stamp, standingsOk: ok });
+  let inputs: MlbInputLoad = {
+    map: new Map(),
+    form: new Map(),
+    attempted: false,
+    statsApiOk: false,
+    openMeteoOk: false,
+    recentOk: false,
+    bullpenOk: false,
+  };
+  try {
+    inputs = await loadMlbInputs(events, seasonYear, now.getTime());
+  } catch (e) {
+    console.error("mlb inputs", e);
+  }
+  const board = buildMlbBoardFromPayloads({
+    scoreboard,
+    standings: map,
+    generatedAt: stamp,
+    standingsOk: ok,
+    inputs: inputs.map,
+    form: inputs.form,
+    inputsStatus: inputs,
+  });
   cache = { at: now.getTime(), board };
   return board;
 }

@@ -1,4 +1,5 @@
 import type { D1Like } from "./ledger-store";
+import { refundD1WritesBudget, reserveD1WritesBudget } from "./d1-budget";
 import { mlbResult, tennisResult } from "./ledger-settle";
 import type { LiveBoard } from "./live";
 
@@ -85,9 +86,12 @@ export async function recordLivePredictions(entries: LiveSnapshot[], db: D1Like 
     (fingerprint, sport, match_id, game_date, home_team, away_team, first_seen_at, clock, home_prob, away_prob, pre_home_prob, home_score, away_score)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
   let inserted = 0;
-  for (const e of entries) {
+  const fresh = entries.filter((e) => !recorded.has(liveSnapshotFingerprint(e)));
+  if (!fresh.length) return 0;
+  const budget = await reserveD1WritesBudget(db, fresh.length, { live: true });
+  if (!budget.allowed) return 0;
+  for (const e of fresh) {
     const fp = liveSnapshotFingerprint(e);
-    if (recorded.has(fp)) continue;
     try {
       const res = await db
         .prepare(sql)
@@ -101,6 +105,7 @@ export async function recordLivePredictions(entries: LiveSnapshot[], db: D1Like 
       // A missing table or transient D1 error must not break the live page.
     }
   }
+  await refundD1WritesBudget(db, fresh.length - inserted, { live: true });
   return inserted;
 }
 

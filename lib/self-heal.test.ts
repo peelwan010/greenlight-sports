@@ -13,6 +13,7 @@ interface FakeState {
   lastExperiment: string | null;
   quotaUsed: number | null;
   sportModes: { sport: string; mode: string }[];
+  budgetColumns: string[];
 }
 
 function baseState(over: Partial<FakeState> = {}): FakeState {
@@ -35,6 +36,7 @@ function baseState(over: Partial<FakeState> = {}): FakeState {
     lastExperiment: "2026-12-24T10:30:00.000Z",
     quotaUsed: 12,
     sportModes: [],
+    budgetColumns: ["used", "reset_at", "regular_used", "live_used", "live_until"],
     ...over,
   };
 }
@@ -59,6 +61,9 @@ function fakeDb(state: FakeState): D1Like {
       },
       async all() {
         if (/sqlite_master/i.test(sql)) return { results: state.tables.map((name) => ({ name })) };
+        if (/PRAGMA table_info\(provider_quota\)/i.test(sql)) {
+          return { results: state.budgetColumns.map((name) => ({ name })) };
+        }
         if (/FROM sport_settings/i.test(sql)) return { results: state.sportModes };
         return { results: [] };
       },
@@ -67,6 +72,12 @@ function fakeDb(state: FakeState): D1Like {
           state.quotaUsed = null;
           return { success: true, meta: { changes: 1 } };
         }
+        const alter = /ALTER TABLE provider_quota ADD COLUMN (\w+)/i.exec(sql);
+        if (alter) {
+          state.budgetColumns.push(alter[1]);
+          return { success: true, meta: { changes: 0 } };
+        }
+        if (/UPDATE provider_quota SET regular_used/i.test(sql)) return { success: true, meta: { changes: 1 } };
         return { success: true, meta: { changes: 0 } };
       },
     };
@@ -87,6 +98,7 @@ describe("isHealAction", () => {
     expect(isHealAction("settle")).toBe(true);
     expect(isHealAction("learn")).toBe(true);
     expect(isHealAction("clear-quota")).toBe(true);
+    expect(isHealAction("apply-budget-migration")).toBe(true);
     expect(isHealAction("sport:nba")).toBe(true);
     expect(isHealAction("sport:tennis")).toBe(true);
     expect(isHealAction("refresh:football")).toBe(true);
@@ -107,7 +119,7 @@ describe("diagnoseHealth", () => {
       overviewPending: 2,
       lastSettled: "2026-12-24T11:00:00.000Z",
       lastExperiment: "2026-12-24T09:00:00.000Z",
-      quotaUsed: 900,
+      quotaUsed: 990,
     });
     const report = await diagnoseHealth(fakeDb(state), NOW);
     const byId = new Map(report.checks.map((c) => [c.id, c]));
@@ -149,6 +161,23 @@ describe("diagnoseHealth", () => {
     expect(mlb?.action).toBe("sport:mlb");
     const tennis = report.checks.find((c) => c.id === "sport-tennis");
     expect(tennis?.status).toBe("ok");
+  });
+
+  it("flags a missing budget migration and repairs it through the advertised action", async () => {
+    const state = baseState({ budgetColumns: ["used", "reset_at"] });
+    const before = await diagnoseHealth(fakeDb(state), NOW);
+    const check = before.checks.find((c) => c.id === "budget-migration");
+    expect(check?.status).toBe("error");
+    expect(check?.action).toBe("apply-budget-migration");
+    expect(before.summary.fixable).toBeGreaterThanOrEqual(1);
+
+    const result = await performHeal("apply-budget-migration", fakeDb(state), NOW, {});
+    expect(result.ok).toBe(true);
+    expect(state.budgetColumns).toEqual(["used", "reset_at", "regular_used", "live_used", "live_until"]);
+
+    const after = await diagnoseHealth(fakeDb(state), NOW);
+    expect(after.checks.some((c) => c.id === "budget-migration")).toBe(false);
+    expect((await performHeal("apply-budget-migration", fakeDb(state), NOW, {})).ok).toBe(true);
   });
 
   it("reports missing tables as an unrepairable error", async () => {
@@ -211,10 +240,10 @@ describe("performHeal", () => {
   });
 
   it("resets today's PropLine counter against the database", async () => {
-    const state = baseState({ quotaUsed: 900 });
+    const state = baseState({ quotaUsed: 990 });
     const out = await performHeal("clear-quota", fakeDb(state), NOW);
     expect(out.ok).toBe(true);
-    expect(out.detail).toContain("900/900");
+    expect(out.detail).toContain("990/990");
     expect(state.quotaUsed).toBeNull();
   });
 

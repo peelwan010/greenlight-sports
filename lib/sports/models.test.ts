@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { buildMlbBoardFromPayloads, parkFactorFor, predictBaseball, parseMlbStandings, probableStarter, regressRuns } from "./baseball";
+import { airDensity, buildMlbBoardFromPayloads, bullpenRunFactor, parkFactorFor, predictBaseball, parseMlbStandings, probableStarter, regressRuns, weatherRunFactor, windRunFactor } from "./baseball";
+import { assembleMlbInputs, formForTeam, inningsToDecimal, matchMlbEvents, parseBullpenLoad, parseMlbPitcherStats, parseMlbRecentForm, parseMlbSchedule, parseMlbVenues, parseOpenMeteoForecast, weatherAt } from "./mlb-inputs";
 import { buildTennisBoardFromPayloads, eloFromRanking, gameWinProb, parseTennisRankings, predictTennis, setScoreDistribution, surfaceFromText, tiebreakWinProb, tiebreakWinProbServing } from "./tennis";
 import { evaluateCandidate, toMarketQuote } from "./markets";
 import { parseTeamRates } from "./standings";
@@ -327,5 +328,299 @@ describe("sports backtesting and calibration", () => {
     const tennis = backtestTennis(completedTennisMatches(fx("tennis_atp_scoreboard.json")), new Map());
     expect(tennis.n).toBe(0);
     expect(tennis.skipped).toBeGreaterThan(0);
+  });
+
+  it("blends FIP into starter quality and applies weather to the run environment", () => {
+    const goodAway = { era: 4.0, innings: 120, strikeoutsPer9: 10, walksPer9: 2, homeRunsPer9: 1 };
+    const badAway = { era: 4.0, innings: 120, strikeoutsPer9: 5, walksPer9: 5, homeRunsPer9: 1.6 };
+    const withGood = predictBaseball({ homeRating: mlbRating, awayRating, awayStarter: goodAway, seed: "fip" });
+    const withBad = predictBaseball({ homeRating: mlbRating, awayRating, awayStarter: badAway, seed: "fip" });
+    expect(withGood.model.expectedHome).toBeLessThan(withBad.model.expectedHome);
+
+    const warm = predictBaseball({ homeRating: mlbRating, awayRating, weatherFactor: weatherRunFactor(90), seed: "wx" });
+    const neutral = predictBaseball({ homeRating: mlbRating, awayRating, weatherFactor: 1, seed: "wx" });
+    expect(warm.model.fairTotal).toBeGreaterThan(neutral.model.fairTotal);
+    expect(weatherRunFactor(70)).toBeCloseTo(1, 10);
+    expect(weatherRunFactor(0)).toBeCloseTo(0.9, 10);
+    expect(weatherRunFactor(110)).toBeCloseTo(1.1, 10);
+    expect(weatherRunFactor(null)).toBe(1);
+
+    // Air density physics: hot, humid, low-pressure air is thinner and raises the run environment.
+    const standard = airDensity(70, 1013.25, 50);
+    const hot = airDensity(95, 1013.25, 50);
+    const dry = airDensity(95, 1013.25, 10);
+    const lowPressure = airDensity(70, 980, 50);
+    expect(standard).toBeCloseTo(1.194, 2);
+    expect(hot).not.toBeNull();
+    expect(hot!).toBeLessThan(standard!);
+    expect(dry!).toBeGreaterThan(hot!);
+    expect(lowPressure!).toBeLessThan(standard!);
+    expect(weatherRunFactor(95, 1013.25, 50)).toBeGreaterThan(1);
+    expect(weatherRunFactor(40, 1030, 50)).toBeLessThan(1);
+    expect(weatherRunFactor(95, 1013.25, 50)).toBeLessThanOrEqual(1.1);
+    expect(windRunFactor(10)).toBeCloseTo(1.08, 10);
+    expect(windRunFactor(-10)).toBeCloseTo(0.92, 10);
+    expect(windRunFactor(null)).toBe(1);
+  });
+
+  it("turns wind direction into out/in relative to each open-air park bearing", () => {
+    const venues = parseMlbVenues({
+      venues: [
+        { id: 17, name: "Wrigley Field", fieldInfo: { roofType: "Open" }, location: { defaultCoordinates: { latitude: 41.95, longitude: -87.65 } } },
+        { id: 99, name: "Spring Field", fieldInfo: { roofType: "Open" }, location: { defaultCoordinates: { latitude: 30, longitude: -90 } } },
+      ],
+    });
+    expect(venues.get("17")?.azimuthDeg).toBe(37);
+    expect(venues.get("99")?.azimuthDeg).toBeNull();
+
+    // Wrigley's center field is at 37°, so wind FROM 217° blows straight out to center.
+    const base = {
+      elevation: 0,
+      hourly: {
+        time: ["2026-06-01T23:00"],
+        temperature_2m: [20],
+        wind_speed_10m: [16.09344],
+        relative_humidity_2m: [50],
+        surface_pressure: [1013],
+      },
+    };
+    const outForecast = parseOpenMeteoForecast({ ...base, hourly: { ...base.hourly, wind_direction_10m: [217] } })[0];
+    const inForecast = parseOpenMeteoForecast({ ...base, hourly: { ...base.hourly, wind_direction_10m: [37] } })[0];
+    const out = weatherAt(outForecast, "2026-06-01T23:10:00Z", 37)?.windOutMph;
+    const inn = weatherAt(inForecast, "2026-06-01T23:10:00Z", 37)?.windOutMph;
+    expect(out).toBeCloseTo(10, 4);
+    expect(inn).toBeCloseTo(-10, 4);
+    // Without a park bearing, no out/in component is invented.
+    expect(weatherAt(outForecast, "2026-06-01T23:10:00Z", null)?.windOutMph).toBeNull();
+    expect(weatherRunFactor(70, 1013, 50, 10)).toBeGreaterThan(1);
+    expect(weatherRunFactor(70, 1013, 50, -10)).toBeLessThan(1);
+  });
+
+  it("parses StatsAPI schedule, pitchers, venues and Open-Meteo weather", () => {
+    const events = [
+      {
+        id: "401815580",
+        date: "2026-06-01T23:10:00Z",
+        competitions: [
+          {
+            competitors: [
+              { homeAway: "home", team: { displayName: "Tampa Bay Rays", abbreviation: "TB" } },
+              { homeAway: "away", team: { displayName: "Detroit Tigers", abbreviation: "DET" } },
+            ],
+          },
+        ],
+      },
+    ];
+    const schedule = parseMlbSchedule({
+      dates: [
+        {
+          games: [
+            {
+              gamePk: 822974,
+              gameDate: "2026-06-01T23:10:00Z",
+              venue: { id: 12, name: "Tropicana Field" },
+              teams: {
+                home: { team: { name: "Tampa Bay Rays", abbreviation: "TB" }, probablePitcher: { id: 643377, fullName: "Griffin Jax" } },
+                away: { team: { name: "Detroit Tigers", abbreviation: "DET" }, probablePitcher: { id: 680744, fullName: "Ty Madden" } },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(schedule).toHaveLength(1);
+    expect(schedule[0].homePitcherId).toBe("643377");
+    expect(matchMlbEvents(events, schedule).get("401815580")?.venueName).toBe("Tropicana Field");
+
+    const pitchers = parseMlbPitcherStats({
+      people: [
+        {
+          id: 643377,
+          fullName: "Griffin Jax",
+          stats: [
+            {
+              group: { displayName: "pitching" },
+              type: { displayName: "season" },
+              splits: [
+                {
+                  stat: {
+                    era: "3.12",
+                    inningsPitched: "112.1",
+                    strikeoutsPer9Inn: "9.9",
+                    walksPer9Inn: "2.8",
+                    homeRunsPer9: "0.8",
+                    whip: "1.15",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(inningsToDecimal("112.1")).toBeCloseTo(112 + 1 / 3, 5);
+    expect(pitchers.get("643377")?.era).toBe(3.12);
+    expect(pitchers.get("643377")?.strikeoutsPer9).toBe(9.9);
+
+    const venues = parseMlbVenues({
+      venues: [{ id: 12, name: "Tropicana Field", fieldInfo: { roofType: "Dome" }, location: { defaultCoordinates: { latitude: 27.77, longitude: -82.65 } } }],
+    });
+    const forecast = parseOpenMeteoForecast({
+      elevation: 0,
+      hourly: {
+        time: ["2026-06-01T23:00", "2026-06-02T00:00"],
+        temperature_2m: [20, 21],
+        wind_speed_10m: [10, 12],
+        relative_humidity_2m: [55, 60],
+        surface_pressure: [1012, 1011],
+      },
+    })[0];
+    const parsedWeather = weatherAt(forecast, "2026-06-01T23:10:00Z");
+    expect(parsedWeather?.tempF).toBeCloseTo(68, 5);
+    expect(parsedWeather?.humidityPct).toBe(55);
+    expect(parsedWeather?.pressureHpa).toBe(1012);
+    // Elevation normalization: station pressure is lifted to sea level so altitude stays in the park factor.
+    const highAltitude = parseOpenMeteoForecast({
+      elevation: 1600,
+      hourly: { time: ["2026-06-01T23:00"], temperature_2m: [20], wind_speed_10m: [5], relative_humidity_2m: [40], surface_pressure: [835] },
+    })[0];
+    expect(weatherAt(highAltitude, "2026-06-01T23:10:00Z")?.pressureHpa).toBeGreaterThan(1000);
+
+    const inputs = assembleMlbInputs({
+      events,
+      schedule,
+      pitchers,
+      venues,
+      forecasts: new Map([["12", forecast]]),
+    });
+    const game = inputs.get("401815580");
+    expect(game?.homeStarter?.era).toBe(3.12);
+    // Dome roof stays weather-neutral even with a forecast available.
+    expect(game?.weather).toBeNull();
+    expect(game?.roof).toBe("Dome");
+  });
+
+  it("reports free StatsAPI and Open-Meteo sources on the MLB board when attempted", () => {
+    const board = buildMlbBoardFromPayloads({
+      scoreboard: fx("mlb_scoreboard.json"),
+      standings: parseMlbStandings(fx("mlb_standings_2025.json")),
+      inputs: new Map(),
+      inputsStatus: { attempted: true, statsApiOk: true, openMeteoOk: false, recentOk: true, bullpenOk: true },
+    });
+    const names = board.refresh.sources.map((s) => s.name);
+    expect(names).toContain("MLB StatsAPI probable starters");
+    expect(names).toContain("MLB StatsAPI recent form");
+    expect(names).toContain("MLB StatsAPI bullpen usage");
+    expect(names).toContain("Open-Meteo venue weather");
+    expect(board.refresh.sources.find((s) => s.name === "Open-Meteo venue weather")?.ok).toBe(false);
+  });
+
+  it("weights recent MLB results more heavily and blends that form into team expectations", () => {
+    const form = parseMlbRecentForm(
+      {
+        dates: [
+          {
+            date: "2026-06-01",
+            games: [
+              {
+                officialDate: "2026-06-01",
+                status: { detailedState: "Final" },
+                linescore: { teams: { home: { runs: 10 }, away: { runs: 2 } } },
+                teams: { home: { team: { name: "Cincinnati Reds" } }, away: { team: { name: "Cleveland Guardians" } } },
+              },
+            ],
+          },
+          {
+            date: "2026-05-12",
+            games: [
+              {
+                officialDate: "2026-05-12",
+                status: { detailedState: "Final" },
+                linescore: { teams: { home: { runs: 1 }, away: { runs: 2 } } },
+                teams: { home: { team: { name: "Cincinnati Reds" } }, away: { team: { name: "Cleveland Guardians" } } },
+              },
+            ],
+          },
+          {
+            date: "2026-05-20",
+            games: [
+              {
+                officialDate: "2026-05-20",
+                status: { detailedState: "Final" },
+                linescore: { teams: { home: { runs: 4 }, away: { runs: 3 } } },
+                teams: { home: { team: { name: "Cincinnati Reds" } }, away: { team: { name: "Cleveland Guardians" } } },
+              },
+            ],
+          },
+        ],
+      },
+      "2026-06-01",
+      10,
+    );
+    const reds = formForTeam(form, "Cincinnati Reds");
+    expect(reds).not.toBeNull();
+    expect(reds!.games).toBe(3);
+    // Time decay pulls the average toward the recent 10-run game instead of the raw 5-run mean.
+    expect(reds!.runsFor).toBeGreaterThan((10 + 1 + 4) / 3);
+
+    const standings = parseMlbStandings(fx("mlb_standings_2025.json"));
+    const withoutForm = buildMlbBoardFromPayloads({ scoreboard: fx("mlb_scoreboard.json"), standings });
+    const withForm = buildMlbBoardFromPayloads({
+      scoreboard: fx("mlb_scoreboard.json"),
+      standings,
+      form: new Map([
+        ["cincinnatireds", { teamName: "Cincinnati Reds", runsFor: 9, runsAgainst: 2, games: 15, weight: 9 }],
+        ["clevelandguardians", { teamName: "Cleveland Guardians", runsFor: 3, runsAgainst: 5, games: 15, weight: 9 }],
+      ]),
+    });
+    expect(withForm.games[0].model.expectedHome).toBeGreaterThan(withoutForm.games[0].model.expectedHome);
+  });
+
+  it("sums only reliever pitches per team from StatsAPI boxscores", () => {
+    const load = parseBullpenLoad([
+      {
+        teams: {
+          home: {
+            team: { name: "Tampa Bay Rays" },
+            players: {
+              p1: { stats: { pitching: { gamesStarted: 1, numberOfPitches: 95 } } },
+              p2: { stats: { pitching: { gamesStarted: 0, numberOfPitches: 20 } } },
+              p3: { stats: { pitching: { gamesStarted: 0, pitchesThrown: 15 } } },
+              p4: { stats: { batting: { atBats: 4 } } },
+            },
+          },
+          away: {
+            team: { name: "New York Yankees" },
+            players: {
+              q1: { stats: { pitching: { gamesStarted: 0, numberOfPitches: 12 } } },
+            },
+          },
+        },
+      },
+    ]);
+    expect(load.get("tampabayrays")).toBe(35);
+    expect(load.get("newyorkyankees")).toBe(12);
+  });
+
+  it("boosts opponent run expectation only when a bullpen is heavily used", () => {
+    expect(bullpenRunFactor(null)).toBe(1);
+    expect(bullpenRunFactor(60)).toBe(1);
+    expect(bullpenRunFactor(90)).toBe(1);
+    expect(bullpenRunFactor(160)).toBeGreaterThan(1);
+    expect(bullpenRunFactor(160)).toBeLessThanOrEqual(1.06);
+    expect(bullpenRunFactor(400)).toBe(1.06);
+
+    const standings = parseMlbStandings(fx("mlb_standings_2025.json"));
+    const baseline = buildMlbBoardFromPayloads({ scoreboard: fx("mlb_scoreboard.json"), standings });
+    const tiredHome = buildMlbBoardFromPayloads({
+      scoreboard: fx("mlb_scoreboard.json"),
+      standings,
+      inputs: new Map([
+        ["401917876", { homeStarter: null, awayStarter: null, homeBullpenPitches: 180, awayBullpenPitches: null, weather: null, venue: null, roof: null }],
+      ]),
+    });
+    const game = (b: typeof baseline) => b.games[0];
+    expect(game(tiredHome).model.expectedAway).toBeGreaterThan(game(baseline).model.expectedAway);
+    expect(game(tiredHome).model.expectedHome).toBeCloseTo(game(baseline).model.expectedHome, 5);
   });
 });

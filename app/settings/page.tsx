@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { SlidersHorizontal, Wrench } from "lucide-react";
+import { ClipboardCheck, SlidersHorizontal, Wrench } from "lucide-react";
 import SettingsTabs from "@/components/SettingsTabs";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +16,12 @@ const OPTIONS = [
     label: "Health & repair",
     icon: Wrench,
     description: "Check settlement, learning, quota, sport switches and feeds, and fix each problem with one tap.",
+  },
+  {
+    href: "/settings/operations",
+    label: "Operations",
+    icon: ClipboardCheck,
+    description: "Six live checks for budgets, settlement, PropLine, Actions minutes and key expiry reminders.",
   },
 ] as const;
 

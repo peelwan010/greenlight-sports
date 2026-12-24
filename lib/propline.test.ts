@@ -10,6 +10,7 @@ import {
   proplineQuota,
   proplineQuotaScope,
   reserveProplineQuota,
+  verifyProplineKey,
 } from "./propline";
 
 const NOW = Date.parse("2026-12-22T18:00:00Z");
@@ -225,7 +226,15 @@ describe("PropLine cache and failure handling", () => {
     expect(headers["X-API-Key"]).toBe("test-key");
     expect(fetchMock.mock.calls[0][0]).not.toContain("test-key");
     expect(fetchMock.mock.calls[0][0]).toContain("bookmakers=draftkings,fanduel,betmgm");
-    expect(proplineQuota(NOW)).toEqual({ day: "2026-12-22", used: 1, limit: 900 });
+    expect(proplineQuota(NOW)).toMatchObject({
+      day: "2026-12-22",
+      used: 1,
+      limit: 990,
+      regularUsed: 1,
+      liveUsed: 0,
+      regularLimit: 297,
+      liveLimit: 693,
+    });
 
     const cached = await loadProplineNbaMarkets(false, NOW + 30_000);
     expect(cached.markets).toHaveLength(3);
@@ -256,47 +265,64 @@ describe("PropLine cache and failure handling", () => {
     expect(snap.markets).toHaveLength(3);
   }, 10_000);
 
-  it("uses one atomic D1 upsert per request and stops at the daily guard", async () => {
-    let used = 899;
-    let writes = 0;
-    const db = {
-      prepare: (sql: string) => ({
-        bind: (...args: any[]) => ({
-          all: async () => {
-            if (sql.includes("INSERT INTO provider_quota")) {
-              if (used < 900) {
-                used += 1;
-                writes += 1;
-                return { results: [{ used }], success: true };
-              }
-              return { results: [], success: true };
-            }
-            return { results: [{ used }], success: true };
-          },
-          first: async () => ({ used }),
-          run: async () => ({ success: true }),
-        }),
-        first: async () => ({ used }),
-        all: async () => ({ results: [{ used }], success: true }),
-        run: async () => ({ success: true }),
-      }),
-      batch: async () => [],
-    } as any;
-    const first = await reserveProplineQuota(db, NOW);
-    expect(first).toEqual({ allowed: true, used: 900, shared: true });
-    expect(proplineQuotaScope()).toBe("shared");
-    const second = await reserveProplineQuota(db, NOW);
-    expect(second).toEqual({ allowed: false, used: 900, shared: true });
-    expect(writes).toBe(1);
-    expect(proplineQuota(NOW)).toEqual({ day: "2026-12-22", used: 900, limit: 900 });
+  it("splits the guard 70/30 and lets live requests use only the live reserve", async () => {
+    const regular = await reserveProplineQuota(null, NOW);
+    expect(regular).toEqual({ allowed: true, used: 1, shared: false });
+    expect(proplineQuotaScope()).toBe("process");
+    expect(proplineQuota(NOW)).toMatchObject({
+      day: "2026-12-22",
+      used: 1,
+      limit: 990,
+      regularUsed: 1,
+      liveUsed: 0,
+      regularLimit: 297,
+      liveLimit: 693,
+    });
+
+    const beforeGame = await reserveProplineQuota(null, NOW, { liveActive: false });
+    expect(beforeGame.allowed).toBe(true);
+    expect(proplineQuota(NOW).liveUsed).toBe(0);
+
+    const live = await reserveProplineQuota(null, NOW, { liveActive: true });
+    expect(live.allowed).toBe(true);
+    expect(proplineQuota(NOW).liveUsed).toBe(1);
   });
 
-  it("falls back to the per-process guard when D1 is unavailable", async () => {
+  it("paces the daytime share across the day before releasing the live reserve", async () => {
+    // NOW is 18:00 UTC, so 75% of the 297 regular allowance (223) has accrued.
+    for (let i = 0; i < 223; i++) {
+      expect((await reserveProplineQuota(null, NOW)).allowed).toBe(true);
+    }
+    expect((await reserveProplineQuota(null, NOW)).reason).toBe("regular_pace");
+    expect((await reserveProplineQuota(null, NOW, { liveActive: true })).allowed).toBe(true);
+
+    const late = Date.UTC(2026, 11, 22, 23, 59, 59);
+    const released = await reserveProplineQuota(null, late, { borrowLive: true });
+    expect(released.allowed).toBe(true);
+  });
+
+  it("refuses requests on a shared database whose budget migration is missing", async () => {
     const brokenDb = { prepare: () => { throw new Error("no such table: provider_quota"); } } as any;
     const first = await reserveProplineQuota(brokenDb, NOW);
-    expect(first).toEqual({ allowed: true, used: 1, shared: false });
-    expect(proplineQuotaScope()).toBe("process");
-    expect(proplineQuota(NOW)).toEqual({ day: "2026-12-22", used: 1, limit: 900 });
+    expect(first).toEqual({ allowed: false, used: 0, shared: true, reason: "migration_missing" });
+    expect(proplineQuotaScope()).toBe("shared");
+    expect(proplineQuota(NOW).used).toBe(0);
+  });
+
+  it("verifies the key with an authenticated check and reports rejection without exposing it", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 401 });
+    vi.stubGlobal("fetch", fetchMock);
+    const rejected = await verifyProplineKey(true, NOW);
+    expect(rejected).toEqual({ ok: false, status: 401, error: "rejected" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1].headers["X-API-Key"]).toBe("test-key");
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain("test-key");
+
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200 });
+    expect(await verifyProplineKey(true, NOW + 1)).toEqual({ ok: true, status: 200, error: null });
+
+    fetchMock.mockRejectedValueOnce(new Error("offline"));
+    expect(await verifyProplineKey(true, NOW + 2)).toEqual({ ok: false, status: null, error: "unreachable" });
   });
 
   it("deduplicates concurrent requests into one provider call", async () => {
