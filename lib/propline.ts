@@ -5,7 +5,7 @@ import { resolveLedgerDb, type D1Like } from "./ledger-store";
 import { powerNoVig } from "./odds";
 import { allocateDailyBudget, reserveDailyBudget, resetProcessDailyBudgets } from "./daily-budget";
 import { clearOddsFallbackCache, loadEvqbetNbaMarkets, loadUnabatedNbaMarkets, retryAfterMs } from "./odds-fallback";
-import { seasonInfo } from "./sport-settings";
+import { loadSportSettings, resolveSportSetting } from "./sport-settings";
 
 export const PROPLINE_BASE = "https://api.prop-line.com/v1";
 export const PROPLINE_MARKETS = [
@@ -82,20 +82,77 @@ let sportQuota = new Map<string, { pre: number; live: number }>();
 let sportQuotaDay = "";
 
 export type ProplineBudgetSport = "nba" | "football" | "mlb" | "tennis";
+export type EnabledSportsMap = Record<ProplineBudgetSport, boolean>;
 
-/** Active daily cap for one sport, shifting MLB's 10% to NBA during MLB off-season. */
-export function proplineSportBudget(sport: ProplineBudgetSport, nowMs: number = Date.now()): { share: number; total: number; pre: number; live: number } {
-  const mlbActive = seasonInfo("mlb", new Date(nowMs)).inSeason;
-  return (mlbActive ? PROPLINE_SPORT_BUDGETS.inSeason : PROPLINE_SPORT_BUDGETS.mlbOffSeason)[sport];
+const BASE_WEIGHTS: Record<ProplineBudgetSport, number> = {
+  nba: 0.7,
+  football: 0.15,
+  mlb: 0.1,
+  tennis: 0.05,
+};
+const LIVE_RATIO: Record<ProplineBudgetSport, number> = {
+  nba: 0.6,
+  football: 30 / 135,
+  mlb: 0,
+  tennis: 0,
+};
+
+/**
+ * Redistribute daily budget proportionally across enabled sports.
+ * When all 4 are on, returns the exact 70/15/10/5 division.
+ * When any sport switch is off, its share flows to the remaining on sports.
+ */
+export function allocateSportBudgets(
+  total: number,
+  enabled: EnabledSportsMap,
+): Record<ProplineBudgetSport, { share: number; total: number; pre: number; live: number }> {
+  const keys: ProplineBudgetSport[] = ["nba", "football", "mlb", "tennis"];
+  const activeWeight = keys.reduce((sum, k) => sum + (enabled[k] ? BASE_WEIGHTS[k] : 0), 0);
+  const out = {} as Record<ProplineBudgetSport, { share: number; total: number; pre: number; live: number }>;
+  let remaining = Math.max(0, Math.floor(total));
+  const activeKeys = keys.filter((k) => enabled[k]);
+  for (const k of keys) {
+    if (!enabled[k] || activeWeight <= 0) {
+      out[k] = { share: 0, total: 0, pre: 0, live: 0 };
+      continue;
+    }
+    const share = BASE_WEIGHTS[k] / activeWeight;
+    const isLast = k === activeKeys[activeKeys.length - 1];
+    const sportTotal = isLast ? remaining : Math.round(total * share);
+    const bounded = Math.min(remaining, Math.max(0, sportTotal));
+    remaining -= bounded;
+    const live = Math.round(bounded * LIVE_RATIO[k]);
+    out[k] = { share, total: bounded, pre: bounded - live, live };
+  }
+  return out;
 }
 
-function allowSportCall(sport: ProplineBudgetSport, liveActive: boolean, nowMs: number): boolean {
+async function enabledSportsAt(db: D1Like | null, nowMs: number): Promise<EnabledSportsMap> {
+  const now = new Date(nowMs);
+  const modes = await loadSportSettings(db, { now: nowMs }).catch(() => ({ nba: "on", mlb: "on", tennis: "on" }) as const);
+  return {
+    football: true,
+    nba: resolveSportSetting("nba", modes.nba, now).enabled,
+    mlb: resolveSportSetting("mlb", modes.mlb, now).enabled,
+    tennis: resolveSportSetting("tennis", modes.tennis, now).enabled,
+  };
+}
+
+/** Active daily cap for one sport using current switch states (or an explicit enabled map). */
+export function proplineSportBudget(
+  sport: ProplineBudgetSport,
+  enabled: EnabledSportsMap = { nba: true, football: true, mlb: true, tennis: true },
+): { share: number; total: number; pre: number; live: number } {
+  return allocateSportBudgets(DAILY_REQUEST_GUARD, enabled)[sport];
+}
+
+function allowSportCall(sport: ProplineBudgetSport, liveActive: boolean, nowMs: number, enabled: EnabledSportsMap): boolean {
   const day = new Date(nowMs).toISOString().slice(0, 10);
   if (sportQuotaDay !== day) {
     sportQuotaDay = day;
     sportQuota.clear();
   }
-  const budget = proplineSportBudget(sport, nowMs);
+  const budget = proplineSportBudget(sport, enabled);
   const cap = liveActive ? budget.live : budget.pre;
   if (cap <= 0) return false;
   const cur = sportQuota.get(sport) ?? { pre: 0, live: 0 };
@@ -724,7 +781,8 @@ export async function loadProplineSoccerOdds(
     const db = await resolveLedgerDb().catch(() => null);
     await hydrateLiveSchedule(db, nowMs);
     const live = proplineLiveState(nowMs);
-    if (!allowSportCall("football", live.liveActive, nowMs)) {
+    const enabled = await enabledSportsAt(db, nowMs);
+    if (!allowSportCall("football", live.liveActive, nowMs, enabled)) {
       return hit ? { ...hit.snapshot, stale: true, error: "PropLine football daily budget reached" } : { ...empty, error: "PropLine football daily budget reached" };
     }
     const quotaCheck = await reserveProplineQuota(db, nowMs, live);
@@ -751,8 +809,8 @@ export async function loadProplineSoccerOdds(
 }
 
 /**
- * Season-aware pre-game PropLine odds loader for MLB and Tennis.
- * Respects PROPLINE_SPORT_BUDGETS (MLB is automatically 0 in off-season; Tennis is pre-game only).
+ * Switch- and season-aware pre-game PropLine odds loader for MLB and Tennis.
+ * When a sport switch is off (or off-season in auto mode), its share shifts to the active sports.
  */
 export async function loadProplineSportOdds(
   sport: "mlb" | "tennis",
@@ -765,13 +823,13 @@ export async function loadProplineSportOdds(
   const hit = soccerCache.get(cacheKey);
   const ttl = force ? 5 * 60_000 : sport === "tennis" ? 30 * 60_000 : 15 * 60_000;
   if (hit && nowMs - hit.at < ttl) return hit.snapshot;
-  const budget = proplineSportBudget(sport, nowMs);
-  if (budget.pre <= 0) return { ...empty, error: `${sport.toUpperCase()} PropLine odds paused (off-season or 0 budget)` };
   const key = proplineApiKey();
   if (!key) return hit ? { ...hit.snapshot, stale: true, error: "PropLine API key not configured" } : { ...empty, error: "PropLine API key not configured" };
   try {
     const db = await resolveLedgerDb().catch(() => null);
-    if (!allowSportCall(sport, false, nowMs)) {
+    const enabled = await enabledSportsAt(db, nowMs);
+    if (!enabled[sport]) return { ...empty, error: `${sport.toUpperCase()} PropLine odds paused (switch off)` };
+    if (!allowSportCall(sport, false, nowMs, enabled)) {
       return hit ? { ...hit.snapshot, stale: true, error: `PropLine ${sport} daily budget reached` } : { ...empty, error: `PropLine ${sport} daily budget reached` };
     }
     const quotaCheck = await reserveProplineQuota(db, nowMs, { liveActive: false, borrowLive: false });
