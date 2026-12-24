@@ -8,7 +8,7 @@ export function isNewSportKey(value: string): value is LeagueKey {
   return (NEW_SPORT_KEYS as string[]).includes(value);
 }
 
-export async function getSportBoard(sport: LeagueKey, opts: { force?: boolean; now?: Date } = {}): Promise<SportsBoard> {
+export async function getSportBoard(sport: LeagueKey, opts: { force?: boolean; now?: Date; ignoreSwitch?: boolean } = {}): Promise<SportsBoard> {
   switch (sport) {
     case "mlb":
       return getMlbBoard(opts);

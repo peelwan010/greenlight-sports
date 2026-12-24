@@ -481,15 +481,7 @@ async function defaultRefresh(sport: BoardSport, db: D1Like | null, now: Date): 
 
   const { getSportBoard } = await import("./sports/index");
   const { recordSportsBoard } = await import("./ledger-hook");
-  const { isSportEnabled } = await import("./sport-settings");
-  const key = sport === "mlb" ? "mlb" : "tennis";
-  if (!(await isSportEnabled(key, { db, now }))) {
-    return { ok: true, action: `refresh:${sport}`, title: `${sport === "mlb" ? "MLB" : "Tennis"} skipped`, detail: `${sport === "mlb" ? "MLB" : "Tennis"} is switched off in Sports settings, so nothing was fetched.` };
-  }
-  const board = await getSportBoard(sport, { force: true, now });
-  if (board.disabled) {
-    return { ok: true, action: `refresh:${sport}`, title: `${sport === "mlb" ? "MLB" : "Tennis"} skipped`, detail: "This sport is switched off in Sport settings." };
-  }
+  const board = await getSportBoard(sport, { force: true, now, ignoreSwitch: true });
   let ledgerNote = "";
   try {
     await recordSportsBoard(board);

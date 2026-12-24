@@ -531,10 +531,10 @@ async function loadRankings(tour: "atp" | "wta"): Promise<{ map: Map<string, Ran
   return { map: payload ? parseTennisRankings(payload) : new Map(), payload };
 }
 
-export async function getTennisBoard(opts: { force?: boolean; now?: Date } = {}): Promise<SportsBoard> {
+export async function getTennisBoard(opts: { force?: boolean; now?: Date; ignoreSwitch?: boolean } = {}): Promise<SportsBoard> {
   const now = opts.now ?? new Date();
   const stamp = now.toISOString();
-  if (!(await isSportEnabled("tennis", { now }))) {
+  if (!opts.ignoreSwitch && !(await isSportEnabled("tennis", { now }))) {
     return {
       sport: "tennis",
       league: "Tennis",

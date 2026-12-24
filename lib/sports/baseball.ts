@@ -505,10 +505,10 @@ async function loadMlbStandings(seasonYear: number): Promise<{ map: Map<string, 
   return { map: new Map(), ok: false };
 }
 
-export async function getMlbBoard(opts: { force?: boolean; now?: Date } = {}): Promise<SportsBoard> {
+export async function getMlbBoard(opts: { force?: boolean; now?: Date; ignoreSwitch?: boolean } = {}): Promise<SportsBoard> {
   const now = opts.now ?? new Date();
   const stamp = now.toISOString();
-  if (!(await isSportEnabled("mlb", { now }))) {
+  if (!opts.ignoreSwitch && !(await isSportEnabled("mlb", { now }))) {
     return {
       sport: "mlb",
       league: "MLB",
