@@ -1,3 +1,4 @@
+import Link from "next/link";
 import SportSettings from "@/components/SportSettings";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +15,21 @@ export default function SportSettingsPage() {
       </p>
       <div className="mt-6">
         <SportSettings />
+      </div>
+      <div className="mt-8 border-t border-white/[0.08] pt-5">
+        <Link
+          href="/settings/health"
+          prefetch={false}
+          className="card-soft flex items-center justify-between gap-3 p-4 text-[13px] text-[var(--heading)] underline-offset-2 hover:border-[var(--gold-line)]"
+        >
+          <span>
+            <span className="font-semibold">Health &amp; repair</span>
+            <span className="mt-0.5 block text-[12px] text-[var(--muted)]">
+              Run checks on settlement, learning, quota and feeds, and fix each problem with one tap.
+            </span>
+          </span>
+          <span className="text-[var(--accent)]">Open →</span>
+        </Link>
       </div>
     </div>
   );

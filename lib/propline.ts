@@ -33,7 +33,7 @@ export interface ProplineSnapshot {
   error: string | null;
 }
 
-const DAILY_REQUEST_GUARD = 900;
+export const DAILY_REQUEST_GUARD = 900;
 const FAILURE_BACKOFF_MS = 30_000;
 
 let cache: { at: number; snapshot: ProplineSnapshot } | null = null;

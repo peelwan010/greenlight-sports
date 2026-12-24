@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, SlidersHorizontal, X } from "lucide-react";
+import { Menu, SlidersHorizontal, Wrench, X } from "lucide-react";
 
 const SPORTS: { href: string; label: string; note: string; shortLabel?: string }[] = [
   { href: "/football", label: "Football", note: "EPL, UCL & more" },
@@ -120,6 +120,14 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
               Sports settings
             </Link>
+            <Link
+              href="/settings/health" prefetch={false}
+              aria-label="Health and repair"
+              className={`${navLink(pathname.startsWith("/settings/health"))} ml-1`}
+            >
+              <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+              Health
+            </Link>
           </nav>
 
           <button
@@ -182,15 +190,27 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             <div className="mt-4 border-t border-white/[0.08] pt-3">
               <Link
                 href="/settings/sports" prefetch={false}
-                aria-current={pathname.startsWith("/settings") ? "page" : undefined}
+                aria-current={pathname === "/settings/sports" || pathname === "/settings" ? "page" : undefined}
                 className={`flex min-h-11 items-center gap-2 rounded-[var(--radius-sm)] border px-3.5 text-[14px] font-semibold transition-colors ${
-                  pathname.startsWith("/settings")
+                  pathname === "/settings/sports" || pathname === "/settings"
                     ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--heading)]"
                     : "border-transparent text-[var(--muted)] hover:bg-white/[0.04] hover:text-[var(--heading)]"
                 }`}
               >
                 <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
                 Sports settings
+              </Link>
+              <Link
+                href="/settings/health" prefetch={false}
+                aria-current={pathname.startsWith("/settings/health") ? "page" : undefined}
+                className={`mt-1.5 flex min-h-11 items-center gap-2 rounded-[var(--radius-sm)] border px-3.5 text-[14px] font-semibold transition-colors ${
+                  pathname.startsWith("/settings/health")
+                    ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--heading)]"
+                    : "border-transparent text-[var(--muted)] hover:bg-white/[0.04] hover:text-[var(--heading)]"
+                }`}
+              >
+                <Wrench className="h-4 w-4" aria-hidden="true" />
+                Health &amp; repair
               </Link>
             </div>
           </nav>
