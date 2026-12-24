@@ -233,8 +233,8 @@ export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean;
   const settings = await loadSettings(opts.db);
   const nbaEnabled = await isSportEnabled("nba", { now, db: opts.db });
   const [footballBoard, basketballBoard] = await Promise.all([
-    getFootballBoard({ force: opts.force, now, settings }).catch(() => null),
-    nbaEnabled ? getBasketballBoard({ force: opts.force, now, settings }).catch(() => null) : Promise.resolve(null),
+    getFootballBoard({ force: opts.force, now, settings, scoreboardBudget: 24, intelBudget: 2 }).catch(() => null),
+    nbaEnabled ? getBasketballBoard({ force: opts.force, now, settings, maxSummaries: 3 }).catch(() => null) : Promise.resolve(null),
   ]);
   const [football, basketball] = await Promise.all([
     footballBoard ? buildFootballDashboard(footballBoard, now, opts.db).catch(() => null) : null,

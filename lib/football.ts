@@ -17,7 +17,7 @@ import { simulateFootball, hashSeed } from "./monte-carlo";
 // ESPN rate-limits bursts (HTTP 403) and Cloudflare caps subrequests per invocation (50), so
 // each build fetches a capped slice of scoreboards and intel and serves the rest from snapshots.
 const SCOREBOARD_FETCH_BUDGET = 32;
-const INTEL_FETCH_BUDGET = 16;
+const INTEL_FETCH_BUDGET = 8;
 
 function normalizeFixtureTeam(raw: string): string {
   return String(raw ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
@@ -878,7 +878,7 @@ async function fetchSoccerTeamInjuries(
   return players;
 }
 
-export async function getFootballBoard(opts: { force?: boolean; league?: string; days?: number; now?: Date; settings?: ModelSettings } = {}): Promise<FootballBoard> {
+export async function getFootballBoard(opts: { force?: boolean; league?: string; days?: number; now?: Date; settings?: ModelSettings; scoreboardBudget?: number; intelBudget?: number } = {}): Promise<FootballBoard> {
   const data = footballData();
   const settings = opts.settings ?? DEFAULT_SETTINGS;
   const days = opts.days ?? 5;
@@ -897,10 +897,7 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
   // Yesterday, today and tomorrow in IST cover every dashboard window (−24h … +24h).
   const dayOffsets = Array.from({ length: Math.min(days, 2) + 1 }, (_, i) => i - 1);
   const proplineByLeague = new Map<string, ProplineFixtureOdds[]>();
-  const proplineSlugs = [...new Set([
-    ...extraComps.map((c) => c.espn as string),
-    ...leagues.map((l) => String(l.espn)),
-  ])].filter((slug) => proplineSoccerKey(slug));
+  const proplineSlugs = [...new Set(leagues.map((l) => String(l.espn)))].filter((slug) => proplineSoccerKey(slug));
   await Promise.resolve(mapLimit(proplineSlugs, 3, async (slug) => {
     const snap = await loadProplineSoccerOdds(slug, opts.force).catch(() => null);
     if (snap?.fixtures.length) proplineByLeague.set(slug, snap.fixtures);
@@ -911,8 +908,8 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
     ...dayOffsets.map((d) => snapshotTimes.get(`${ESPN_BASE}/soccer/${espn}/scoreboard?dates=${istDateString(d, now)}`) ?? 0),
   );
   const extraOrder = [...extraComps].sort((a, b) => stalestSnapshot(a.espn) - stalestSnapshot(b.espn));
-  const scoreboardBudget: { remaining: number; skipped: Set<string> } = { remaining: SCOREBOARD_FETCH_BUDGET, skipped: new Set() };
-  const intelBudget = { remaining: INTEL_FETCH_BUDGET };
+  const scoreboardBudget: { remaining: number; skipped: Set<string> } = { remaining: opts.scoreboardBudget ?? SCOREBOARD_FETCH_BUDGET, skipped: new Set() };
+  const intelBudget = { remaining: opts.intelBudget ?? INTEL_FETCH_BUDGET };
 
   const fetchExtraComps = () => Promise.resolve(mapLimit(extraOrder, 2, async (competition) => {
     const slug = competition.espn as string;

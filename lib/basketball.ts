@@ -802,7 +802,7 @@ function buildMarketMatcher(game: BballGame): (m: PlayerMarket) => boolean {
   };
 }
 
-export async function getBasketballBoard(opts: { force?: boolean; days?: number; now?: Date; settings?: ModelSettings } = {}): Promise<BasketballBoard> {
+export async function getBasketballBoard(opts: { force?: boolean; days?: number; now?: Date; settings?: ModelSettings; maxSummaries?: number } = {}): Promise<BasketballBoard> {
   const data = basketballData();
   const settings = opts.settings ?? DEFAULT_SETTINGS;
   const proplinePromise = loadProplineNbaMarkets(!!opts.force);
@@ -837,7 +837,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     const kickoffMs = Date.parse(ev.date ?? "");
     return Number.isFinite(kickoffMs) && kickoffMs > nowMs && kickoffMs <= nowMs + 2 * 24 * 3600 * 1000;
   });
-  await mapLimit(summaryEvents, 3, async (ev) => {
+  await mapLimit(opts.maxSummaries === undefined ? summaryEvents : summaryEvents.slice(0, opts.maxSummaries), 3, async (ev) => {
     const summary = await espnJson(`${ESPN_BASE}/basketball/nba/summary?event=${ev.id}`, opts.force).catch(() => null);
     summaries.set(String(ev.id), summary);
   });
