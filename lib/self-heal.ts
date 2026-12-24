@@ -1,5 +1,6 @@
 import type { D1Like } from "./ledger-store";
-import { DAILY_REQUEST_GUARD, proplineApiKey, verifyProplineKey, type ProplineKeyCheck } from "./propline";
+import { DAILY_REQUEST_GUARD, lastOddsAttempt, proplineApiKey, verifyProplineKey, type ProplineKeyCheck } from "./propline";
+import { fallbackProviderStatus } from "./odds-fallback";
 import { applyD1BudgetMigration, budgetMigrationState } from "./d1-budget";
 import { getResolvedSportSettings, saveSportSetting, type SwitchableSport } from "./sport-settings";
 import { settleDuePredictions } from "./ledger-settle";
@@ -342,15 +343,44 @@ export async function diagnoseHealth(db: D1Like | null, now = new Date()): Promi
 
 export async function proplineKeyCheck(check: () => Promise<ProplineKeyCheck> = () => verifyProplineKey()): Promise<HealthCheck> {
   if (!proplineApiKey()) {
+    const fallback = fallbackProviderStatus();
+    if (fallback.evqbet || fallback.unabated) {
+      const names = [fallback.evqbet ? "EvqBet" : "", fallback.unabated ? "Unabated" : ""].filter(Boolean).join(" then ");
+      return {
+        id: "propline-key",
+        status: "warn",
+        title: "PropLine key is missing; fallback is active",
+        detail: `PROPLINE_API_KEY is not set, so player props are served by ${names}. Add PROPLINE_API_KEY in the host's environment settings for the primary source.`,
+      };
+    }
     return {
       id: "propline-key",
       status: "warn",
       title: "Player-prop data source key is missing",
-      detail: "PROPLINE_API_KEY is not set in this environment, so basketball player props and live props are skipped. Add it in the host's environment settings (Vault).",
+      detail: "No player-prop key is set (PROPLINE_API_KEY, EVQBET_API_KEY or UNABATED_API_KEY), so basketball player props and live props are skipped. Add one or more in the host's environment settings (Vault).",
     };
   }
   const result = await check();
   if (result.ok) {
+    const last = lastOddsAttempt();
+    if (last && Date.now() - last.at < 10 * 60_000) {
+      if (last.provider && last.provider !== "PropLine") {
+        return {
+          id: "propline-key",
+          status: "warn",
+          title: `Fallback active: prices come from ${last.provider}`,
+          detail: `The PropLine key is valid, but the last prop refresh failed${last.error ? ` (${last.error})` : ""} and ${last.provider} served the prices.`,
+        };
+      }
+      if (!last.provider) {
+        return {
+          id: "propline-key",
+          status: "warn",
+          title: "PropLine key is valid, but the last refresh failed",
+          detail: `The last prop refresh did not return data${last.error ? ` (${last.error})` : ""}. Prices are stale until a provider recovers.`,
+        };
+      }
+    }
     return { id: "propline-key", status: "ok", title: "PropLine key accepted", detail: "A small authenticated request succeeded, so player props and live props can be priced." };
   }
   if (result.error === "rejected") {

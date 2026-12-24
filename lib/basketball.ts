@@ -364,7 +364,15 @@ export function evaluateProp(args: {
 const MAX_QUOTE_AGE_MS = 10 * 60_000;
 
 const normalizeMarketId = (raw: unknown) => String(raw ?? "").replace(/^nba:/i, "").trim();
-const normalizeMarketName = (raw: unknown) => String(raw ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+const normalizeMarketName = (raw: unknown) =>
+  String(raw ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+(jr|sr|ii|iii|iv)$/, "")
+    .replace(/[^a-z0-9]/g, "");
 
 function isFreshPlayerMarket(m: PlayerMarket, nowMs: number): boolean {
   const stamp = Date.parse(m.providerTimestamp || m.retrievedAt || "");

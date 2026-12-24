@@ -4,6 +4,7 @@ import type { BestPrice, ParsedOdds } from "./espn";
 import { resolveLedgerDb, type D1Like } from "./ledger-store";
 import { powerNoVig } from "./odds";
 import { allocateDailyBudget, reserveDailyBudget, resetProcessDailyBudgets } from "./daily-budget";
+import { clearOddsFallbackCache, loadEvqbetNbaMarkets, loadUnabatedNbaMarkets, retryAfterMs } from "./odds-fallback";
 
 export const PROPLINE_BASE = "https://api.prop-line.com/v1";
 export const PROPLINE_MARKETS = [
@@ -27,11 +28,14 @@ const MARKET_TO_STAT: Record<string, BballStat> = {
   player_points_rebounds_assists: "pra",
 };
 
+export type OddsProvider = "PropLine" | "EvqBet" | "Unabated";
+
 export interface ProplineSnapshot {
   markets: PlayerMarket[];
   fetchedAt: string | null;
   stale: boolean;
   error: string | null;
+  provider?: OddsProvider;
 }
 
 export const PROPLINE_PLAN_LIMIT = 1000;
@@ -44,6 +48,12 @@ let cache: { at: number; snapshot: ProplineSnapshot } | null = null;
 const soccerCache = new Map<string, { at: number; snapshot: ProplineSoccerSnapshot }>();
 let inFlightUntil = 0;
 let failureUntil = 0;
+let lastAttempt: { at: number; provider: OddsProvider | null; error: string | null } | null = null;
+
+/** Which provider last served (or failed to serve) NBA props, for health reporting. */
+export function lastOddsAttempt(): { at: number; provider: OddsProvider | null; error: string | null } | null {
+  return lastAttempt;
+}
 let quota = { day: "", used: 0, regularUsed: 0, liveUsed: 0 };
 let quotaScope: "shared" | "process" = "process";
 let liveGames: { start: number; end: number; live: boolean }[] = [];
@@ -55,11 +65,13 @@ export function clearProplineCache(): void {
   soccerCache.clear();
   inFlightUntil = 0;
   failureUntil = 0;
+  lastAttempt = null;
   quota = { day: "", used: 0, regularUsed: 0, liveUsed: 0 };
   quotaScope = "process";
   liveGames = [];
   liveScheduleKnown = false;
   liveScheduleDay = "";
+  clearOddsFallbackCache();
   resetProcessDailyBudgets();
 }
 
@@ -363,14 +375,13 @@ export function parseProplineOdds(payload: unknown, retrievedAt: string = new Da
   return markets;
 }
 
-/** Fetch PropLine NBA player odds with caching and last-good fallback on failure. */
+/** Fetch NBA player odds: PropLine primary, EvqBet then Unabated automatic fallback. */
 export async function loadProplineNbaMarkets(force = false, nowMs: number = Date.now()): Promise<ProplineSnapshot> {
   if (!force && cache && nowMs - cache.at < CACHE_TTL_MS) return cache.snapshot;
-  const failureSnapshot = (error: string): ProplineSnapshot =>
-    cache ? { ...cache.snapshot, stale: true, error } : { markets: [], fetchedAt: null, stale: true, error };
-  if (!force && failureUntil > nowMs) return failureSnapshot("PropLine temporarily paused after a failed request");
-  const key = proplineApiKey();
-  if (!key) return failureSnapshot("PropLine API key not configured");
+  const failureSnapshot = (error: string): ProplineSnapshot => {
+    lastAttempt = { at: nowMs, provider: null, error };
+    return cache ? { ...cache.snapshot, stale: true, error } : { markets: [], fetchedAt: null, stale: true, error };
+  };
   if (inFlightUntil > Date.now()) {
     const deadline = Date.now() + IN_FLIGHT_TIMEOUT_MS;
     while (inFlightUntil > Date.now() && Date.now() < deadline) {
@@ -381,42 +392,77 @@ export async function loadProplineNbaMarkets(force = false, nowMs: number = Date
   }
   inFlightUntil = Date.now() + IN_FLIGHT_TIMEOUT_MS + 500;
   const retrievedAt = new Date(nowMs).toISOString();
+  const errors: string[] = [];
   // No shared in-flight promise: on Cloudflare Workers an I/O promise belongs to the
   // request that started it, and handing it to another request throws.
   try {
-    const db = await resolveLedgerDb();
-    await hydrateLiveSchedule(db, nowMs);
-    const live = proplineLiveState(nowMs);
-    const reservation = await reserveProplineQuota(db, nowMs, live);
-    if (!reservation.allowed) {
-      return failureSnapshot(
-        reservation.reason === "migration_missing"
-          ? "Budget storage is not migrated (0014); request refused"
-          : reservation.reason === "regular_pace"
-            ? "PropLine daytime request budget reached"
-            : "PropLine daily request guard reached",
-      );
+    const db = await resolveLedgerDb().catch(() => null);
+    const accept = (markets: PlayerMarket[], provider: OddsProvider): ProplineSnapshot => {
+      const snapshot: ProplineSnapshot = { markets, fetchedAt: retrievedAt, stale: false, error: null, provider };
+      cache = { at: nowMs, snapshot };
+      lastAttempt = { at: nowMs, provider, error: null };
+      return snapshot;
+    };
+
+    const key = proplineApiKey();
+    if (!key) {
+      errors.push("PropLine API key not configured");
+    } else if (failureUntil > nowMs) {
+      errors.push("PropLine temporarily paused after a failed request");
+    } else {
+      try {
+        await hydrateLiveSchedule(db, nowMs);
+        const live = proplineLiveState(nowMs);
+        const reservation = await reserveProplineQuota(db, nowMs, live);
+        if (!reservation.allowed) {
+          errors.push(
+            reservation.reason === "migration_missing"
+              ? "Budget storage is not migrated (0014); PropLine request refused"
+              : reservation.reason === "regular_pace"
+                ? "PropLine daytime request budget reached"
+                : "PropLine daily request guard reached",
+          );
+        } else {
+          const url = `${PROPLINE_BASE}/sports/basketball_nba/odds?markets=${PROPLINE_MARKETS.join(",")}&bookmakers=${PROPLINE_BOOKMAKERS.join(",")}`;
+          const res = await fetch(url, {
+            headers: { Accept: "application/json", "X-API-Key": key },
+            cache: "no-store",
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          });
+          if (!res.ok) {
+            failureUntil = nowMs + retryAfterMs(res, FAILURE_BACKOFF_MS);
+            throw new Error(`PropLine HTTP ${res.status}`);
+          }
+          const payload = await res.json();
+          updateLiveSchedule(payload, nowMs, NBA_GAME_MS);
+          await persistLiveSchedule(db, nowMs);
+          const markets = parseProplineOdds(payload, retrievedAt);
+          if (!markets.length) throw new Error("PropLine returned no exact player markets");
+          failureUntil = 0;
+          return accept(markets, "PropLine");
+        }
+      } catch (e) {
+        const message = e instanceof Error ? e.message : "PropLine request failed";
+        if (failureUntil <= nowMs) failureUntil = nowMs + FAILURE_BACKOFF_MS;
+        errors.push(`PropLine: ${message}`);
+      }
     }
-    const url = `${PROPLINE_BASE}/sports/basketball_nba/odds?markets=${PROPLINE_MARKETS.join(",")}&bookmakers=${PROPLINE_BOOKMAKERS.join(",")}`;
-    const res = await fetch(url, {
-      headers: { Accept: "application/json", "X-API-Key": key },
-      cache: "no-store",
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`PropLine HTTP ${res.status}`);
-    const payload = await res.json();
-    updateLiveSchedule(payload, nowMs, NBA_GAME_MS);
-    await persistLiveSchedule(db, nowMs);
-    const markets = parseProplineOdds(payload, retrievedAt);
-    if (!markets.length) throw new Error("PropLine returned no exact player markets");
-    const snapshot: ProplineSnapshot = { markets, fetchedAt: retrievedAt, stale: false, error: null };
-    cache = { at: nowMs, snapshot };
-    failureUntil = 0;
-    return snapshot;
-  } catch (e) {
-    const message = e instanceof Error ? e.message : "PropLine request failed";
-    failureUntil = nowMs + FAILURE_BACKOFF_MS;
-    return failureSnapshot(message);
+
+    const evqbet = await loadEvqbetNbaMarkets(db, nowMs, force).catch((e) => ({
+      markets: [] as PlayerMarket[],
+      error: e instanceof Error ? e.message : "EvqBet request failed",
+    }));
+    if (evqbet.markets.length) return accept(evqbet.markets, "EvqBet");
+    if (evqbet.error) errors.push(`EvqBet: ${evqbet.error}`);
+
+    const unabated = await loadUnabatedNbaMarkets(db, nowMs, force).catch((e) => ({
+      markets: [] as PlayerMarket[],
+      error: e instanceof Error ? e.message : "Unabated request failed",
+    }));
+    if (unabated.markets.length) return accept(unabated.markets, "Unabated");
+    if (unabated.error) errors.push(`Unabated: ${unabated.error}`);
+
+    return failureSnapshot(errors.join("; ") || "No odds provider is configured");
   } finally {
     inFlightUntil = 0;
   }
