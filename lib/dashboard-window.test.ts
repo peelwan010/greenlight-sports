@@ -56,8 +56,8 @@ describe("Overview finished window", () => {
   });
 });
 
-describe("route cache stale-while-revalidate", () => {
-  it("serves cached data immediately and refreshes stale entries in the background", async () => {
+describe("route cache freshness", () => {
+  it("refreshes expired entries before returning them to polling clients", async () => {
     resetRouteCache();
     let n = 0;
     const load = vi.fn(async () => {
@@ -72,10 +72,9 @@ describe("route cache stale-while-revalidate", () => {
 
     vi.useFakeTimers();
     vi.setSystemTime(Date.now() + 5000);
-    const stale = await cachedResponse("k", 1000, false, load, schedule);
-    expect(stale).toEqual({ n: 1 });
-    expect(tasks.length).toBe(1);
-    await tasks[0]();
+    const refreshed = await cachedResponse("k", 1000, false, load, schedule);
+    expect(refreshed).toEqual({ n: 2 });
+    expect(tasks.length).toBe(0);
     vi.useRealTimers();
 
     const fresh = await cachedResponse("k", 1000, false, load, schedule);

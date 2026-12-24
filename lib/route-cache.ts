@@ -13,20 +13,10 @@ export async function cachedResponse<T>(
   maxAgeMs: number,
   force: boolean,
   load: () => Promise<T>,
-  schedule: (task: () => Promise<void>) => void,
+  _schedule: (task: () => Promise<void>) => void,
 ): Promise<T> {
   const existing = store.get(key) as Entry<T> | undefined;
-  if (!force && existing) {
-    if (Date.now() - existing.at >= maxAgeMs) {
-      schedule(async () => {
-        try {
-          const data = await load();
-          store.set(key, { at: Date.now(), data });
-        } catch {
-          // Keep serving the last good snapshot when the background refresh fails.
-        }
-      });
-    }
+  if (!force && existing && Date.now() - existing.at < maxAgeMs) {
     return existing.data;
   }
   try {

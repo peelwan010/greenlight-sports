@@ -18,7 +18,12 @@ export interface RefreshInput {
  * Summarise provider outcomes for one board build.
  * A provider that served a cached or previous snapshot never advances the last-success time.
  */
-export function summariseRefresh(urls: string[], now: Date, freshUrls?: Set<string>): BoardRefresh {
+export function summariseRefresh(
+  urls: string[],
+  now: Date,
+  freshUrls?: Set<string>,
+  ignoredUrls?: Set<string>,
+): BoardRefresh {
   const attemptedAt = now.toISOString();
   if (urls.length === 0) {
     return { status: "success", attemptedAt, lastSuccessAt: attemptedAt };
@@ -27,6 +32,7 @@ export function summariseRefresh(urls: string[], now: Date, freshUrls?: Set<stri
   let stale = 0;
   let lastSuccess: number | null = null;
   for (const url of new Set(urls)) {
+    if (ignoredUrls?.has(url)) continue;
     const info = espnCacheInfo(url);
     const isFresh = info.stale ? false : freshUrls ? freshUrls.has(url) : true;
     if (info.stale) stale += 1;

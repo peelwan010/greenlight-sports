@@ -201,7 +201,9 @@ describe("football prediction coverage across competitions", () => {
     const actual = await vi.importActual<typeof import("./espn")>("./espn");
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
     const url = "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard?dates=20261223";
-    const result = await actual.espnJson(url, true, { remaining: 0 });
+    const skipped = new Set<string>();
+    const result = await actual.espnJson(url, true, { remaining: 0, skipped });
+    expect(skipped.has(url)).toBe(true);
     expect(result).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();

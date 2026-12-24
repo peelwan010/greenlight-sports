@@ -95,7 +95,7 @@ describe("pages proxy caching", () => {
     expect(afterForce.body).toEqual({ n: 2 });
   });
 
-  it("serves an expired API entry stale immediately and refreshes it in the background", async () => {
+  it("refreshes an expired API entry synchronously so polling clients get current live games", async () => {
     const cache = new MemoryCache();
     vi.stubGlobal("caches", { default: cache });
     let n = 0;
@@ -110,9 +110,9 @@ describe("pages proxy caching", () => {
     await ctx.flush();
     cache.expire(url, 5_000);
 
-    const stale = await run(url, env, ctx);
-    expect(stale.res.headers.get("x-gl-cache")).toBe("STALE");
-    expect(stale.body).toEqual({ n: 1 });
+    const refreshed = await run(url, env, ctx);
+    expect(refreshed.res.headers.get("x-gl-cache")).toBe("REFRESHED");
+    expect(refreshed.body).toEqual({ n: 2 });
     await ctx.flush();
 
     const fresh = await run(url, env, ctx);

@@ -16,7 +16,7 @@ import { simulateFootball, hashSeed } from "./monte-carlo";
 
 // ESPN rate-limits bursts (HTTP 403) once a build fires more than ~60 requests, so each build
 // fetches a capped slice of scoreboards and intel and serves the rest from snapshots.
-const SCOREBOARD_FETCH_BUDGET = 32;
+const SCOREBOARD_FETCH_BUDGET = 56;
 const INTEL_FETCH_BUDGET = 16;
 
 function normalizeFixtureTeam(raw: string): string {
@@ -911,7 +911,7 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
     ...dayOffsets.map((d) => snapshotTimes.get(`${ESPN_BASE}/soccer/${espn}/scoreboard?dates=${istDateString(d, now)}`) ?? 0),
   );
   const extraOrder = [...extraComps].sort((a, b) => stalestSnapshot(a.espn) - stalestSnapshot(b.espn));
-  const scoreboardBudget = { remaining: SCOREBOARD_FETCH_BUDGET };
+  const scoreboardBudget: { remaining: number; skipped: Set<string> } = { remaining: SCOREBOARD_FETCH_BUDGET, skipped: new Set() };
   const intelBudget = { remaining: INTEL_FETCH_BUDGET };
 
   const fetchExtraComps = () => Promise.resolve(mapLimit(extraOrder, 2, async (competition) => {
@@ -1122,7 +1122,7 @@ export async function getFootballBoard(opts: { force?: boolean; league?: string;
   await fetchExtraComps();
 
   fixtures.sort((a, b) => +new Date(a.kickoff) - +new Date(b.kickoff));
-  const refresh = summariseRefresh(fetchedUrls, now);
+  const refresh = summariseRefresh(fetchedUrls, now, undefined, scoreboardBudget.skipped);
   const leagueList = [
     ...(data.leagues as any[]).map((l) => ({
       espn: String(l.espn), name: l.name, short: l.short, country: l.country,

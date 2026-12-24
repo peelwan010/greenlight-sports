@@ -1,4 +1,5 @@
 import { basketballData, footballData } from "./data";
+import { fixtureCompetitions } from "./competitions";
 import { ESPN_BASE, istDateString, parseCompetitors } from "./espn";
 import { clamp } from "./math";
 import { isSportEnabled } from "./sport-settings";
@@ -422,14 +423,21 @@ function countRedCards(summary: any): { home: number; away: number } {
 
 export async function fetchEspnFootball(): Promise<NormalizedMatch[]> {
   const fdata = footballData();
-  const leagues = (fdata.leagues as any[]) ?? [];
+  const modelLeagues = (fdata.leagues as any[]) ?? [];
+  const modelSlugs = new Set(modelLeagues.map((l) => String(l.espn)));
+  const leagues = [
+    ...modelLeagues.map((lg) => ({ ...lg, days: [-1, 0] })),
+    ...fixtureCompetitions()
+      .filter((c) => c.primary && c.espn && !modelSlugs.has(c.espn))
+      .map((c) => ({ espn: c.espn, name: c.name, short: c.short, days: [0] })),
+  ];
   const out: NormalizedMatch[] = [];
   const now = Date.now();
   await Promise.all(
     leagues.map(async (lg) => {
       const events: any[] = [];
       const seen = new Set<string>();
-      for (const d of [-1, 0]) {
+      for (const d of lg.days) {
         const json = await fetchJson(`${ESPN_BASE}/soccer/${lg.espn}/scoreboard?dates=${istDateString(d)}`);
         if (!json) continue;
         for (const ev of json.events ?? []) {

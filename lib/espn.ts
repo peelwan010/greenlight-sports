@@ -255,14 +255,17 @@ async function fetchEspn(url: string, force: boolean): Promise<any | null> {
  * performs I/O belongs to the request that started it, so handing it to another
  * request throws and returned intermittent 500s. Concurrent callers each fetch.
  */
-export async function espnJson(url: string, force = false, budget?: { remaining: number }): Promise<any | null> {
+export async function espnJson(url: string, force = false, budget?: { remaining: number; skipped?: Set<string> }): Promise<any | null> {
   const now = Date.now();
   const provider = providerKey(url);
   const breaker = breakers.get(provider);
   if (breaker && breaker.openUntil > now) return serveSnapshot(url);
   if (!force && (freshUntil.get(url) ?? 0) > now && lastGood.has(url)) return lastGood.get(url);
   if (budget) {
-    if (budget.remaining <= 0) return espnCachedJson(url);
+    if (budget.remaining <= 0) {
+      budget.skipped?.add(url);
+      return espnCachedJson(url);
+    }
     budget.remaining -= 1;
   }
   return fetchEspn(url, force);

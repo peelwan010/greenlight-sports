@@ -160,8 +160,15 @@ const worker = {
     if (!force && cached) {
       if (freshEnough(cached, ttl)) return present(cached, { "x-gl-cache": "HIT" });
       if (withinStaleWindow(cached)) {
-        if (ctx && ctx.waitUntil) ctx.waitUntil(refresh().catch(() => null));
-        else refresh().catch(() => null);
+        // API polls (live scores, boards) refresh synchronously on expiry so the
+        // client never receives an old snapshot; pages keep stale-while-revalidate.
+        if (page) {
+          if (ctx && ctx.waitUntil) ctx.waitUntil(refresh().catch(() => null));
+          else refresh().catch(() => null);
+          return present(cached, { "x-gl-cache": "STALE" });
+        }
+        const updated = await refresh();
+        if (updated) return present(updated, { "x-gl-cache": "REFRESHED" });
         return present(cached, { "x-gl-cache": "STALE" });
       }
     }
