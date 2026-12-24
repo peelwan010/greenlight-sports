@@ -120,7 +120,7 @@ describe("D1 write budget", () => {
   it("reserves and refunds live D1 rows through the shared counter", async () => {
     const db = sqliteDb();
     const reserved = await reserveD1WritesBudget(db, 40, { live: true, nowMs: NOW });
-    expect(reserved).toMatchObject({ allowed: true, used: 41, totalLimit: 99_000, regularLimit: 29_700, liveLimit: 69_300 });
+    expect(reserved).toMatchObject({ allowed: true, used: 41, totalLimit: 99_000, regularLimit: 49_500, liveLimit: 49_500 });
     await refundD1WritesBudget(db, 25, { live: true, nowMs: NOW });
     const next = await reserveD1WritesBudget(db, 1, { live: true, nowMs: NOW });
     expect(next).toMatchObject({ allowed: true, used: 18 });
@@ -139,8 +139,8 @@ describe("D1 write budget", () => {
   it("blocks regular writes past the daytime pace unless the live reserve is released", async () => {
     process.env.D1_DAILY_WRITE_LIMIT = "100";
     const db = sqliteDb();
-    // Noon: 50% of the 30 regular rows (15) has accrued, less the tracking row.
-    const tooMany = await reserveD1WritesBudget(db, 20, { live: false, nowMs: Date.UTC(2026, 11, 22, 12) });
+    // Noon: 50% of the 49 regular rows (25) has accrued, less the tracking row.
+    const tooMany = await reserveD1WritesBudget(db, 25, { live: false, nowMs: Date.UTC(2026, 11, 22, 12) });
     expect(tooMany.allowed).toBe(false);
     const small = await reserveD1WritesBudget(db, 5, { live: false, nowMs: Date.UTC(2026, 11, 22, 12) });
     expect(small.allowed).toBe(true);

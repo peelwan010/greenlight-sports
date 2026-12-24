@@ -57,7 +57,7 @@ describe("operations snapshot", () => {
   it("flags paused D1 writes when the regular bucket is full before the live release", async () => {
     const rows = [
       { provider: "propline", used: 20, regular_used: 5, live_used: 15 },
-      { provider: "d1_writes", used: 29_700, regular_used: 29_700, live_used: 0 },
+      { provider: "d1_writes", used: 49_500, regular_used: 49_500, live_used: 0 },
     ];
     const db = {
       prepare: (sql: string) => ({

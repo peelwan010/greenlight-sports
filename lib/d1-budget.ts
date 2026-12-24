@@ -10,7 +10,7 @@ export function d1DailyWriteLimit(): number {
 }
 
 export function d1WriteBudgetPolicy(): DailyBudgetPolicy {
-  return { provider: "d1_writes", planLimit: d1DailyWriteLimit(), regularShare: 0.3, utilization: 0.99 };
+  return { provider: "d1_writes", planLimit: d1DailyWriteLimit(), regularShare: 0.5, utilization: 0.99 };
 }
 
 /** After 23:00 UTC regular work may use whatever the live reserve did not spend. */
@@ -40,7 +40,7 @@ export async function reserveD1WritesBudget(
   opts: { live: boolean; catchUp?: boolean; nowMs?: number },
 ): Promise<D1BudgetReservation> {
   if (!db || rows <= 0) {
-    const allocation = allocateDailyBudget(d1DailyWriteLimit(), 0.3, 0.99);
+    const allocation = allocateDailyBudget(d1DailyWriteLimit(), 0.5, 0.99);
     const regularCap = opts.catchUp ? catchUpRegularCap(allocation.regular) : allocation.regular;
     return {
       allowed: true, totalLimit: allocation.total, regularLimit: allocation.regular, liveLimit: allocation.live,
