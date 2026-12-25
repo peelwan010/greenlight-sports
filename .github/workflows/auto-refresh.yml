@@ -13,6 +13,7 @@ concurrency:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   refresh:
@@ -191,3 +192,10 @@ jobs:
         run: |
           echo "Pipeline exited with code ${{ steps.pipeline.outputs.exit_code }}; previous good data was kept for any failed sport."
           exit 1
+
+      - name: Alert on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: bash scripts/ci-alert.sh

@@ -9,10 +9,17 @@ concurrency:
   group: learn
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   learn:
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Settle due predictions
         env:
           API_SECRET: ${{ secrets.API_SECRET }}
@@ -45,3 +52,10 @@ jobs:
               print(f"{g['group']}: {'PROMOTED' if g['accepted'] else 'kept'} (champion {g['champion']['hitRate']*100:.1f}% on {g['champion']['coverage']} vs challenger {g['challenger']['hitRate']*100:.1f}% on {g['challenger']['coverage']})")
           print("version:", report.get("version"), "promoted:", report.get("promoted"))
           EOF
+
+      - name: Alert on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: bash scripts/ci-alert.sh

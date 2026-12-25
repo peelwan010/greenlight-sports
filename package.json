@@ -10,6 +10,7 @@
     "pipeline": "python3 pipeline/build.py",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "e2e": "node scripts/e2e.mjs",
     "icons": "node tools/make-icons.mjs",
     "cf:build": "opennextjs-cloudflare build",
     "cf:preview": "opennextjs-cloudflare preview",

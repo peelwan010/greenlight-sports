@@ -9,6 +9,7 @@ pipeline/.cache/
 cache/
 .mlai/browser/
 .mlai/learned/
+backups/
 
 __pycache__/
 *.pyc
