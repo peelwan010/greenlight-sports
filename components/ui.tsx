@@ -68,7 +68,7 @@ export function ProbBar({
 
 export function ConsistencyBar({ value, showValue = true }: { value: number; showValue?: boolean }) {
   const v = Math.max(0, Math.min(100, value));
-  const color = v >= 65 ? "var(--accent)" : v >= 52 ? "#8fd0ff" : "var(--amber)";
+  const color = v >= 65 ? "var(--accent)" : v >= 52 ? "var(--blue)" : "var(--amber)";
   return (
     <div className="flex items-center gap-2">
       <div className="h-1.5 w-16 overflow-hidden rounded-full bg-white/[0.08]">
@@ -91,7 +91,7 @@ export function Stat({
   accent?: "lime" | "blue" | "amber" | "red" | "none";
 }) {
   const color =
-    accent === "lime" ? "var(--accent)" : accent === "blue" ? "#8fd0ff" : accent === "amber" ? "var(--amber)" : accent === "red" ? "var(--red)" : undefined;
+    accent === "lime" ? "var(--accent)" : accent === "blue" ? "var(--blue)" : accent === "amber" ? "var(--amber)" : accent === "red" ? "var(--red)" : undefined;
   return (
     <div className="min-w-0">
       <div className="label">{label}</div>

@@ -507,7 +507,7 @@ export default function DashboardTabs({
               title={tab.hint}
               className={`flex min-h-11 min-w-[124px] flex-1 items-center justify-between gap-3 rounded-full border px-4 py-2 text-left transition sm:flex-none ${
                 selected
-                  ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--heading)] shadow-[0_14px_34px_-22px_rgba(217,185,120,0.65)]"
+                  ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--heading)] shadow-[0_14px_34px_-22px_rgba(74,222,128,0.65)]"
                   : "border-white/[0.085] bg-white/[0.015] text-[var(--muted)] hover:border-white/20 hover:bg-white/[0.035] hover:text-[var(--ink)]"
               }`}
             >

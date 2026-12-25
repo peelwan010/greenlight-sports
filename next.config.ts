@@ -4,7 +4,7 @@ import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 initOpenNextCloudflareForDev();
 
 const nextConfig: NextConfig = {
-  allowedDevOrigins: ["127.0.0.1", "*.vercel.run", "*.p3.mlaiworld.com"],
+  allowedDevOrigins: ["*.p5.mlaiworld.com", "127.0.0.1", "*.vercel.run", "*.p3.mlaiworld.com"],
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "a.espncdn.com" },

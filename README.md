@@ -1,6 +1,6 @@
 # GreenLight Sports
 
-Personal football and basketball analytics dashboard for forecasting match outcomes, live in-play probabilities and player projections. Data comes from ESPN's public feed plus bundled model history in `data/`; no API keys or database are needed.
+Personal football and basketball analytics dashboard for forecasting match outcomes, live in-play probabilities and player projections. Data comes from ESPN's public feed plus bundled model history in `data/`. Boards and read endpoints are public; the write actions and `/settings` use a 6-digit access-code login (see [Access code login](#access-code-login)).
 
 ## Automation
 
@@ -78,6 +78,27 @@ npm run cf:deploy
 
 Troubleshooting: if `/api/ledger` answers `"storage":"memory"`, the `LEDGER` binding is missing (not deployed yet, wrong binding name, or migration not applied). Settlement only grades matches still within 14 days of kickoff and needs ESPN to report the event as finished.
 
+## Access code login
+
+The boards and all read endpoints stay public. Actions that write data — `POST /api/ledger`, `GET /api/ledger?settle=1`, `/api/learn`, `/api/self-heal`, `/api/settings/sports`, `/api/overview-picks` and the `/settings` page — need either a signed session cookie from `/login` or the automation header `x-api-secret`.
+
+- **One code, one setup per device:** open `/login`, enter the 6-digit code stored in the Worker secret `ACCESS_CODE`. A correct code sets the signed `gl_auth` cookie (HttpOnly, Secure, SameSite=Lax, 400 days, renewed on each visit). The cookie is verified by signature only, with no D1 query; `SESSION_SECRET` signs it.
+- **Counted before verification:** every login attempt is counted atomically in D1 (`login_attempts`, migration `migrations/0016_login_attempts.sql`) before the code is checked. These counter writes are included in the D1 write budget (`provider_quota`).
+- **Both limits enforced in the same transaction:** 5 attempts from one client (hashed IP) lock that client for 15 minutes; 25 attempts across the site in one UTC day cap all logins until 00:00 UTC. Once a client is locked or the daily cap is reached, the request is rejected with `429` before any counter or write-budget row is written.
+- **Automated jobs:** `.github/workflows/auto-refresh.yml` and `.github/workflows/learn.yml` send the `x-api-secret` header from the GitHub Actions secret `API_SECRET`; the Worker secret must have the same value.
+
+Setup for a new deployment:
+
+```bash
+npx wrangler d1 migrations apply greenlight-ledger --remote
+npx wrangler d1 migrations apply greenlight-ledger --local
+npx wrangler secret put ACCESS_CODE     # 6 digits
+npx wrangler secret put SESSION_SECRET  # long random string, signs the session cookie
+npx wrangler secret put API_SECRET      # same value as the GitHub Actions secret API_SECRET
+```
+
+Add `API_SECRET` under GitHub repository Settings → Secrets and variables → Actions.
+
 ## Deploy on Cloudflare Workers
 
 The app is configured for Cloudflare Workers with `@opennextjs/cloudflare` (`wrangler.jsonc`, `open-next.config.ts`). Bundled data in `data/` is imported at build time so the worker needs no filesystem.
@@ -113,3 +134,6 @@ python3 scripts/validate_upgrades.py   # walk-forward calibration evidence
 - **"Serving last-good cached ESPN response"** — ESPN failed or timed out, so the app is showing the previous cached payload; refresh later.
 - **`/api/ledger` reports `"storage":"memory"`** — the `LEDGER` D1 binding is missing or migrations are not applied (see above). Data in memory is lost when the process restarts.
 - **Closing line value shows "—"** — closing odds were not recorded for that pick yet; wait for ledger settlement to capture the close.
+- **`/login` shows "Login is not configured on the server."** — set both Worker secrets `ACCESS_CODE` (exactly 6 digits) and `SESSION_SECRET`.
+- **`/login` returns "Login is temporarily unavailable"** — the `login_attempts` table is missing; apply `migrations/0016_login_attempts.sql` (remote and local) or check the `LEDGER` D1 binding.
+- **Workflows get `401 Sign in required` on write routes** — the GitHub Actions secret `API_SECRET` is missing or differs from the Worker secret `API_SECRET`.

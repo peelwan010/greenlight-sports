@@ -40,7 +40,7 @@ export default function Home() {
 
             <h1 className="mt-5 max-w-[13ch] text-[40px] font-semibold leading-[0.98] tracking-[-0.045em] text-[var(--heading)] sm:text-[56px] lg:text-[64px]">
               Every pick, measured{" "}
-              <span className="bg-gradient-to-r from-[#e6ecf5] via-[#7dd3fc] to-[#38bdf8] bg-clip-text text-transparent">against the model.</span>
+              <span className="bg-gradient-to-r from-[#e7f0e9] via-[#86efac] to-[#4ade80] bg-clip-text text-transparent">against the model.</span>
             </h1>
 
             <p className="mt-5 max-w-xl text-[14.5px] leading-relaxed text-[var(--muted)] sm:text-[15.5px]">

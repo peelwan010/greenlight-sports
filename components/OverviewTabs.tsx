@@ -189,7 +189,7 @@ function Dashboard({ opportunities, football, basketball, stale, models }: {
                 <div
                   className={`mb-2.5 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] ${
                     i === 0
-                      ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--accent)] shadow-[0_10px_26px_-16px_rgba(217,185,120,0.8)]"
+                      ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--accent)] shadow-[0_10px_26px_-16px_rgba(74,222,128,0.8)]"
                       : "border-white/[0.09] bg-white/[0.02] text-[var(--faint)]"
                   }`}
                 >
@@ -522,7 +522,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
               title={tab.hint}
               className={`flex min-h-11 min-w-[124px] flex-1 items-center justify-between gap-3 rounded-[var(--radius-sm)] border px-4 py-2 text-left transition sm:flex-none ${
                 selected
-                  ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--heading)] shadow-[0_14px_34px_-22px_rgba(217,185,120,0.65)]"
+                  ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--heading)] shadow-[0_14px_34px_-22px_rgba(74,222,128,0.65)]"
                   : "border-white/[0.085] bg-white/[0.015] text-[var(--muted)] hover:border-white/20 hover:bg-white/[0.035] hover:text-[var(--ink)]"
               }`}
             >

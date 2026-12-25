@@ -13,7 +13,7 @@ import {
   loginDayKey,
   verifyAccessCode,
 } from "@/lib/auth";
-import { clearClientFailures, readLoginThrottle, recordFailedLogin } from "@/lib/login-throttle";
+import { clearClientFailures, reserveLoginAttempt } from "@/lib/login-throttle";
 
 export const dynamic = "force-dynamic";
 
@@ -44,24 +44,27 @@ export async function POST(req: Request) {
   const clientKey = await clientThrottleKey(getClientIp(req));
   const dayKey = loginDayKey(now);
 
-  let state;
+  let reservation;
   try {
-    state = await readLoginThrottle(db, clientKey, dayKey, now);
+    reservation = await reserveLoginAttempt(db, clientKey, dayKey, now);
   } catch (e) {
-    console.error("login throttle read", e);
+    console.error("login throttle write", e);
     return errorResponse("Login is temporarily unavailable. Try again shortly.", 503);
   }
-  if (state.status === "locked") {
+  if (reservation.status === "locked") {
     return NextResponse.json(
-      { error: "Too many wrong codes. Try again later.", retryAfterSeconds: state.retryAfterSeconds },
-      { status: 429, headers: { ...NO_STORE, "Retry-After": String(state.retryAfterSeconds) } },
+      { error: "Too many wrong codes. Try again later.", retryAfterSeconds: reservation.retryAfterSeconds },
+      { status: 429, headers: { ...NO_STORE, "Retry-After": String(reservation.retryAfterSeconds) } },
     );
   }
-  if (state.status === "capped") {
+  if (reservation.status === "capped") {
     return NextResponse.json(
-      { error: "Daily login limit reached. Try again tomorrow.", retryAfterSeconds: state.retryAfterSeconds },
-      { status: 429, headers: { ...NO_STORE, "Retry-After": String(state.retryAfterSeconds) } },
+      { error: "Daily login limit reached. Try again tomorrow.", retryAfterSeconds: reservation.retryAfterSeconds },
+      { status: 429, headers: { ...NO_STORE, "Retry-After": String(reservation.retryAfterSeconds) } },
     );
+  }
+  if (reservation.status === "budget_denied") {
+    return errorResponse("Login is temporarily unavailable. Try again shortly.", 503);
   }
 
   if (await verifyAccessCode(code)) {
@@ -85,22 +88,12 @@ export async function POST(req: Request) {
     return res;
   }
 
-  let result;
-  try {
-    result = await recordFailedLogin(db, clientKey, dayKey, now);
-  } catch (e) {
-    console.error("login throttle write", e);
-    return errorResponse("Login is temporarily unavailable. Try again shortly.", 503);
-  }
-  if (result.budgetDenied) {
-    return errorResponse("Login is temporarily unavailable. Try again shortly.", 503);
-  }
-  if (result.locked) {
+  if (reservation.locked) {
     const retryAfterSeconds = Math.ceil(LOGIN_LOCK_MS / 1000);
     return NextResponse.json(
       { error: "Too many wrong codes. Locked for 15 minutes.", retryAfterSeconds },
       { status: 429, headers: { ...NO_STORE, "Retry-After": String(retryAfterSeconds) } },
     );
   }
-  return errorResponse("Incorrect code.", 401, { remaining: result.remaining });
+  return errorResponse("Incorrect code.", 401, { remaining: reservation.remaining });
 }

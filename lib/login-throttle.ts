@@ -1,5 +1,5 @@
 import type { D1Like } from "./ledger-store";
-import { reserveD1WritesBudget } from "./d1-budget";
+import { refundD1WritesBudget, reserveD1WritesBudget } from "./d1-budget";
 import { LOGIN_DAILY_CAP, LOGIN_LOCK_MS, LOGIN_MAX_FAILURES, secondsUntilUtcMidnight } from "./auth";
 
 interface ThrottleRow {
@@ -21,6 +21,21 @@ export type LoginThrottleState =
   | { status: "ok"; clientFailures: number }
   | { status: "locked"; retryAfterSeconds: number }
   | { status: "capped"; retryAfterSeconds: number };
+
+export type LoginAttemptReservation =
+  | { status: "ok"; clientFailures: number; locked: boolean; remaining: number }
+  | { status: "locked"; retryAfterSeconds: number }
+  | { status: "capped"; retryAfterSeconds: number }
+  | { status: "budget_denied" };
+
+let markerSeq = 0;
+
+/** Unique per attempt so the client update can see whether this attempt moved the day counter. */
+function attemptMarker(nowMs: number): number {
+  const seq = markerSeq++ & 1023;
+  const rand = Math.floor(Math.random() * 1024);
+  return nowMs * 4096 + ((seq * 1024 + rand) & 4095);
+}
 
 async function readRow(db: D1Like | null, key: string): Promise<ThrottleRow | null> {
   if (!db) {
@@ -46,6 +61,14 @@ function recentFailures(row: ThrottleRow | null, nowMs: number): number {
   return nowMs - row.updated_at < LOGIN_LOCK_MS ? row.failures : 0;
 }
 
+function lockedResult(lockedUntil: number, nowMs: number): { status: "locked"; retryAfterSeconds: number } {
+  return { status: "locked", retryAfterSeconds: Math.max(1, Math.ceil((lockedUntil - nowMs) / 1000)) };
+}
+
+function cappedResult(nowMs: number): { status: "capped"; retryAfterSeconds: number } {
+  return { status: "capped", retryAfterSeconds: secondsUntilUtcMidnight(nowMs) };
+}
+
 export async function readLoginThrottle(
   db: D1Like | null,
   clientKey: string,
@@ -53,56 +76,79 @@ export async function readLoginThrottle(
   nowMs: number,
 ): Promise<LoginThrottleState> {
   const [client, day] = await Promise.all([readRow(db, clientKey), readRow(db, dayKey)]);
-  if (client && client.locked_until > nowMs) {
-    return { status: "locked", retryAfterSeconds: Math.max(1, Math.ceil((client.locked_until - nowMs) / 1000)) };
-  }
-  if (day && day.failures >= LOGIN_DAILY_CAP) {
-    return { status: "capped", retryAfterSeconds: secondsUntilUtcMidnight(nowMs) };
-  }
+  if (client && client.locked_until > nowMs) return lockedResult(client.locked_until, nowMs);
+  if (day && day.failures >= LOGIN_DAILY_CAP) return cappedResult(nowMs);
   return { status: "ok", clientFailures: recentFailures(client, nowMs) };
 }
 
-export interface FailedLoginResult {
-  budgetDenied: boolean;
-  locked: boolean;
-  failures: number;
-  remaining: number;
+function reserveMemoryAttempt(clientKey: string, dayKey: string, nowMs: number): LoginAttemptReservation {
+  const store = memory();
+  const client = store.get(clientKey) ?? null;
+  const day = store.get(dayKey) ?? null;
+  if (client && client.locked_until > nowMs) return lockedResult(client.locked_until, nowMs);
+  if (day && day.failures >= LOGIN_DAILY_CAP) return cappedResult(nowMs);
+  const failures = recentFailures(client, nowMs) + 1;
+  const locked = failures >= LOGIN_MAX_FAILURES;
+  store.set(clientKey, {
+    failures,
+    locked_until: locked ? nowMs + LOGIN_LOCK_MS : 0,
+    updated_at: nowMs,
+  });
+  store.set(dayKey, {
+    failures: (day?.failures ?? 0) + 1,
+    locked_until: 0,
+    updated_at: nowMs,
+  });
+  return { status: "ok", clientFailures: failures, locked, remaining: locked ? 0 : LOGIN_MAX_FAILURES - failures };
 }
 
-export async function recordFailedLogin(
+function statementChanged(result: { meta?: { changes?: number }; results?: unknown[] } | undefined): boolean {
+  const changes = result?.meta?.changes;
+  if (typeof changes === "number") return changes > 0;
+  return (result?.results?.length ?? 0) > 0;
+}
+
+/**
+ * Count one login attempt atomically before the code is checked.
+ * Both limits are enforced in the same transaction: a locked client or a capped
+ * UTC day is rejected without writing either counter or touching the write budget.
+ */
+export async function reserveLoginAttempt(
   db: D1Like | null,
   clientKey: string,
   dayKey: string,
   nowMs: number,
-): Promise<FailedLoginResult> {
-  const [client, day] = await Promise.all([readRow(db, clientKey), readRow(db, dayKey)]);
-  const failures = recentFailures(client, nowMs) + 1;
-  const locked = failures >= LOGIN_MAX_FAILURES;
-  const remaining = locked ? 0 : LOGIN_MAX_FAILURES - failures;
+): Promise<LoginAttemptReservation> {
+  if (!db) return reserveMemoryAttempt(clientKey, dayKey, nowMs);
 
-  if (!db) {
-    const store = memory();
-    store.set(clientKey, {
-      failures,
-      locked_until: locked ? nowMs + LOGIN_LOCK_MS : 0,
-      updated_at: nowMs,
-    });
-    store.set(dayKey, {
-      failures: Math.min(LOGIN_DAILY_CAP, (day?.failures ?? 0) + 1),
-      locked_until: 0,
-      updated_at: nowMs,
-    });
-    return { budgetDenied: false, locked, failures, remaining };
-  }
+  const state = await readLoginThrottle(db, clientKey, dayKey, nowMs);
+  if (state.status !== "ok") return state;
 
   const budget = await reserveD1WritesBudget(db, 2, { live: false, nowMs });
-  if (!budget.allowed) {
-    return { budgetDenied: true, locked: false, failures: failures - 1, remaining: 0 };
-  }
+  if (!budget.allowed) return { status: "budget_denied" };
 
   const staleBefore = nowMs - LOGIN_LOCK_MS;
+  const marker = attemptMarker(nowMs);
+
+  // Day counter runs first so its updated_at marker tells the client statement
+  // whether the daily cap let this attempt through.
+  const daySql = `INSERT INTO login_attempts (key, failures, locked_until, updated_at)
+    SELECT ?, 1, 0, ?
+    WHERE NOT EXISTS (SELECT 1 FROM login_attempts WHERE key = ? AND locked_until > ?)
+      AND COALESCE((SELECT failures FROM login_attempts WHERE key = ?), 0) < ?
+    ON CONFLICT(key) DO UPDATE SET
+      failures = login_attempts.failures + 1,
+      updated_at = excluded.updated_at
+    WHERE login_attempts.failures < ?
+      AND NOT EXISTS (SELECT 1 FROM login_attempts WHERE key = ? AND locked_until > ?)
+    RETURNING failures`;
   const clientSql = `INSERT INTO login_attempts (key, failures, locked_until, updated_at)
-    VALUES (?, 1, 0, ?)
+    SELECT ?, 1, CASE WHEN 1 >= ? THEN ? ELSE 0 END, ?
+    WHERE NOT EXISTS (SELECT 1 FROM login_attempts WHERE key = ? AND locked_until > ?)
+      AND (
+        COALESCE((SELECT failures FROM login_attempts WHERE key = ?), 0) < ?
+        OR COALESCE((SELECT updated_at FROM login_attempts WHERE key = ?), -1) = ?
+      )
     ON CONFLICT(key) DO UPDATE SET
       failures = CASE
         WHEN login_attempts.locked_until > ? THEN login_attempts.failures
@@ -115,29 +161,62 @@ export async function recordFailedLogin(
         WHEN login_attempts.failures + 1 >= ? THEN ?
         ELSE 0
       END,
-      updated_at = ?`;
-  const daySql = `INSERT INTO login_attempts (key, failures, locked_until, updated_at)
-    VALUES (?, 1, 0, ?)
-    ON CONFLICT(key) DO UPDATE SET
-      failures = CASE WHEN login_attempts.failures < ? THEN login_attempts.failures + 1 ELSE login_attempts.failures END,
-      updated_at = excluded.updated_at`;
+      updated_at = excluded.updated_at
+    WHERE login_attempts.locked_until <= ?
+      AND (
+        COALESCE((SELECT failures FROM login_attempts WHERE key = ?), 0) < ?
+        OR COALESCE((SELECT updated_at FROM login_attempts WHERE key = ?), -1) = ?
+      )
+    RETURNING failures, locked_until`;
 
-  await db.batch([
-    db.prepare(clientSql).bind(
-      clientKey,
-      nowMs,
-      nowMs,
-      staleBefore,
-      nowMs,
-      staleBefore,
-      LOGIN_MAX_FAILURES,
-      nowMs + LOGIN_LOCK_MS,
-      nowMs,
-    ),
-    db.prepare(daySql).bind(dayKey, nowMs, LOGIN_DAILY_CAP),
-  ]);
+  let results: Awaited<ReturnType<D1Like["batch"]>>;
+  try {
+    results = await db.batch([
+      db.prepare(daySql).bind(
+        dayKey, marker,
+        clientKey, nowMs,
+        dayKey, LOGIN_DAILY_CAP,
+        LOGIN_DAILY_CAP,
+        clientKey, nowMs,
+      ),
+      db.prepare(clientSql).bind(
+        clientKey, LOGIN_MAX_FAILURES, nowMs + LOGIN_LOCK_MS, nowMs,
+        clientKey, nowMs,
+        dayKey, LOGIN_DAILY_CAP,
+        dayKey, marker,
+        nowMs,
+        staleBefore,
+        nowMs,
+        staleBefore,
+        LOGIN_MAX_FAILURES, nowMs + LOGIN_LOCK_MS,
+        nowMs,
+        dayKey, LOGIN_DAILY_CAP,
+        dayKey, marker,
+      ),
+    ]);
+  } catch (e) {
+    await refundD1WritesBudget(db, 2, { live: false, nowMs }).catch(() => {});
+    throw e;
+  }
 
-  return { budgetDenied: false, locked, failures, remaining };
+  const dayRow = results?.[0]?.results?.[0] as { failures?: number } | undefined;
+  const clientRow = results?.[1]?.results?.[0] as { failures?: number; locked_until?: number } | undefined;
+  const counted = statementChanged(results?.[0]) && statementChanged(results?.[1]);
+  if (!counted || !dayRow || !clientRow) {
+    await refundD1WritesBudget(db, 2, { live: false, nowMs }).catch(() => {});
+    const after = await readLoginThrottle(db, clientKey, dayKey, nowMs);
+    if (after.status !== "ok") return after;
+    return { status: "locked", retryAfterSeconds: 1 };
+  }
+
+  const failures = Number(clientRow.failures ?? 0);
+  const locked = failures >= LOGIN_MAX_FAILURES || Number(clientRow.locked_until ?? 0) > nowMs;
+  return {
+    status: "ok",
+    clientFailures: failures,
+    locked,
+    remaining: locked ? 0 : Math.max(0, LOGIN_MAX_FAILURES - failures),
+  };
 }
 
 export async function clearClientFailures(db: D1Like | null, clientKey: string, nowMs: number): Promise<void> {

@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-25 — Access-code login for write actions
+
+### Added
+- 6-digit access-code login (`/login`, `POST /api/auth/login`) backed by Worker secrets `ACCESS_CODE` and `SESSION_SECRET`, with a signed HttpOnly, Secure, SameSite=Lax `gl_auth` cookie lasting 400 days and renewed on each visit; cookie checks use the signature only and make no D1 query.
+- Server-side login throttling in D1 (`migrations/0016_login_attempts.sql`, `lib/login-throttle.ts`): each attempt is counted atomically before the code is checked, 5 attempts from one client lock it for 15 minutes, and 25 attempts per UTC day cap all logins. Locked or capped requests are rejected with `429` without writing counters or the D1 write budget; counter writes count toward the existing daily D1 write budget.
+- Write routes and `/settings` now require the login cookie or the `x-api-secret` automation header: ledger (`POST` and `?settle=1`), learn, self-heal, sports settings and overview picks. Boards and read endpoints remain public.
+- Workflows `auto-refresh.yml` and `learn.yml` send `x-api-secret` from the GitHub Actions secret `API_SECRET`.
+
+### Fixed
+- D1 live-share budget split now floors with `+1e-6`, so 90000 × 0.7 allocates 63000 live writes instead of 62999 (`lib/d1-budget.ts`).
+
+### Changed
+- Removed the workflow step that copied the temporary `GITHUB_TOKEN` to the Worker; nothing needs that secret.
+
+### Required on deploy
+- Apply `migrations/0016_login_attempts.sql` to remote and local D1, set Worker secrets `ACCESS_CODE`, `SESSION_SECRET` and `API_SECRET`, and set the GitHub Actions secret `API_SECRET` to the same value (steps in README).
+
 ## 2026-12-23 — Multi-sport expansion and seasonal controls
 
 ### Added

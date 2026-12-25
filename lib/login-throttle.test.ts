@@ -1,0 +1,189 @@
+import { createRequire } from "node:module";
+import { describe, expect, it } from "vitest";
+import { LOGIN_DAILY_CAP, LOGIN_LOCK_MS, LOGIN_MAX_FAILURES } from "./auth";
+import type { D1Like, D1Result, D1Stmt } from "./ledger-store";
+import { reserveLoginAttempt } from "./login-throttle";
+
+const require = createRequire(import.meta.url);
+const { DatabaseSync } = require("node:sqlite") as {
+  DatabaseSync: new (path: string) => {
+    exec(sql: string): void;
+    prepare(sql: string): {
+      all(...args: unknown[]): unknown[];
+      get(...args: unknown[]): unknown;
+      run(...args: unknown[]): { changes: number };
+    };
+  };
+};
+
+interface TestDb {
+  db: D1Like;
+  writes: () => number;
+}
+
+function sqliteDb(): TestDb {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(`CREATE TABLE login_attempts (
+    key TEXT PRIMARY KEY,
+    failures INTEGER NOT NULL DEFAULT 0,
+    locked_until INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+  )`);
+  sqlite.exec(`CREATE TABLE provider_quota (
+    provider TEXT NOT NULL,
+    day TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0,
+    regular_used INTEGER NOT NULL DEFAULT 0,
+    live_used INTEGER NOT NULL DEFAULT 0,
+    live_until INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (provider, day)
+  )`);
+
+  let writes = 0;
+  const isWrite = (sql: string) => !/^\s*(SELECT|PRAGMA)/i.test(sql);
+
+  function execute(sql: string, args: unknown[]): D1Result {
+    if (isWrite(sql)) writes++;
+    const stmt = sqlite.prepare(sql);
+    if (/\bRETURNING\b/i.test(sql)) {
+      const results = stmt.all(...args) as Record<string, unknown>[];
+      return { results, success: true, meta: { changes: results.length } };
+    }
+    const info = stmt.run(...args);
+    return { results: [], success: true, meta: { changes: info.changes } };
+  }
+
+  function makeStmt(sql: string, args: unknown[] = []): D1Stmt & { _execute: () => D1Result } {
+    const bound = {
+      bind(...values: unknown[]) {
+        return makeStmt(sql, values.map((v) => (v === undefined ? null : v)));
+      },
+      async first<T = any>() {
+        if (isWrite(sql)) writes++;
+        return (sqlite.prepare(sql).get(...args) ?? null) as T | null;
+      },
+      async all<T = any>() {
+        if (isWrite(sql)) writes++;
+        const results = sqlite.prepare(sql).all(...args) as T[];
+        return { results, success: true, meta: { changes: results.length } };
+      },
+      async run() {
+        return execute(sql, args);
+      },
+      _execute: () => execute(sql, args),
+    };
+    return bound as D1Stmt & { _execute: () => D1Result };
+  }
+
+  const db = {
+    prepare(sql: string) {
+      return makeStmt(sql);
+    },
+    async batch(stmts: D1Stmt[]) {
+      sqlite.exec("BEGIN");
+      try {
+        const out = stmts.map((s) => (s as D1Stmt & { _execute: () => D1Result })._execute());
+        sqlite.exec("COMMIT");
+        return out;
+      } catch (e) {
+        sqlite.exec("ROLLBACK");
+        throw e;
+      }
+    },
+  } as unknown as D1Like;
+
+  return { db, writes: () => writes };
+}
+
+const NOW = Date.UTC(2026, 11, 25, 12, 0, 0);
+const DAY = `day:${new Date(NOW).toISOString().slice(0, 10)}`;
+
+describe("login attempt reservation", () => {
+  it("counts attempts and locks a client after five tries", async () => {
+    const { db } = sqliteDb();
+    for (let i = 1; i <= LOGIN_MAX_FAILURES; i++) {
+      const res = await reserveLoginAttempt(db, "client:a", DAY, NOW);
+      expect(res).toMatchObject({ status: "ok", clientFailures: i, locked: i === LOGIN_MAX_FAILURES });
+      expect(res.status === "ok" ? res.remaining : -1).toBe(LOGIN_MAX_FAILURES - i);
+    }
+    const dayRow = await db
+      .prepare("SELECT failures FROM login_attempts WHERE key = ?")
+      .bind(DAY)
+      .first<{ failures: number }>();
+    expect(dayRow?.failures).toBe(LOGIN_MAX_FAILURES);
+
+    const sixth = await reserveLoginAttempt(db, "client:a", DAY, NOW);
+    expect(sixth.status).toBe("locked");
+    if (sixth.status === "locked") expect(sixth.retryAfterSeconds).toBe(Math.ceil(LOGIN_LOCK_MS / 1000));
+  });
+
+  it("does not write once a client is locked", async () => {
+    const test = sqliteDb();
+    for (let i = 0; i < LOGIN_MAX_FAILURES; i++) await reserveLoginAttempt(test.db, "client:a", DAY, NOW);
+    const afterLock = await reserveLoginAttempt(test.db, "client:a", DAY, NOW);
+    expect(afterLock.status).toBe("locked");
+
+    const before = test.writes();
+    const blocked = await reserveLoginAttempt(test.db, "client:a", DAY, NOW);
+    expect(blocked.status).toBe("locked");
+    expect(test.writes()).toBe(before);
+  });
+
+  it("counts attempts across clients and enforces the daily cap without writing once capped", async () => {
+    const test = sqliteDb();
+    for (let i = 0; i < LOGIN_DAILY_CAP; i++) {
+      const res = await reserveLoginAttempt(test.db, `client:${i}`, DAY, NOW);
+      expect(res.status).toBe("ok");
+    }
+    const before = test.writes();
+    const blocked = await reserveLoginAttempt(test.db, "client:other", DAY, NOW);
+    expect(blocked.status).toBe("capped");
+    expect(test.writes()).toBe(before);
+
+    const dayRow = await test.db
+      .prepare("SELECT failures FROM login_attempts WHERE key = ?")
+      .bind(DAY)
+      .first<{ failures: number }>();
+    expect(dayRow?.failures).toBe(LOGIN_DAILY_CAP);
+  });
+
+  it("enforces the client lock under concurrent attempts", async () => {
+    const { db } = sqliteDb();
+    const results = await Promise.all(
+      Array.from({ length: 12 }, () => reserveLoginAttempt(db, "client:race", DAY, NOW)),
+    );
+    const counted = results.filter((r) => r.status === "ok");
+    expect(counted).toHaveLength(LOGIN_MAX_FAILURES);
+    expect(counted.filter((r) => r.status === "ok" && r.locked)).toHaveLength(1);
+    expect(results.filter((r) => r.status === "locked")).toHaveLength(12 - LOGIN_MAX_FAILURES);
+
+    const clientRow = await db
+      .prepare("SELECT failures, locked_until FROM login_attempts WHERE key = ?")
+      .bind("client:race")
+      .first<{ failures: number; locked_until: number }>();
+    expect(clientRow?.failures).toBe(LOGIN_MAX_FAILURES);
+    expect(Number(clientRow?.locked_until ?? 0)).toBeGreaterThan(NOW);
+
+    const dayRow = await db
+      .prepare("SELECT failures FROM login_attempts WHERE key = ?")
+      .bind(DAY)
+      .first<{ failures: number }>();
+    expect(dayRow?.failures).toBe(LOGIN_MAX_FAILURES);
+  });
+
+  it("enforces the daily cap under concurrent attempts from many clients", async () => {
+    const { db } = sqliteDb();
+    const results = await Promise.all(
+      Array.from({ length: LOGIN_DAILY_CAP + 15 }, (_, i) => reserveLoginAttempt(db, `client:race-${i}`, DAY, NOW)),
+    );
+    expect(results.filter((r) => r.status === "ok")).toHaveLength(LOGIN_DAILY_CAP);
+    expect(results.filter((r) => r.status === "capped")).toHaveLength(15);
+
+    const dayRow = await db
+      .prepare("SELECT failures FROM login_attempts WHERE key = ?")
+      .bind(DAY)
+      .first<{ failures: number }>();
+    expect(dayRow?.failures).toBe(LOGIN_DAILY_CAP);
+  });
+});

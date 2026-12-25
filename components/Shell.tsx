@@ -22,13 +22,13 @@ function LogoMark({ size = 34 }: { size?: number }) {
     <svg width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true" className="shrink-0">
       <defs>
         <linearGradient id="gl-tile" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#1b2a47" />
-          <stop offset="100%" stopColor="#0b1222" />
+          <stop offset="0%" stopColor="#182a20" />
+          <stop offset="100%" stopColor="#0b120e" />
         </linearGradient>
         <linearGradient id="gl-mark" x1="6" y1="6" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#e0f2fe" />
-          <stop offset="48%" stopColor="#38bdf8" />
-          <stop offset="100%" stopColor="#0284c7" />
+          <stop offset="0%" stopColor="#d1fae5" />
+          <stop offset="48%" stopColor="#4ade80" />
+          <stop offset="100%" stopColor="#22c55e" />
         </linearGradient>
       </defs>
       <rect x="0.75" y="0.75" width="34.5" height="34.5" rx="6" fill="url(#gl-tile)" stroke="url(#gl-mark)" strokeOpacity="0.55" strokeWidth="1.2" />
@@ -45,11 +45,11 @@ function LogoMark({ size = 34 }: { size?: number }) {
 function Logo() {
   return (
     <Link href="/" prefetch={false} aria-label="GreenLight home" className="group flex shrink-0 items-center gap-2.5">
-      <span className="relative flex items-center justify-center drop-shadow-[0_0_16px_rgba(56,189,248,0.3)] transition-transform duration-200 group-hover:-translate-y-px">
+      <span className="relative flex items-center justify-center drop-shadow-[0_0_16px_rgba(74,222,128,0.3)] transition-transform duration-200 group-hover:-translate-y-px">
         <LogoMark />
       </span>
       <span className="flex flex-col gap-1 leading-none">
-        <span className="font-display bg-[linear-gradient(90deg,#ffffff_0%,#e6ecf5_50%,#bae6fd_76%,#38bdf8_100%)] bg-clip-text text-[22px] font-semibold leading-5 tracking-[-0.04em] text-transparent">
+        <span className="font-display bg-[linear-gradient(90deg,#ffffff_0%,#e7f0e9_50%,#bbf7d0_76%,#4ade80_100%)] bg-clip-text text-[22px] font-semibold leading-5 tracking-[-0.04em] text-transparent">
           GreenLight
         </span>
         <span className="block text-[9px] font-bold uppercase tracking-[0.28em] text-[var(--gold)]">Connect the dots</span>
