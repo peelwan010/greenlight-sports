@@ -176,16 +176,16 @@ export function predictBasketballLive(input: BasketballLiveInput): BasketballLiv
   const bin = (lo: number, hi: number) => phi((hi - expectedFinalDiff) / sd) - phi((lo - expectedFinalDiff) / sd);
   const otProb = clamp(normalPdf(0, expectedFinalDiff, sd) * 1, 0.001, 0.25);
   const homeWinBins = {
-    home16: clamp(phi((-15.5 - expectedFinalDiff) / sd), 0, 1),
-    home11_15: clamp(bin(-15.5, -10.5), 0, 1),
-    home6_10: clamp(bin(-10.5, -5.5), 0, 1),
-    home1_5: clamp(bin(-5.5, -0.5), 0, 1),
+    home16: clamp(1 - phi((15.5 - expectedFinalDiff) / sd), 0, 1),
+    home11_15: clamp(bin(10.5, 15.5), 0, 1),
+    home6_10: clamp(bin(5.5, 10.5), 0, 1),
+    home1_5: clamp(bin(0.5, 5.5), 0, 1),
   };
   const awayWinBins = {
-    away1_5: clamp(bin(0.5, 5.5), 0, 1),
-    away6_10: clamp(bin(5.5, 10.5), 0, 1),
-    away11_15: clamp(bin(10.5, 15.5), 0, 1),
-    away16: clamp(1 - phi((15.5 - expectedFinalDiff) / sd), 0, 1),
+    away1_5: clamp(bin(-5.5, -0.5), 0, 1),
+    away6_10: clamp(bin(-10.5, -5.5), 0, 1),
+    away11_15: clamp(bin(-15.5, -10.5), 0, 1),
+    away16: clamp(phi((-15.5 - expectedFinalDiff) / sd), 0, 1),
   };
   const blowoutProb = clamp(homeWinBins.home16 + homeWinBins.home11_15 + awayWinBins.away11_15 + awayWinBins.away16, 0, 1);
   const comeback =

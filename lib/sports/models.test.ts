@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { airDensity, buildMlbBoardFromPayloads, bullpenRunFactor, parkFactorFor, predictBaseball, parseMlbStandings, probableStarter, regressRuns, weatherRunFactor, windRunFactor } from "./baseball";
 import { assembleMlbInputs, formForTeam, inningsToDecimal, matchMlbEvents, parseBullpenLoad, parseMlbPitcherStats, parseMlbRecentForm, parseMlbSchedule, parseMlbVenues, parseOpenMeteoForecast, weatherAt } from "./mlb-inputs";
-import { buildTennisBoardFromPayloads, eloFromRanking, gameWinProb, parseTennisRankings, predictTennis, setScoreDistribution, surfaceFromText, tiebreakWinProb, tiebreakWinProbServing } from "./tennis";
+import { buildTennisBoardFromPayloads, eloFromRanking, gameWinProb, parseTennisRankings, predictTennis, setScoreDistribution, surfaceFromText, tennisPickSet, tiebreakWinProb, tiebreakWinProbServing } from "./tennis";
 import { evaluateCandidate, toMarketQuote } from "./markets";
 import { parseTeamRates } from "./standings";
 import { backtestMlb, backtestTennis, binaryMetrics, completedTeamGames, completedTennisMatches, regressionMetrics } from "./validation";
@@ -622,5 +622,34 @@ describe("sports backtesting and calibration", () => {
     const game = (b: typeof baseline) => b.games[0];
     expect(game(tiredHome).model.expectedAway).toBeGreaterThan(game(baseline).model.expectedAway);
     expect(game(tiredHome).model.expectedHome).toBeCloseTo(game(baseline).model.expectedHome, 5);
+  });
+
+  it("does not count tennis total pushes as under wins", () => {
+    const picks = tennisPickSet({
+      gameId: "g1",
+      gameName: "A vs B",
+      startsAt: "2026-12-26T00:00:00Z",
+      league: "Tennis",
+      aName: "A",
+      bName: "B",
+      forecast: {
+        model: {
+          confidence: 70,
+          homeWinProb: 0.55,
+          awayWinProb: 0.45,
+          fairTotal: 31,
+          simulation: { meanTotal: 30.5 },
+        },
+        totals: [28, 29, 29, 30, 30, 30, 30, 31, 31, 31],
+        margins: [],
+        setWinProbA: 0.5,
+        holdA: 0.6,
+        holdB: 0.6,
+      } as never,
+      market: null,
+    });
+    const under = picks.find((p) => p.kind === "total" && p.selection.startsWith("Under"));
+    expect(under).toBeDefined();
+    expect(under!.modelProb).toBeCloseTo(0.7, 3);
   });
 });

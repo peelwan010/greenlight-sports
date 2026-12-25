@@ -472,6 +472,7 @@ export function parseEspnOdds(comp: any): ParsedOdds | null {
   const underAm = tot.underRaw;
   const mainTotalLine = tot.line;
   const mainSpreadLine = sp.homeLine;
+  const mainAwaySpreadLine = sp.awayLine;
   const shAm = sp.homeRaw;
   const saAm = sp.awayRaw;
 
@@ -513,8 +514,10 @@ export function parseEspnOdds(comp: any): ParsedOdds | null {
   const sameTotal = (line: number | null) => mainTotalLine === null ? true : line !== null && Math.abs(line - mainTotalLine) < 0.01;
   const sameSpread = (line: number | null, other: number | null) => {
     if (mainSpreadLine === null) return true;
-    if (line === null || other === null) return false;
-    return Math.abs(line - mainSpreadLine) < 0.01 && Math.abs(other - mainSpreadLine) < 0.01;
+    if (line === null) return false;
+    if (Math.abs(line - mainSpreadLine) >= 0.01) return false;
+    if (mainAwaySpreadLine === null) return true;
+    return other !== null && Math.abs(other - mainAwaySpreadLine) < 0.01;
   };
   const best: BestPrices = {
     home: bestOf(bookEntries.map((b) => b.home)),

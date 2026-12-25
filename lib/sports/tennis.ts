@@ -336,8 +336,13 @@ export function tennisPickSet(args: {
   );
   const line = market?.total.line ?? m.fairTotal;
   let over = 0;
-  for (const t of forecast.totals) if (t > line) over++;
+  let under = 0;
+  for (const t of forecast.totals) {
+    if (t > line) over++;
+    else if (t < line) under++;
+  }
   const overProb = over / forecast.totals.length;
+  const underProb = under / forecast.totals.length;
   candidates.push(
     evaluateCandidate({
       ...common,
@@ -356,7 +361,7 @@ export function tennisPickSet(args: {
       selection: `Under ${line} games`,
       line,
       odds: market?.total.under ?? null,
-      modelProb: 1 - overProb,
+      modelProb: underProb,
       marketProb: market?.noVig.under ?? null,
       reason: `Model projects ${m.simulation.meanTotal.toFixed(1)} total games`,
       minUnpricedProb: 0.63,

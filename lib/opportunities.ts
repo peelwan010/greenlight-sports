@@ -282,12 +282,12 @@ export function bestBasketballTopMarket(board: BasketballBoard, game: BballGame,
   return topMarketFrom(list, { hasMarketData: true, modelMostLikely, histories });
 }
 
-function sportsNoVigProb(market: MarketQuote | null, key: SportsSelectionKey): number | null {
+export function sportsNoVigProb(market: MarketQuote | null, key: SportsSelectionKey): number | null {
   if (!market) return null;
   if (key === "ml_home") return market.noVig.home;
   if (key === "ml_away") return market.noVig.away;
-  if (key === "spread_home") return market.noVigSpread?.home ?? market.noVig.home;
-  if (key === "spread_away") return market.noVigSpread?.away ?? market.noVig.away;
+  if (key === "spread_home") return market.noVigSpread?.home ?? null;
+  if (key === "spread_away") return market.noVigSpread?.away ?? null;
   if (key === "total_over") return market.noVig.over;
   return market.noVig.under;
 }

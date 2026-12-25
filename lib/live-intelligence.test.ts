@@ -187,6 +187,15 @@ describe("basketball live engine", () => {
     expect(p.home).toBeLessThan(0.8);
     expect(p.periodProjection.label).toBe("OT1");
   });
+
+  it("labels home and away margin bins on the correct side", () => {
+    const lead = predictBasketballLive({ ...base, period: 4, clockLeftMin: 2, homeScore: 104, awayScore: 96 });
+    const trail = predictBasketballLive({ ...base, period: 4, clockLeftMin: 2, homeScore: 96, awayScore: 104 });
+    expect(lead.marginBins.home1_5).toBeGreaterThan(lead.marginBins.away1_5);
+    expect(lead.marginBins.home16).toBeGreaterThan(lead.marginBins.away16);
+    expect(trail.marginBins.away1_5).toBeGreaterThan(trail.marginBins.home1_5);
+    expect(trail.marginBins.away16).toBeGreaterThan(trail.marginBins.home16);
+  });
 });
 
 describe("rotation-aware player projections", () => {

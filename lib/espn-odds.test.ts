@@ -80,4 +80,26 @@ describe("parseEspnOdds", () => {
   it("returns null when the competition has no odds block", () => {
     expect(parseEspnOdds(competition([]))).toBeNull();
   });
+
+  it("keeps best spread prices from every book on the same spread line", () => {
+    const bookA = {
+      provider: { name: "Book A" },
+      pointSpread: {
+        home: { current: { line: "-2.5", odds: "-110" } },
+        away: { current: { line: "+2.5", odds: "-110" } },
+      },
+    };
+    const bookB = {
+      provider: { name: "Book B" },
+      pointSpread: {
+        home: { current: { line: "-2.5", odds: "-105" } },
+        away: { current: { line: "+2.5", odds: "-115" } },
+      },
+    };
+    const p = parseEspnOdds(competition([bookA, bookB]));
+    expect(p!.best?.spreadHomeOdds?.odds).toBe(americanToDecimal("-105"));
+    expect(p!.best?.spreadHomeOdds?.provider).toBe("Book B");
+    expect(p!.best?.spreadAwayOdds?.odds).toBe(americanToDecimal("-110"));
+    expect(p!.best?.spreadAwayOdds?.provider).toBe("Book A");
+  });
 });

@@ -7,7 +7,8 @@ import {
   slimFootballBoard,
   slimOverview,
 } from "./client-board";
-import { bestBasketballTopMarket, bestFootballTopMarket } from "./opportunities";
+import { basketballSpreadProb } from "./basketball";
+import { bestBasketballTopMarket, bestFootballTopMarket, sportsNoVigProb } from "./opportunities";
 import { TopMarketPanel } from "../components/ui";
 import type { BasketballBoard, BballGame, BballPlayer, PropPick } from "./basketball";
 import type { DayFixture } from "./day-archive";
@@ -497,5 +498,25 @@ describe("top market panel recommendation labels", () => {
       expect(html).not.toContain("No recommended bet");
       expect(html).toContain("Past hit rate for &quot;Arsenal win&quot; picks (not this match)");
     }
+  });
+});
+
+describe("spread probability consistency", () => {
+  it("prices the signed home spread line on the correct side", () => {
+    const homeUnderdog = basketballSpreadProb(-1.291, 4.5, 13.845);
+    expect(homeUnderdog).toBeCloseTo(0.5887, 2);
+    expect(1 - homeUnderdog).toBeCloseTo(0.4113, 2);
+    const homeFavorite = basketballSpreadProb(9.029, -6.5, 13.845);
+    expect(homeFavorite).toBeGreaterThan(0.5);
+    expect(homeFavorite).toBeLessThan(0.7334);
+  });
+
+  it("does not fall back to moneyline probabilities for spread markets", () => {
+    const market = {
+      noVig: { home: 0.6, draw: null, away: 0.4, over: 0.5, under: 0.5 },
+    } as never;
+    expect(sportsNoVigProb(market, "spread_home")).toBeNull();
+    expect(sportsNoVigProb(market, "spread_away")).toBeNull();
+    expect(sportsNoVigProb({ ...(market as object), noVigSpread: { home: 0.52, away: 0.48 } } as never, "spread_home")).toBe(0.52);
   });
 });

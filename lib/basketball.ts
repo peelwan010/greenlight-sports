@@ -782,6 +782,10 @@ function gapAppliedForPlayer(gap: ReturnType<typeof computeGapProfile>): boolean
   return Object.values(gap.factors).some((v) => Math.abs(v - 1) > 1e-9);
 }
 
+export function basketballSpreadProb(predMargin: number, line: number, sigmaMargin: number): number {
+  return 1 - studentTCdf((-line - predMargin) / sigmaMargin, 8);
+}
+
 function pickScore(s: Selection): number {
   const rate = s.hist?.rate ?? 0.5;
   const edgeBoost = s.edge !== null ? clamp(s.edge * 2, -0.06, 0.08) : 0;
@@ -1010,7 +1014,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     // Spread
     if (odds?.spreadHomeLine !== null && odds?.spreadHomeLine !== undefined) {
       const line = odds.spreadHomeLine;
-      const pHome = 1 - studentTCdf((line - predMargin) / sigmaMarginEff, 8);
+      const pHome = basketballSpreadProb(predMargin, line, sigmaMarginEff);
       const pAway = 1 - pHome;
       const spFair = powerNoVig([odds.spreadHomeOdds, odds.spreadAwayOdds]);
       const qsh = priceOf("spreadHomeOdds", odds.spreadHomeOdds, odds.spreadHomeAmerican, spFair[0], pHome);
