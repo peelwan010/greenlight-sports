@@ -186,4 +186,37 @@ describe("login attempt reservation", () => {
       .first<{ failures: number }>();
     expect(dayRow?.failures).toBe(LOGIN_DAILY_CAP);
   });
+
+  it("falls back to the in-memory throttle when the D1 write budget is denied", async () => {
+    const { db } = sqliteDb();
+    const noWrites = {
+      prepare(sql: string) {
+        if (/provider_quota/i.test(sql)) throw new Error("D1 daily row write limit reached");
+        return db.prepare(sql);
+      },
+      batch: (stmts: D1Stmt[]) => db.batch(stmts),
+    } as unknown as D1Like;
+    const day = "day:2000-01-01";
+    for (let i = 1; i <= LOGIN_MAX_FAILURES; i++) {
+      const res = await reserveLoginAttempt(noWrites, "client:budget-fallback", day, NOW);
+      expect(res).toMatchObject({ status: "ok", clientFailures: i, locked: i === LOGIN_MAX_FAILURES });
+    }
+    const sixth = await reserveLoginAttempt(noWrites, "client:budget-fallback", day, NOW);
+    expect(sixth.status).toBe("locked");
+  });
+
+  it("falls back to the in-memory throttle when the D1 transaction fails", async () => {
+    const { db } = sqliteDb();
+    const failingBatch = {
+      prepare: (sql: string) => db.prepare(sql),
+      batch: async () => {
+        throw new Error("D1_ERROR: daily row write limit");
+      },
+    } as unknown as D1Like;
+    const day = "day:2000-01-02";
+    const first = await reserveLoginAttempt(failingBatch, "client:batch-fallback", day, NOW);
+    expect(first).toMatchObject({ status: "ok", clientFailures: 1, locked: false });
+    const second = await reserveLoginAttempt(failingBatch, "client:batch-fallback", day, NOW);
+    expect(second).toMatchObject({ status: "ok", clientFailures: 2, locked: false });
+  });
 });

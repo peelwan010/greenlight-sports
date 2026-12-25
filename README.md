@@ -85,6 +85,7 @@ The boards and all read endpoints stay public. Actions that write data — `POST
 - **One code, one setup per device:** open `/login`, enter the 6-digit code stored in the Worker secret `ACCESS_CODE`. A correct code sets the signed `gl_auth` cookie (HttpOnly, Secure, SameSite=Lax, 400 days, renewed on each visit). The cookie is verified by signature only, with no D1 query; `SESSION_SECRET` signs it.
 - **Counted before verification:** every login attempt is counted atomically in D1 (`login_attempts`, migration `migrations/0016_login_attempts.sql`) before the code is checked. These counter writes are included in the D1 write budget (`provider_quota`).
 - **Both limits enforced in the same transaction:** 5 attempts from one client (hashed IP) lock that client for 15 minutes; 25 attempts across the site in one UTC day cap all logins until 00:00 UTC. Once a client is locked or the daily cap is reached, the request is rejected with `429` before any counter or write-budget row is written.
+- **Degraded mode when D1 writes are unavailable:** if the daily D1 write limit is reached or the write budget denies the counter reservation, the same limits are enforced in memory per Worker isolate so a correct code is still accepted; counters return to D1 as soon as writes are allowed again.
 - **Automated jobs:** `.github/workflows/auto-refresh.yml` and `.github/workflows/learn.yml` send the `x-api-secret` header from the GitHub Actions secret `API_SECRET`; the Worker secret must have the same value.
 
 Setup for a new deployment:

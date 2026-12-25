@@ -63,10 +63,6 @@ export async function POST(req: Request) {
       { status: 429, headers: { ...NO_STORE, "Retry-After": String(reservation.retryAfterSeconds) } },
     );
   }
-  if (reservation.status === "budget_denied") {
-    return errorResponse("Login is temporarily unavailable. Try again shortly.", 503);
-  }
-
   if (await verifyAccessCode(code)) {
     try {
       await clearClientFailures(db, clientKey, now);

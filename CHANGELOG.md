@@ -9,6 +9,7 @@
 - Workflows `auto-refresh.yml` and `learn.yml` send `x-api-secret` from the GitHub Actions secret `API_SECRET`.
 
 ### Fixed
+- Login no longer returns 503 when D1 writes are blocked (daily write limit hit or write budget denied): attempt counting falls back to the per-isolate in-memory throttle with the same 5-try lockout and daily cap, so the correct code is still accepted (`lib/login-throttle.ts`).
 - D1 live-share budget split now floors with `+1e-6`, so 90000 × 0.7 allocates 63000 live writes instead of 62999 (`lib/d1-budget.ts`).
 
 ### Changed

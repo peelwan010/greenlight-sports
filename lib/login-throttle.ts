@@ -25,8 +25,7 @@ export type LoginThrottleState =
 export type LoginAttemptReservation =
   | { status: "ok"; clientFailures: number; locked: boolean; remaining: number }
   | { status: "locked"; retryAfterSeconds: number }
-  | { status: "capped"; retryAfterSeconds: number }
-  | { status: "budget_denied" };
+  | { status: "capped"; retryAfterSeconds: number };
 
 let markerSeq = 0;
 
@@ -121,11 +120,21 @@ export async function reserveLoginAttempt(
 ): Promise<LoginAttemptReservation> {
   if (!db) return reserveMemoryAttempt(clientKey, dayKey, nowMs);
 
-  const state = await readLoginThrottle(db, clientKey, dayKey, nowMs);
+  let state: LoginThrottleState;
+  try {
+    state = await readLoginThrottle(db, clientKey, dayKey, nowMs);
+  } catch {
+    return reserveMemoryAttempt(clientKey, dayKey, nowMs);
+  }
   if (state.status !== "ok") return state;
 
-  const budget = await reserveD1WritesBudget(db, 2, { live: false, nowMs });
-  if (!budget.allowed) return { status: "budget_denied" };
+  let budget: { allowed: boolean };
+  try {
+    budget = await reserveD1WritesBudget(db, 2, { live: false, nowMs });
+  } catch {
+    return reserveMemoryAttempt(clientKey, dayKey, nowMs);
+  }
+  if (!budget.allowed) return reserveMemoryAttempt(clientKey, dayKey, nowMs);
 
   const staleBefore = nowMs - LOGIN_LOCK_MS;
   const marker = attemptMarker(nowMs);
@@ -194,9 +203,9 @@ export async function reserveLoginAttempt(
         dayKey, marker,
       ),
     ]);
-  } catch (e) {
+  } catch {
     await refundD1WritesBudget(db, 2, { live: false, nowMs }).catch(() => {});
-    throw e;
+    return reserveMemoryAttempt(clientKey, dayKey, nowMs);
   }
 
   const dayRow = results?.[0]?.results?.[0] as { failures?: number } | undefined;
@@ -204,7 +213,12 @@ export async function reserveLoginAttempt(
   const counted = statementChanged(results?.[0]) && statementChanged(results?.[1]);
   if (!counted || !dayRow || !clientRow) {
     await refundD1WritesBudget(db, 2, { live: false, nowMs }).catch(() => {});
-    const after = await readLoginThrottle(db, clientKey, dayKey, nowMs);
+    let after: LoginThrottleState;
+    try {
+      after = await readLoginThrottle(db, clientKey, dayKey, nowMs);
+    } catch {
+      return reserveMemoryAttempt(clientKey, dayKey, nowMs);
+    }
     if (after.status !== "ok") return after;
     return { status: "locked", retryAfterSeconds: 1 };
   }
