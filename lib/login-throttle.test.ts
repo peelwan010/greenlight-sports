@@ -1,8 +1,16 @@
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { LOGIN_DAILY_CAP, LOGIN_LOCK_MS, LOGIN_MAX_FAILURES } from "./auth";
+import {
+  LOGIN_DAILY_CAP,
+  LOGIN_FALLBACK_DAILY_CAP,
+  LOGIN_FALLBACK_LOCK_MS,
+  LOGIN_FALLBACK_MAX_FAILURES,
+  LOGIN_LOCK_MS,
+  LOGIN_MAX_FAILURES,
+  LOGIN_STRICT_EXTRA_ATTEMPTS,
+} from "./auth";
 import type { D1Like, D1Result, D1Stmt } from "./ledger-store";
-import { reserveLoginAttempt } from "./login-throttle";
+import { recordStrictFailure, reserveLoginAttempt } from "./login-throttle";
 
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require("node:sqlite") as {
@@ -132,20 +140,39 @@ describe("login attempt reservation", () => {
 
   it("counts attempts across clients and enforces the daily cap without writing once capped", async () => {
     const test = sqliteDb();
+    const day = "day:2026-12-25-cap";
     for (let i = 0; i < LOGIN_DAILY_CAP; i++) {
-      const res = await reserveLoginAttempt(test.db, `client:${i}`, DAY, NOW);
+      const res = await reserveLoginAttempt(test.db, `client:${i}`, day, NOW);
       expect(res.status).toBe("ok");
     }
     const before = test.writes();
-    const blocked = await reserveLoginAttempt(test.db, "client:other", DAY, NOW);
+    const blocked = await reserveLoginAttempt(test.db, "client:0", day, NOW);
     expect(blocked.status).toBe("capped");
+    expect(test.writes()).toBe(before);
+
+    // A fresh client gets one strict try so a stranger cannot lock the owner out.
+    const fresh = await reserveLoginAttempt(test.db, "client:owner", day, NOW);
+    expect(fresh).toMatchObject({ status: "ok", strict: true, remaining: 1 });
     expect(test.writes()).toBe(before);
 
     const dayRow = await test.db
       .prepare("SELECT failures FROM login_attempts WHERE key = ?")
-      .bind(DAY)
+      .bind(day)
       .first<{ failures: number }>();
     expect(dayRow?.failures).toBe(LOGIN_DAILY_CAP);
+  });
+
+  it("locks a strict-lane client until midnight after a wrong code", async () => {
+    const test = sqliteDb();
+    const day = "day:2026-12-25-strict";
+    for (let i = 0; i < LOGIN_DAILY_CAP; i++) await reserveLoginAttempt(test.db, `client:${i}`, day, NOW);
+    const before = test.writes();
+    const fresh = await reserveLoginAttempt(test.db, "client:strict", day, NOW);
+    expect(fresh).toMatchObject({ status: "ok", strict: true });
+    recordStrictFailure("client:strict", day, NOW);
+    const again = await reserveLoginAttempt(test.db, "client:strict", day, NOW);
+    expect(again.status).toBe("locked");
+    expect(test.writes()).toBe(before);
   });
 
   it("enforces the client lock under concurrent attempts", async () => {
@@ -174,20 +201,23 @@ describe("login attempt reservation", () => {
 
   it("enforces the daily cap under concurrent attempts from many clients", async () => {
     const { db } = sqliteDb();
+    const day = "day:2026-12-25-concurrent";
     const results = await Promise.all(
-      Array.from({ length: LOGIN_DAILY_CAP + 15 }, (_, i) => reserveLoginAttempt(db, `client:race-${i}`, DAY, NOW)),
+      Array.from({ length: LOGIN_DAILY_CAP + 15 }, (_, i) => reserveLoginAttempt(db, `client:race-${i}`, day, NOW)),
     );
-    expect(results.filter((r) => r.status === "ok")).toHaveLength(LOGIN_DAILY_CAP);
-    expect(results.filter((r) => r.status === "capped")).toHaveLength(15);
+    const strict = results.filter((r) => r.status === "ok" && r.strict);
+    expect(results.filter((r) => r.status === "ok")).toHaveLength(LOGIN_DAILY_CAP + LOGIN_STRICT_EXTRA_ATTEMPTS);
+    expect(strict).toHaveLength(LOGIN_STRICT_EXTRA_ATTEMPTS);
+    expect(results.filter((r) => r.status === "capped")).toHaveLength(15 - LOGIN_STRICT_EXTRA_ATTEMPTS);
 
     const dayRow = await db
       .prepare("SELECT failures FROM login_attempts WHERE key = ?")
-      .bind(DAY)
+      .bind(day)
       .first<{ failures: number }>();
     expect(dayRow?.failures).toBe(LOGIN_DAILY_CAP);
   });
 
-  it("falls back to the in-memory throttle when the D1 write budget is denied", async () => {
+  it("falls back to a much stricter in-memory throttle when the D1 write budget is denied", async () => {
     const { db } = sqliteDb();
     const noWrites = {
       prepare(sql: string) {
@@ -197,15 +227,25 @@ describe("login attempt reservation", () => {
       batch: (stmts: D1Stmt[]) => db.batch(stmts),
     } as unknown as D1Like;
     const day = "day:2000-01-01";
-    for (let i = 1; i <= LOGIN_MAX_FAILURES; i++) {
+    for (let i = 1; i <= LOGIN_FALLBACK_MAX_FAILURES; i++) {
       const res = await reserveLoginAttempt(noWrites, "client:budget-fallback", day, NOW);
-      expect(res).toMatchObject({ status: "ok", clientFailures: i, locked: i === LOGIN_MAX_FAILURES });
+      expect(res).toMatchObject({ status: "ok", clientFailures: i, locked: i === LOGIN_FALLBACK_MAX_FAILURES });
     }
-    const sixth = await reserveLoginAttempt(noWrites, "client:budget-fallback", day, NOW);
-    expect(sixth.status).toBe("locked");
+    const next = await reserveLoginAttempt(noWrites, "client:budget-fallback", day, NOW);
+    expect(next.status).toBe("locked");
+    if (next.status === "locked") expect(next.retryAfterSeconds).toBe(Math.ceil(LOGIN_FALLBACK_LOCK_MS / 1000));
+
+    // The site-wide fallback allowance is far lower than the D1 one.
+    const day2 = "day:2000-01-03";
+    for (let i = 0; i < LOGIN_FALLBACK_DAILY_CAP; i++) {
+      const res = await reserveLoginAttempt(noWrites, `client:budget-day-${i}`, day2, NOW);
+      expect(res.status).toBe("ok");
+    }
+    const capped = await reserveLoginAttempt(noWrites, "client:budget-day-extra", day2, NOW);
+    expect(capped.status).toBe("capped");
   });
 
-  it("falls back to the in-memory throttle when the D1 transaction fails", async () => {
+  it("falls back to the stricter in-memory throttle when the D1 transaction fails", async () => {
     const { db } = sqliteDb();
     const failingBatch = {
       prepare: (sql: string) => db.prepare(sql),
@@ -217,6 +257,8 @@ describe("login attempt reservation", () => {
     const first = await reserveLoginAttempt(failingBatch, "client:batch-fallback", day, NOW);
     expect(first).toMatchObject({ status: "ok", clientFailures: 1, locked: false });
     const second = await reserveLoginAttempt(failingBatch, "client:batch-fallback", day, NOW);
-    expect(second).toMatchObject({ status: "ok", clientFailures: 2, locked: false });
+    expect(second).toMatchObject({ status: "ok", clientFailures: 2, locked: true });
+    const third = await reserveLoginAttempt(failingBatch, "client:batch-fallback", day, NOW);
+    expect(third.status).toBe("locked");
   });
 });

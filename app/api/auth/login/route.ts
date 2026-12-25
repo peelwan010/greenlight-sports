@@ -13,7 +13,7 @@ import {
   loginDayKey,
   verifyAccessCode,
 } from "@/lib/auth";
-import { clearClientFailures, reserveLoginAttempt } from "@/lib/login-throttle";
+import { clearClientFailures, recordStrictFailure, reserveLoginAttempt } from "@/lib/login-throttle";
 
 export const dynamic = "force-dynamic";
 
@@ -82,6 +82,14 @@ export async function POST(req: Request) {
       maxAge: AUTH_MAX_AGE_SECONDS,
     });
     return res;
+  }
+
+  if (reservation.strict) {
+    const retryAfterSeconds = recordStrictFailure(clientKey, dayKey, Date.now());
+    return NextResponse.json(
+      { error: "Too many wrong codes. Try again tomorrow.", retryAfterSeconds },
+      { status: 429, headers: { ...NO_STORE, "Retry-After": String(retryAfterSeconds) } },
+    );
   }
 
   if (reservation.locked) {
