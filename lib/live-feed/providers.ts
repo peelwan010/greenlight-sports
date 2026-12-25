@@ -57,7 +57,8 @@ async function fetchJson(url: string): Promise<any> {
       signal: ctrl.signal,
       headers: {
         accept: "application/json, text/plain, */*",
-        "user-agent": "GreenLight Sports/1.0 (+https://greenlight-sports.pages.dev)",
+        "accept-language": "en-US,en;q=0.9",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
       },
     });
     if (!res.ok) {
