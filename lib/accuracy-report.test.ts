@@ -202,6 +202,35 @@ describe("accuracy report", () => {
     expect(atBoundary.beatCloseRate).toBe(1);
   });
 
+  it("excludes basketball spread picks from the inverted-sign period from accuracy, calibration and summaries", async () => {
+    const rows = [
+      row({ sport: "basketball", marketGroup: "Spread", selectionKey: "spread_home", predictedAt: "2026-12-20T12:00:00Z", outcome: 1 }),
+      row({ sport: "basketball", marketGroup: "Spread", selectionKey: "spread_home", predictedAt: "2026-12-25T18:30:00Z", outcome: 0 }),
+      row({ sport: "basketball", marketGroup: "Moneyline", selectionKey: "ml_home", predictedAt: "2026-12-20T12:00:00Z", outcome: 1 }),
+    ];
+    const now = new Date("2026-12-26T00:00:00Z");
+
+    const report = buildAccuracyReport(rows, now);
+    expect(report.total).toBe(2);
+    expect(report.bySport.basketball.total).toBe(2);
+    expect(report.bySport.basketball.accuracy.hitRate).toBeCloseTo(0.5);
+
+    const db = sqliteD1(rows);
+    const loaded = await loadAccuracyReport(db, now);
+    expect(loaded.total).toBe(2);
+    expectClose(loaded, { storage: "d1", ...report });
+
+    const groups = await aggregateLedger(db, ["sport", "verdict", "market_group", "model_version"]);
+    const fromGroups = summarizeLedgerFromGroups(groups);
+    const memory = summarizeLedger(rows);
+    expect(fromGroups.total).toBe(2);
+    expect(memory.total).toBe(2);
+    expect(fromGroups.settled).toBe(2);
+    expect(fromGroups.metrics.overall.total).toBe(2);
+    expect(memory.metrics.overall.total).toBe(2);
+    expectClose(fromGroups, memory);
+  });
+
   it("uses full-ledger SQL aggregates beyond the old 5,000-row sample with exact parity", async () => {
     const rows = ledgerFixture(5050);
     const db = sqliteD1(rows);

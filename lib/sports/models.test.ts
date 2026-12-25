@@ -650,6 +650,7 @@ describe("sports backtesting and calibration", () => {
     });
     const under = picks.find((p) => p.kind === "total" && p.selection.startsWith("Under"));
     expect(under).toBeDefined();
-    expect(under!.modelProb).toBeCloseTo(0.7, 3);
+    expect(under!.modelProb).toBeCloseTo(1, 3);
+    expect(under!.pushProb).toBeCloseTo(0.3, 3);
   });
 });

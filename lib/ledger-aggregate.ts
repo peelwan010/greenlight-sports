@@ -8,6 +8,7 @@ import {
   type MetricsSummary,
 } from "./ledger";
 import type { D1Like } from "./ledger-store";
+import { excludeInvalidPredictionsSql } from "./prediction-flags";
 
 export type AggregateGroupColumn = "sport" | "verdict" | "market_group" | "model_version";
 
@@ -84,6 +85,7 @@ export function buildAggregateSql(groupColumns: AggregateGroupColumn[]): string 
     MIN(1.0 - ${EPS}, MAX(${EPS}, COALESCE(calibrated_prob, raw_prob))) AS _p_cal,
     COALESCE(closing_odds_implied, CASE WHEN closing_odds_decimal > 1 THEN 1.0 / closing_odds_decimal ELSE NULL END) AS _closing
   FROM predictions
+  WHERE ${excludeInvalidPredictionsSql()}
 )
 SELECT
   ${select.join(",\n  ")}

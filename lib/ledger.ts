@@ -1,6 +1,7 @@
 import type { BasketballBoard, PropPick } from "./basketball";
 import type { FootballBoard, Selection } from "./football";
 import type { PickRecommendation, SportsBoard, SportsGame } from "./sports/types";
+import { isInvalidPrediction } from "./prediction-flags";
 
 export const LEDGER_SCHEMA_VERSION = 2;
 export const FOOTBALL_MODEL_VERSION = "football-poisson-elo-v1";
@@ -65,6 +66,8 @@ export interface Prediction extends NewPrediction {
   actualValue: number | null;
   settlementDetail: string | null;
   settlementSource: string | null;
+  /** Set on rows produced by a broken model and excluded from accuracy, calibration and training. */
+  invalidReason?: string | null;
 }
 
 const round4 = (x: number) => Math.round(x * 10000) / 10000;
@@ -856,7 +859,8 @@ export interface MetricsSummary {
 const isPending = (r: Prediction) => r.outcome === null || r.outcome === undefined;
 const isPush = (r: Prediction) => r.outcome !== null && r.outcome !== undefined && outcomeLabel(r.outcome) === "push";
 
-export function summarizeMetrics(rows: Prediction[], useCalibrated = false): MetricsSummary {
+export function summarizeMetrics(input: Prediction[], useCalibrated = false): MetricsSummary {
+  const rows = input.filter((r) => !isInvalidPrediction(r));
   const group = (keyOf: (r: Prediction) => string) => {
     const out: Record<string, MetricGroup> = {};
     for (const [k, rs] of Object.entries(sliceBy(rows, keyOf))) {
@@ -879,7 +883,8 @@ export function summarizeMetrics(rows: Prediction[], useCalibrated = false): Met
  * decided rows, `pushes` counts stakes returned and `pending` counts rows
  * awaiting a result, so total = settled + pushes + pending.
  */
-export function summarizeLedger(rows: Prediction[], useCalibrated = false) {
+export function summarizeLedger(input: Prediction[], useCalibrated = false) {
+  const rows = input.filter((r) => !isInvalidPrediction(r));
   const bySportVerdict: Record<string, MetricGroup> = {};
   for (const [sport, sportRows] of Object.entries(sliceBy(rows, (r) => r.sport))) {
     for (const [verdict, vRows] of Object.entries(sliceBy(sportRows, (r) => r.verdict))) {

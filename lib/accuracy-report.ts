@@ -8,6 +8,7 @@ import {
   type Slice,
 } from "./ledger";
 import type { Prediction } from "./ledger";
+import { isInvalidPrediction } from "./prediction-flags";
 
 /** Minimum settled picks with closing odds before closing-line value is treated as evidence. */
 export const MIN_CLOSING_SAMPLE = 30;
@@ -189,15 +190,16 @@ function sortSports(sports: Iterable<string>): string[] {
 
 /** Per-sport accuracy, calibration and closing-line value from the prediction ledger. */
 export function buildAccuracyReport(rows: Prediction[], now = new Date()): AccuracyReport {
-  const sports = sortSports(rows.map((r) => r.sport));
+  const valid = rows.filter((r) => !isInvalidPrediction(r));
+  const sports = sortSports(valid.map((r) => r.sport));
   const bySport: Record<string, SportAccuracyReport> = {};
   for (const sport of sports) {
-    bySport[sport] = reportFor(sport, rows.filter((r) => r.sport === sport));
+    bySport[sport] = reportFor(sport, valid.filter((r) => r.sport === sport));
   }
   return {
     generatedAt: now.toISOString(),
-    total: rows.length,
-    overall: reportFor("overall", rows),
+    total: valid.length,
+    overall: reportFor("overall", valid),
     bySport,
   };
 }

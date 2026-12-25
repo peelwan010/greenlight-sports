@@ -337,12 +337,19 @@ export function tennisPickSet(args: {
   const line = market?.total.line ?? m.fairTotal;
   let over = 0;
   let under = 0;
+  let push = 0;
   for (const t of forecast.totals) {
     if (t > line) over++;
     else if (t < line) under++;
+    else push++;
   }
-  const overProb = over / forecast.totals.length;
-  const underProb = under / forecast.totals.length;
+  const decisive = over + under;
+  const overProb = decisive > 0 ? over / decisive : 0;
+  const underProb = decisive > 0 ? under / decisive : 0;
+  const pushProb = forecast.totals.length > 0 ? push / forecast.totals.length : 0;
+  const totalReason = pushProb > 0
+    ? `Model projects ${m.simulation.meanTotal.toFixed(1)} total games; ${(pushProb * 100).toFixed(1)}% push chance at ${line}`
+    : `Model projects ${m.simulation.meanTotal.toFixed(1)} total games`;
   candidates.push(
     evaluateCandidate({
       ...common,
@@ -352,7 +359,8 @@ export function tennisPickSet(args: {
       odds: market?.total.over ?? null,
       modelProb: overProb,
       marketProb: market?.noVig.over ?? null,
-      reason: `Model projects ${m.simulation.meanTotal.toFixed(1)} total games`,
+      pushProb,
+      reason: totalReason,
       minUnpricedProb: 0.63,
     }),
     evaluateCandidate({
@@ -363,7 +371,8 @@ export function tennisPickSet(args: {
       odds: market?.total.under ?? null,
       modelProb: underProb,
       marketProb: market?.noVig.under ?? null,
-      reason: `Model projects ${m.simulation.meanTotal.toFixed(1)} total games`,
+      pushProb,
+      reason: totalReason,
       minUnpricedProb: 0.63,
     }),
   );

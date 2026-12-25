@@ -1,5 +1,10 @@
+import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { evaluateGroup, evaluateSegment, makeExperimentId, segmentOf, splitChronological, type SettledRow } from "./learn";
+import { evaluateGroup, evaluateSegment, makeExperimentId, segmentOf, settledLedgerRows, splitChronological, type SettledRow } from "./learn";
+import type { D1Like } from "./ledger-store";
+
+const require = createRequire(import.meta.url);
+const { DatabaseSync } = require("node:sqlite") as { DatabaseSync: new (path: string) => any };
 import { DEFAULT_SETTINGS } from "./model-settings";
 
 const row = (i: number, prob: number, outcome: number, extra: Partial<SettledRow> = {}): SettledRow => ({
@@ -133,5 +138,36 @@ describe("per-market segment evaluation", () => {
     const flippedResult = evaluateSegment("football:Match result", "football", flipped, DEFAULT_SETTINGS, 240);
     expect(flippedResult.accepted).toBe(result.accepted);
     expect(flippedResult.nextThreshold).toBe(result.nextThreshold);
+  });
+});
+
+describe("training row filter", () => {
+  it("drops basketball spreads predicted during the inverted-sign period", async () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec(`CREATE TABLE predictions (
+      prediction_id TEXT PRIMARY KEY, sport TEXT, selection_key TEXT, stat TEXT, player_id TEXT,
+      market_group TEXT, odds_implied REAL, raw_prob REAL, outcome REAL, settled_at TEXT, predicted_at TEXT
+    )`);
+    const insert = db.prepare(`INSERT INTO predictions VALUES (?, ?, ?, NULL, NULL, ?, 0.5, 0.6, ?, '2026-12-20T18:00:00Z', ?)`);
+    insert.run("bad-spread", "basketball", "spread_home", "Spread", 1, "2026-12-20T12:00:00Z");
+    insert.run("bad-spread-late-settle", "basketball", "spread_away", "Spread", 0, "2026-12-22T15:00:00Z");
+    insert.run("fixed-spread", "basketball", "spread_home", "Spread", 1, "2026-12-25T18:30:00Z");
+    insert.run("moneyline", "basketball", "ml_home", "Moneyline", 1, "2026-12-20T12:00:00Z");
+    const d1 = {
+      prepare(sql: string) {
+        const stmt = db.prepare(sql);
+        const statement = {
+          args: [] as unknown[],
+          bind: (...values: unknown[]) => { statement.args = values; return statement; },
+          all: async () => ({ results: stmt.all(...statement.args) }),
+          first: async () => stmt.get(...statement.args) ?? null,
+          run: async () => ({ success: true }),
+        };
+        return statement;
+      },
+    } as unknown as D1Like;
+
+    const ids = (await settledLedgerRows(d1)).map((r) => r.id).sort();
+    expect(ids).toEqual(["fixed-spread", "moneyline"]);
   });
 });

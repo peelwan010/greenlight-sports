@@ -34,6 +34,19 @@ describe("decision layer", () => {
     expect(o.stakePct).toBe(0);
   });
 
+  it("scales expected value by the chance of a push while keeping win probabilities conditional", () => {
+    const o = evaluateOpportunity({
+      ...base,
+      sport: "tennis",
+      calibratedProb: 0.6,
+      quote: { ...base.quote!, best: 2.0, noVigProb: 0.5 },
+      pushProb: 0.1,
+    });
+    expect(o.ev).toBeCloseTo(0.18, 6);
+    expect(o.edge).toBeCloseTo(0.1, 6);
+    expect(o.reasons.some((r) => r.includes("10.0% chance at this line"))).toBe(true);
+  });
+
   it("returns NO BET when there is no real price", () => {
     const o = evaluateOpportunity({ ...base, quote: null });
     expect(o.decision).toBe("NO BET");

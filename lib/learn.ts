@@ -12,6 +12,7 @@ import {
 } from "./model-settings";
 import { calibratedPropProb, propSegmentKey, type BballStat } from "./basketball";
 import type { D1Like } from "./ledger-store";
+import { excludeInvalidPredictionsSql } from "./prediction-flags";
 
 export type GroupKey = "football" | "basketball_team" | "basketball_prop";
 
@@ -389,7 +390,7 @@ function applyAcceptedSegment(settings: ModelSettings, result: SegmentResult): M
 export async function settledLedgerRows(db: D1Like, limit = 4000): Promise<SettledRow[]> {
   const res = await db.prepare(
     // Newest rows first so the learner keeps up with recent mistakes instead of replaying the oldest slice forever.
-    "SELECT prediction_id, sport, selection_key, stat, player_id, market_group, odds_implied, raw_prob, outcome, predicted_at FROM predictions WHERE settled_at IS NOT NULL AND outcome IS NOT NULL ORDER BY predicted_at DESC LIMIT ?",
+    `SELECT prediction_id, sport, selection_key, stat, player_id, market_group, odds_implied, raw_prob, outcome, predicted_at FROM predictions WHERE settled_at IS NOT NULL AND outcome IS NOT NULL AND ${excludeInvalidPredictionsSql()} ORDER BY predicted_at DESC LIMIT ?`,
   ).bind(limit).all<any>();
   return (res.results ?? []).map((r) => ({
     id: r.prediction_id, sport: r.sport, selectionKey: r.selection_key, stat: r.stat ?? null,
@@ -433,7 +434,7 @@ export async function runLearning(db: D1Like, now = new Date()): Promise<Learnin
     let newGraded = Number.POSITIVE_INFINITY;
     try {
       const res = await db
-        .prepare("SELECT COUNT(*) AS n FROM predictions WHERE settled_at IS NOT NULL AND outcome IS NOT NULL AND settled_at > ?")
+        .prepare(`SELECT COUNT(*) AS n FROM predictions WHERE settled_at IS NOT NULL AND outcome IS NOT NULL AND settled_at > ? AND ${excludeInvalidPredictionsSql()}`)
         .bind(lastRunAt)
         .all<any>();
       newGraded = Number(res.results?.[0]?.n ?? 0);

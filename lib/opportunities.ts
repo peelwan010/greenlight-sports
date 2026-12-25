@@ -331,6 +331,7 @@ function sportsOpp(
     selection: pick.selection,
     rawProb: pick.modelProb,
     calibratedProb: calibratedSportsProb(pick.modelProb, board.sport, pick.kind, calibration),
+    pushProb: pick.pushProb ?? null,
     quote,
     reliability,
     dataQuality: pick.marketBacked ? 0.85 : 0.6,

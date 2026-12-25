@@ -34,9 +34,11 @@ export function fairOdds(prob: number): number | null {
   return 1 / prob;
 }
 
-export function expectedValue(prob: number, decimal: number | null | undefined): number | null {
+/** Expected value per unit staked at decimal odds; `prob` is conditional on no push, a push returns the stake. */
+export function expectedValue(prob: number, decimal: number | null | undefined, pushProb = 0): number | null {
   if (decimal === null || decimal === undefined || !Number.isFinite(decimal) || decimal <= 1) return null;
-  return prob * decimal - 1;
+  const push = Math.max(0, Math.min(1, pushProb));
+  return (1 - push) * (prob * decimal - 1);
 }
 
 export function kellyFraction(prob: number, decimal: number | null | undefined): number {

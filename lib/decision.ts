@@ -90,7 +90,10 @@ export interface OpportunityInput {
   market: string;
   selection: string;
   rawProb: number;
+  /** Probability of winning conditional on the bet not pushing. */
   calibratedProb: number;
+  /** Chance the stake is returned on a whole-number line; scales EV, not the win probabilities. */
+  pushProb?: number | null;
   quote: MarketQuote | null;
   reliability: Reliability;
   dataQuality: number;
@@ -176,17 +179,21 @@ export function evaluateOpportunity(input: OpportunityInput, now: Date = new Dat
   const baseProb = Math.max(0, Math.min(1, input.calibratedProb));
   const p = modelTrust >= 1 ? baseProb : governedProbability(baseProb, modelTrust);
   const fair = p;
-  const ev = odds !== null ? expectedValue(p, odds) : null;
+  const pushProb = Math.max(0, Math.min(1, input.pushProb ?? 0));
+  const ev = odds !== null ? expectedValue(p, odds, pushProb) : null;
   const edge = implied !== null ? p - implied : null;
   const marketProb = q?.noVigProb ?? null;
   const marketEdge = marketProb !== null ? p - marketProb : edge;
   const uncertainty = probabilityUncertainty(p, input.reliability.n) + (1 - modelTrust) * 0.1;
   const conservativeProb = Math.max(0, p - uncertainty);
   const conservativeEdge = implied !== null ? conservativeProb - implied : null;
-  const conservativeEv = odds !== null ? expectedValue(conservativeProb, odds) : null;
+  const conservativeEv = odds !== null ? expectedValue(conservativeProb, odds, pushProb) : null;
   const flags = input.flags ?? [];
   const reasons: string[] = [];
   const risks: string[] = [];
+  if (pushProb > 0) {
+    reasons.push(`Stake is returned on a push: ${(pushProb * 100).toFixed(1)}% chance at this line, already reflected in expected value`);
+  }
 
   const hard = flags.some((f) => HARD_FLAGS.has(f));
   const qualityOk = input.dataQuality >= 0.5;

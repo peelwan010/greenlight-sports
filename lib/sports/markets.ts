@@ -39,10 +39,11 @@ export function toMarketQuote(parsed: ParsedOdds | null): MarketQuote | null {
   };
 }
 
-/** Expected value per unit staked at decimal odds. */
-export function expectedValue(prob: number, decimalOdds: number | null): number | null {
+/** Expected value per unit staked at decimal odds; `prob` is conditional on no push, a push returns the stake. */
+export function expectedValue(prob: number, decimalOdds: number | null, pushProb = 0): number | null {
   if (decimalOdds === null || !(decimalOdds > 1)) return null;
-  return prob * decimalOdds - 1;
+  const push = Math.max(0, Math.min(1, pushProb));
+  return (1 - push) * (prob * decimalOdds - 1);
 }
 
 export function pickConfidence(modelProb: number, marketProb: number | null, base: number, edge: number | null): number {
@@ -61,8 +62,11 @@ interface CandidateInput {
   selection: string;
   line: number | null;
   odds: number | null;
+  /** Probability of winning given the bet does not push. */
   modelProb: number;
   marketProb: number | null;
+  /** Chance the stake is returned on a whole-number line. */
+  pushProb?: number | null;
   baseConfidence: number;
   reason: string;
   /** Minimum edge over the no-vig market price required to recommend a priced side. */
@@ -72,9 +76,10 @@ interface CandidateInput {
 }
 
 export function evaluateCandidate(c: CandidateInput): PickRecommendation | null {
+  const pushProb = Math.max(0, Math.min(1, c.pushProb ?? 0));
   const marketBacked = c.odds !== null && c.marketProb !== null;
   const edge = marketBacked ? c.modelProb - (c.marketProb as number) : null;
-  const ev = expectedValue(c.modelProb, c.odds);
+  const ev = expectedValue(c.modelProb, c.odds, pushProb);
   if (marketBacked) {
     const minEdge = c.minEdge ?? 0.025;
     if ((edge as number) < minEdge || (ev !== null && ev < 0.015)) return null;
@@ -99,6 +104,7 @@ export function evaluateCandidate(c: CandidateInput): PickRecommendation | null 
     odds: c.odds,
     modelProb: Math.round(c.modelProb * 1000) / 1000,
     marketProb: c.marketProb === null ? null : Math.round(c.marketProb * 1000) / 1000,
+    pushProb: c.pushProb === null || c.pushProb === undefined ? null : Math.round(pushProb * 1000) / 1000,
     edgePct: edge === null ? null : Math.round(edge * 1000) / 10,
     confidence,
     reason: c.reason,

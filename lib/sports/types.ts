@@ -73,8 +73,11 @@ export interface PickRecommendation {
   selection: string;
   line: number | null;
   odds: number | null;
+  /** Probability of winning given the bet does not push. */
   modelProb: number;
   marketProb: number | null;
+  /** Chance the stake is returned on a whole-number line, when the model can compute it. */
+  pushProb?: number | null;
   edgePct: number | null;
   confidence: number;
   reason: string;

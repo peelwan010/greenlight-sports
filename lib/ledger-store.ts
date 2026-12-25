@@ -1,5 +1,6 @@
 import type { NewPrediction, Prediction } from "./ledger";
 import { refundD1WritesBudget, reserveD1WritesBudget } from "./d1-budget";
+import { invalidReasonFor } from "./prediction-flags";
 
 export interface D1Result<T = any> {
   results?: T[];
@@ -180,6 +181,13 @@ function fromDbRow(r: any): Prediction {
     actualValue: r.actual_value ?? null,
     settlementDetail: r.settlement_detail ?? null,
     settlementSource: r.settlement_source ?? null,
+    invalidReason: invalidReasonFor({
+      sport: r.sport,
+      marketGroup: r.market_group,
+      selectionKey: r.selection_key,
+      predictedAt: r.predicted_at,
+      invalidReason: r.invalid_reason ?? null,
+    }),
   };
 }
 
