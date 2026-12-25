@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-12-25 — Budget safety, smart jobs, accuracy report and reliability
+
+### Added
+- Migration write guard (`scripts/migration-guard.mjs`, wired into `auto-refresh.yml` before `Apply D1 migrations`): estimates pending migration writes from D1 table rows × affected indexes and stops the deploy when the estimate exceeds today's remaining D1 write allowance.
+- Per-sport accuracy report: `GET /api/accuracy` (`lib/accuracy-report.ts`) and an Accuracy / calibration / closing-line value panel on `/settings/operations` showing decided picks, hit rate, mean probability, ECE, Brier, CLV sample size, mean CLV and beat-close rate per sport.
+- CI workflow (`.github/workflows/ci.yml`) on pull requests and code pushes, HTTP end-to-end checks (`scripts/e2e.mjs`, `npm run e2e`: public pages, login gate, signed cookie, settings, accuracy and ledger APIs, protected write endpoints).
+- Daily private D1 backup workflow (`.github/workflows/backup.yml`): `wrangler d1 export` gzipped and uploaded as an actions artifact (14-day retention, `backups/` gitignored).
+- Failure alerts for scheduled workflows (`scripts/ci-alert.sh`): optional `ALERT_WEBHOOK_URL` webhook plus an opened/updated GitHub issue when a run fails.
+- Job inventory and before/after numbers in `docs/jobs.md`.
+
+### Changed
+- Scheduled pipeline and settle runs are skipped when no match is live, starts within 2h or finished within 3h (`scripts/refresh-gate.mjs`); the pipeline download cache is persisted between workflow runs.
+- Live providers poll slowly (10–60 min) when nothing is live or near kickoff, at the medium cadence near kickoff, and fast only during live games; kickoffs are learned from provider scoreboards already fetched.
+- D1 writes only when values change: `day_fixtures` compares before upserting, `predictions` fingerprints are checked before reserving budget/inserting, `feed_snapshots` skips identical payloads, `player_closing_lines` skips unchanged lines. Settle stays limited to finished, unsettled predictions.
+- Learning runs only after at least 20 new graded results since the last experiment; the holdout champion/challenger rule is unchanged.
+- Board API responses (`/api/football`, `/api/basketball`, `/api/sports/[sport]`, `/api/days`) are cached for 10–15 s; a daily budget warning is logged once per day at 70% of a provider or D1 write allowance (`lib/daily-budget.ts`).
+- Split `lib/live-data.ts` into provider fetchers (`lib/live-feed/providers.ts`), shared types/constants (`lib/live-feed/types.ts`) and the polling/caching orchestrator (`lib/live-data.ts`), which re-exports the old API; no behaviour change.
+- Kept `proxy.ts` (Next.js 16 renamed middleware to proxy; `middleware.ts` is deprecated and would trigger a build error/warning).
+
+### Fixed
+- Login: strangers can no longer lock the owner out. After the site-wide daily cap, a client with no recent failures still gets one strict try (in-memory, no D1 writes); a wrong code locks that client until UTC midnight. Clients with recent failures stay blocked.
+- When D1 throttling is unavailable (write budget denied or transaction failure), the in-memory fallback now uses much stricter limits: 2 tries, 1-hour lock, 5 attempts per UTC day per instance (previously the same 5 tries / 25 per day as the D1 path).
+
+### Measured
+- Post-deploy D1 rows written per UTC hour on 2026-12-25 (Cloudflare D1 analytics): 11:00 = 1,415, 12:00 = 84, 13:00 = 35, 14:00 = 0, 15:00 = 0. (The 10:00 hour's 145,415 writes were the earlier migration index build, before this change deployed at 14:56 UTC.)
+
+### Required on deploy
+- No new migrations or secrets required. Optional: add repository secret `ALERT_WEBHOOK_URL` for webhook alerts (GitHub issue alerts work without it).
+
 ## 2026-12-25 — Access-code login for write actions
 
 ### Added
