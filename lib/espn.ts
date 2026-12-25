@@ -411,20 +411,26 @@ function lineNumber(raw: unknown): number | null {
   return raw !== null && raw !== undefined && raw !== "" && Number.isFinite(v) ? v : null;
 }
 
+/** Latest price block: live `current`, else ESPN's `close`/`open` snapshots, else the legacy flat fields. */
+function latestOf(node: any): any {
+  if (!node) return null;
+  return node.current ?? node.close ?? node.open ?? node;
+}
+
 /** Current (not closing) snapshot for one side of the moneyline. */
 function currentMoneyline(block: any, side: "home" | "draw" | "away"): string | null {
   const ml = block?.moneyline?.[side];
-  const v = ml?.current?.odds ?? ml?.odds ?? null;
+  const v = latestOf(ml)?.odds ?? null;
   return v === null || v === undefined ? null : String(v);
 }
 
 /** Total line and prices from one snapshot of the same bookmaker. */
 function currentTotal(block: any): { line: number | null; overRaw: string | null; underRaw: string | null } {
-  const overCur = block?.total?.over?.current ?? null;
-  const underCur = block?.total?.under?.current ?? null;
-  const overRaw = overCur?.odds ?? block?.total?.over?.odds ?? null;
-  const underRaw = underCur?.odds ?? block?.total?.under?.odds ?? null;
-  const line = lineNumber(overCur?.line ?? block?.total?.over?.line ?? block?.overUnder);
+  const overCur = latestOf(block?.total?.over);
+  const underCur = latestOf(block?.total?.under);
+  const overRaw = overCur?.odds ?? null;
+  const underRaw = underCur?.odds ?? null;
+  const line = lineNumber(overCur?.line ?? block?.overUnder);
   return {
     line,
     overRaw: overRaw === null || overRaw === undefined ? null : String(overRaw),
@@ -434,8 +440,8 @@ function currentTotal(block: any): { line: number | null; overRaw: string | null
 
 /** Spread line and prices from one snapshot of the same bookmaker. */
 function currentSpread(block: any): { homeLine: number | null; awayLine: number | null; homeRaw: string | null; awayRaw: string | null } {
-  const h = block?.pointSpread?.home?.current ?? block?.pointSpread?.home ?? null;
-  const a = block?.pointSpread?.away?.current ?? block?.pointSpread?.away ?? null;
+  const h = latestOf(block?.pointSpread?.home);
+  const a = latestOf(block?.pointSpread?.away);
   return {
     homeLine: lineNumber(h?.line),
     awayLine: lineNumber(a?.line),
