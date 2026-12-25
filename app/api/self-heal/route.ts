@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveLedgerDb } from "@/lib/ledger-store";
 import { diagnoseHealth, isHealAction, performHeal } from "@/lib/self-heal";
+import { requireWriteAuth } from "@/lib/auth-route";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const denied = await requireWriteAuth(req);
+  if (denied) return denied;
   let body: unknown = null;
   try {
     body = await req.json();

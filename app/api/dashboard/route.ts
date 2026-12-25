@@ -4,6 +4,7 @@ import { recordBasketballBoard, recordFootballBoard } from "@/lib/ledger-hook";
 import { cachedResponse } from "@/lib/route-cache";
 import type { SportKey } from "@/lib/tab-window";
 import { isSportEnabled, SPORT_DISABLED_MESSAGE } from "@/lib/sport-settings";
+import { isAuthorized } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,7 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const sport: SportKey = searchParams.get("sport") === "basketball" ? "basketball" : "football";
   const force = searchParams.get("force") === "1";
+  const canWrite = await isAuthorized(request);
   try {
     if (sport === "basketball" && !(await isSportEnabled("nba"))) {
       return NextResponse.json(
@@ -24,10 +26,12 @@ export async function GET(request: Request) {
       force,
       async () => {
         const result = await getSportDashboard(sport, { force });
-        if (result.sport === "football") {
-          recordFootballBoard(result.board).catch((e) => console.error("ledger football", e));
-        } else {
-          recordBasketballBoard(result.board).catch((e) => console.error("ledger basketball", e));
+        if (canWrite) {
+          if (result.sport === "football") {
+            recordFootballBoard(result.board).catch((e) => console.error("ledger football", e));
+          } else {
+            recordBasketballBoard(result.board).catch((e) => console.error("ledger basketball", e));
+          }
         }
         return result;
       },

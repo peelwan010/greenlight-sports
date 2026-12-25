@@ -6,6 +6,7 @@ import {
   isSwitchableSport,
   saveSportSetting,
 } from "@/lib/sport-settings";
+import { requireWriteAuth } from "@/lib/auth-route";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,8 @@ export async function GET() {
 }
 
 async function update(req: Request) {
+  const denied = await requireWriteAuth(req);
+  if (denied) return denied;
   try {
     const body = (await req.json()) as { sport?: string; mode?: string; enabled?: boolean };
     const sport = String(body.sport ?? "");

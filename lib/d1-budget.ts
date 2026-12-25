@@ -17,7 +17,7 @@ export const D1_LIVE_FLOOR = 10_000;
 export const D1_LIVE_CUSHION = 1.25;
 
 export function d1AdaptiveLiveLimit(totalLimit: number, peakLiveUsed: number): number {
-  const cap = Math.floor(totalLimit * D1_LIVE_SHARE);
+  const cap = Math.floor(totalLimit * D1_LIVE_SHARE + 1e-6);
   const floor = Math.min(D1_LIVE_FLOOR, cap);
   const peak = Number.isFinite(peakLiveUsed) && peakLiveUsed > 0 ? peakLiveUsed : 0;
   return Math.min(cap, Math.max(floor, Math.ceil(peak * D1_LIVE_CUSHION)));
@@ -26,13 +26,13 @@ export function d1AdaptiveLiveLimit(totalLimit: number, peakLiveUsed: number): n
 export function d1WriteBudgetPolicy(liveLimit?: number): DailyBudgetPolicy {
   const planLimit = d1DailyWriteLimit();
   const total = Math.floor(planLimit * D1_DAILY_UTILIZATION);
-  const live = liveLimit === undefined ? Math.floor(total * D1_LIVE_SHARE) : Math.min(total, Math.max(0, Math.floor(liveLimit)));
+  const live = liveLimit === undefined ? Math.floor(total * D1_LIVE_SHARE + 1e-6) : Math.min(total, Math.max(0, Math.floor(liveLimit)));
   return { provider: "d1_writes", planLimit, regularShare: total > 0 ? (total - live) / total : D1_REGULAR_SHARE, liveLimit: live, utilization: D1_DAILY_UTILIZATION };
 }
 
 export async function resolveD1WriteBudgetPolicy(db: D1Like | null, nowMs: number = Date.now()): Promise<DailyBudgetPolicy> {
   const total = Math.floor(d1DailyWriteLimit() * D1_DAILY_UTILIZATION);
-  const defaultLive = Math.floor(total * D1_LIVE_SHARE);
+  const defaultLive = Math.floor(total * D1_LIVE_SHARE + 1e-6);
   if (!db) return d1WriteBudgetPolicy(defaultLive);
   const endDay = new Date(nowMs).toISOString().slice(0, 10);
   const startDay = new Date(nowMs - D1_HISTORY_DAYS * 86_400_000).toISOString().slice(0, 10);

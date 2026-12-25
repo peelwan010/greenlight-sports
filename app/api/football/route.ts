@@ -2,6 +2,7 @@ import { after, NextResponse } from "next/server";
 import { getFootballBoard } from "@/lib/football";
 import { recordFootballBoard } from "@/lib/ledger-hook";
 import { slimFootballBoard } from "@/lib/client-board";
+import { isAuthorized } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -10,9 +11,10 @@ export async function GET(req: Request) {
   const league = url.searchParams.get("league") ?? "all";
   const force = url.searchParams.get("force") === "1";
   const days = Math.min(6, Math.max(1, Number(url.searchParams.get("days") ?? 5)));
+  const canWrite = await isAuthorized(req);
   try {
     const board = await getFootballBoard({ league, force, days });
-    after(() => recordFootballBoard(board).catch((e) => console.error("ledger football", e)));
+    if (canWrite) after(() => recordFootballBoard(board).catch((e) => console.error("ledger football", e)));
     return NextResponse.json(slimFootballBoard(board), {
       headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=60" },
     });

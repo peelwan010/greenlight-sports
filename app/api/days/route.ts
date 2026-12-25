@@ -3,6 +3,7 @@ import { getBasketballBoard } from "@/lib/basketball";
 import { getFootballBoard } from "@/lib/football";
 import { getArchivedDayBoard, isDayKey, type DaySport } from "@/lib/day-archive";
 import { isSportEnabled } from "@/lib/sport-settings";
+import { isAuthorized } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,7 @@ export async function GET(req: Request) {
   const sportParam = url.searchParams.get("sport");
   const sport: DaySport | "all" = sportParam === "football" || sportParam === "basketball" ? sportParam : "all";
   const force = url.searchParams.get("force") === "1";
+  const canWrite = await isAuthorized(req);
   try {
     if (day !== "yesterday") {
       const jobs: Promise<unknown>[] = [];
@@ -20,7 +22,7 @@ export async function GET(req: Request) {
       if (sport !== "football" && (await isSportEnabled("nba"))) jobs.push(getBasketballBoard({ force, days: 4 }));
       await Promise.allSettled(jobs);
     }
-    const board = await getArchivedDayBoard(day, { sport, refreshResults: day === "yesterday" });
+    const board = await getArchivedDayBoard(day, { sport, refreshResults: day === "yesterday" && canWrite });
     return NextResponse.json(board, {
       headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=60" },
     });

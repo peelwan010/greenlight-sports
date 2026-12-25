@@ -4,12 +4,17 @@ import { settleDuePredictions } from "@/lib/ledger-settle";
 import { countLedgerTotals, listPredictions, resolveLedgerDb } from "@/lib/ledger-store";
 import { liveValidationSummary, settleLivePredictions } from "@/lib/live-validation";
 import { settleOverviewPicks } from "@/lib/overview-picks";
+import { requireWriteAuth } from "@/lib/auth-route";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const settle = url.searchParams.get("settle") === "1";
+  if (settle) {
+    const denied = await requireWriteAuth(req);
+    if (denied) return denied;
+  }
   try {
     const db = await resolveLedgerDb();
     const settleReport = settle ? await settleDuePredictions(db) : null;
@@ -32,7 +37,9 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST() {
+export async function POST(req: Request) {
+  const denied = await requireWriteAuth(req);
+  if (denied) return denied;
   try {
     const db = await resolveLedgerDb();
     const report = await settleDuePredictions(db);

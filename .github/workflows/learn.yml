@@ -14,15 +14,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Settle due predictions
+        env:
+          API_SECRET: ${{ secrets.API_SECRET }}
         run: |
           set -o pipefail
-          curl -fsS -X POST --max-time 120 https://greenlight-sports.pages.dev/api/ledger | head -c 2000
+          if [ -z "$API_SECRET" ]; then
+            echo "API_SECRET GitHub secret is missing" >&2
+            exit 1
+          fi
+          curl -fsS -X POST --max-time 120 -H "x-api-secret: ${API_SECRET}" https://greenlight-sports.pages.dev/api/ledger | head -c 2000
           echo
 
       - name: Compare champion vs challenger and promote only if better
+        env:
+          API_SECRET: ${{ secrets.API_SECRET }}
         run: |
           set -o pipefail
-          curl -fsS -X POST --max-time 180 https://greenlight-sports.pages.dev/api/learn -o /tmp/learn.json
+          if [ -z "$API_SECRET" ]; then
+            echo "API_SECRET GitHub secret is missing" >&2
+            exit 1
+          fi
+          curl -fsS -X POST --max-time 180 -H "x-api-secret: ${API_SECRET}" https://greenlight-sports.pages.dev/api/learn -o /tmp/learn.json
           python3 -m json.tool /tmp/learn.json
           python3 - /tmp/learn.json <<'EOF'
           import json, sys

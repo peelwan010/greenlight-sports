@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
 import type { ResolvedSportSetting, SwitchableSport } from "@/lib/sport-settings";
+import { AUTH_REQUIRED_ERROR } from "@/lib/auth-constants";
 
 interface FixedSport {
   key: string;
@@ -82,6 +84,7 @@ function Switch({
 }
 
 export default function SportSettings() {
+  const router = useRouter();
   const [data, setData] = useState<Payload | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [reloading, setReloading] = useState(false);
@@ -119,6 +122,10 @@ export default function SportSettings() {
           body: JSON.stringify({ sport, ...body }),
         });
         const json = await res.json();
+        if (json.error === AUTH_REQUIRED_ERROR) {
+          router.push(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+          return;
+        }
         if (!res.ok) throw new Error(json.error ?? "Could not save sport setting");
         setData(json);
         const updated = (json.sports as ResolvedSportSetting[] | undefined)?.find((s) => s.key === sport);
@@ -135,7 +142,7 @@ export default function SportSettings() {
         setBusy(null);
       }
     },
-    [],
+    [router],
   );
 
   if (!data && !error) {

@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, Info, RefreshCw, Wrench, XCircle } from "lucide-react";
 import { BOARD_SPORTS } from "@/lib/self-heal";
+import { AUTH_REQUIRED_ERROR } from "@/lib/auth-constants";
 
 type Status = "ok" | "info" | "warn" | "error";
 
@@ -70,6 +72,7 @@ function ResultLine({ result }: { result: HealResult }) {
 }
 
 export default function SelfHealPanel() {
+  const router = useRouter();
   const [report, setReport] = useState<Report | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloading, setReloading] = useState(false);
@@ -106,10 +109,14 @@ export default function SelfHealPanel() {
       body: JSON.stringify({ action }),
     });
     const json = await res.json();
+    if (json.error === AUTH_REQUIRED_ERROR) {
+      router.push(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+      throw new Error(AUTH_REQUIRED_ERROR);
+    }
     if (!res.ok) throw new Error(json.error ?? "Repair failed");
     if (json.report) setReport(json.report);
     return json.result as HealResult;
-  }, []);
+  }, [router]);
 
   const runSequence = useCallback(
     async (key: string, actions: string[]) => {

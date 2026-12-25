@@ -4,29 +4,33 @@ import { slimOverview } from "@/lib/client-board";
 import { recordBasketballBoard, recordFootballBoard, recordSportsBoard } from "@/lib/ledger-hook";
 import { syncOverviewPicks } from "@/lib/overview-picks";
 import { cachedResponse } from "@/lib/route-cache";
+import { isAuthorized } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
-async function loadOverview(force: boolean) {
+async function loadOverview(force: boolean, canWrite: boolean) {
   const { overview, footballBoard, basketballBoard, sportsBoards } = await getOverviewWithBoards({ force });
-  if (footballBoard) {
-    recordFootballBoard(footballBoard).catch((e) => console.error("ledger football", e));
+  if (canWrite) {
+    if (footballBoard) {
+      recordFootballBoard(footballBoard).catch((e) => console.error("ledger football", e));
+    }
+    if (basketballBoard) {
+      recordBasketballBoard(basketballBoard).catch((e) => console.error("ledger basketball", e));
+    }
+    for (const board of sportsBoards) {
+      recordSportsBoard(board).catch((e) => console.error("ledger", board.sport, e));
+    }
+    syncOverviewPicks({ overview, football: footballBoard, basketball: basketballBoard, sports: sportsBoards }).catch((e) => console.error("overview picks", e));
   }
-  if (basketballBoard) {
-    recordBasketballBoard(basketballBoard).catch((e) => console.error("ledger basketball", e));
-  }
-  for (const board of sportsBoards) {
-    recordSportsBoard(board).catch((e) => console.error("ledger", board.sport, e));
-  }
-  syncOverviewPicks({ overview, football: footballBoard, basketball: basketballBoard, sports: sportsBoards }).catch((e) => console.error("overview picks", e));
   return slimOverview(overview);
 }
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const force = searchParams.get("force") === "1";
+  const canWrite = await isAuthorized(request);
   try {
-    const payload = await cachedResponse("overview", 10_000, force, () => loadOverview(force), (task) => after(task));
+    const payload = await cachedResponse("overview", 10_000, force, () => loadOverview(force, canWrite), (task) => after(task));
     return NextResponse.json(payload, {
       headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=60" },
     });
