@@ -1,6 +1,6 @@
-import type { Verdict } from "@/lib/format";
-import { combinedHitRate, formatSeasonHistory, pct } from "@/lib/format";
-import type { TopMarket } from "@/lib/decision";
+import type { Verdict } from "../lib/format";
+import { combinedHitRate, formatSeasonHistory, pct } from "../lib/format";
+import type { TopMarket } from "../lib/decision";
 
 const PALETTE = [
   ["#12291c", "var(--accent)"],
@@ -177,6 +177,26 @@ export function EdgePill({ edge }: { edge: number | null | undefined }) {
 export function TopMarketPanel({ market, fixtureOnly = false }: { market?: TopMarket | null; fixtureOnly?: boolean }) {
   const seasonsText = formatSeasonHistory(market?.seasons);
   const combined = combinedHitRate(market?.seasons);
+  const recommended = market?.status === "BEST_BET" || market?.status === "POTENTIAL";
+  const historySelection = market?.historySelection ?? market?.selection ?? "";
+  const mostLikely = market
+    ? market.mostLikely ?? { group: market.group, selection: market.selection, modelProb: market.modelProb }
+    : null;
+  const watchlist = market?.status === "WATCHLIST"
+    ? market.watchlist ?? {
+        group: market.group,
+        selection: market.selection,
+        odds: market.odds,
+        impliedProb: market.odds !== null && market.odds > 0 ? 1 / market.odds : null,
+        modelProb: market.modelProb,
+        conservativeProb: null,
+      }
+    : null;
+  const historyLine = seasonsText ? (
+    <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--faint)]">
+      {`Past hit rate for "${historySelection}" picks (not this match): ${combined ? `${pct(combined.rate)} across ${combined.n} tracked picks · ` : ""}${seasonsText}`}
+    </p>
+  ) : null;
   return (
     <div className="rounded-[var(--radius-sm)] border border-[var(--gold-line)] bg-[var(--gold-soft)] px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -188,17 +208,7 @@ export function TopMarketPanel({ market, fixtureOnly = false }: { market?: TopMa
         )}
       </div>
       {market ? (
-        market.status === "MARKET_DATA_UNAVAILABLE" || market.status === "NO_QUALIFYING" ? (
-          <>
-            <p className="mt-1 text-[12px] leading-relaxed text-[var(--muted)]">{market.reason}</p>
-            {seasonsText ? (
-              <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--faint)]">
-                {combined ? `Hit ${pct(combined.rate)} across ${combined.n} tracked picks · ` : ""}
-                {seasonsText}
-              </p>
-            ) : null}
-          </>
-        ) : (
+        recommended ? (
           <>
             <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
               <span className="text-[14px] font-bold text-[var(--heading)]">{market.selection}</span>
@@ -206,12 +216,23 @@ export function TopMarketPanel({ market, fixtureOnly = false }: { market?: TopMa
               <span className="mono ml-auto text-[13px] font-semibold text-[var(--ink)]">{pct(market.modelProb)} chance</span>
             </div>
             <p className="mt-1 text-[12px] leading-relaxed text-[var(--muted)]">{market.reason}</p>
-            {seasonsText ? (
-              <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--faint)]">
-                {combined ? `Hit ${pct(combined.rate)} across ${combined.n} tracked picks · ` : ""}
-                {seasonsText}
+            {historyLine}
+          </>
+        ) : (
+          <>
+            <p className="mt-1 text-[14px] font-bold text-[var(--heading)]">No recommended bet</p>
+            {mostLikely ? (
+              <p className="mt-0.5 text-[12.5px] text-[var(--ink)]">
+                {`Most likely result: ${mostLikely.selection} (${pct(mostLikely.modelProb)})`}
               </p>
             ) : null}
+            <p className="mt-1 text-[12px] leading-relaxed text-[var(--muted)]">{market.reason}</p>
+            {watchlist ? (
+              <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--faint)]">
+                {`Possible value, not recommended: ${watchlist.selection} (${watchlist.group}) · odds ${watchlist.odds !== null ? watchlist.odds.toFixed(2) : "n/a"} · bookmaker implied ${watchlist.impliedProb !== null ? pct(watchlist.impliedProb, 1) : "n/a"} · our estimate ${pct(watchlist.modelProb, 1)} · cautious estimate ${watchlist.conservativeProb !== null ? pct(watchlist.conservativeProb, 1) : "n/a"}`}
+              </p>
+            ) : null}
+            {historyLine}
           </>
         )
       ) : (

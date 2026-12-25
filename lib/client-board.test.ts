@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
   slimBasketballBoard,
@@ -5,10 +7,12 @@ import {
   slimFootballBoard,
   slimOverview,
 } from "./client-board";
-import type { BasketballBoard, BballPlayer, PropPick } from "./basketball";
+import { bestBasketballTopMarket, bestFootballTopMarket } from "./opportunities";
+import { TopMarketPanel } from "../components/ui";
+import type { BasketballBoard, BballGame, BballPlayer, PropPick } from "./basketball";
 import type { DayFixture } from "./day-archive";
 import type { OverviewDashboard } from "./dashboard-window";
-import type { Opportunity } from "./decision";
+import type { Opportunity, TopMarket } from "./decision";
 import type { Fixture, FootballBoard, Selection } from "./football";
 
 function selection(i: number, verdict: Selection["verdict"]): Selection {
@@ -292,5 +296,206 @@ describe("client board payload budgets", () => {
     expect(slim.opportunities[0].risks).toHaveLength(3);
     expect("rawProb" in slim.opportunities[0]).toBe(false);
     expect(JSON.stringify(slim).length).toBeLessThan(raw);
+  });
+});
+
+describe("top market panel recommendation labels", () => {
+  const now = new Date("2026-12-25T12:00:00Z");
+
+  function footballTopMarket(): TopMarket {
+    const valuePick = {
+      key: "home",
+      group: "Match result",
+      label: "Arsenal win",
+      prob: 0.47,
+      calibratedProb: 0.48,
+      hist: { hit: 45, n: 100, rate: 0.45, consistency: 55, seasons: [{ season: "2025/26", hits: 45, n: 100, rate: 0.45 }] },
+      verdict: "neutral",
+      odds: 2.3,
+      american: null,
+      implied: 0.4348,
+      edge: 0.045,
+      ev: 0.104,
+      bestOdds: 2.3,
+      bestAmerican: null,
+      bestProvider: "Book A",
+      bestNoVigProb: 0.44,
+      bookCount: 3,
+      openingOdds: 2.3,
+      closingOdds: null,
+      movementDelta: 0,
+      marketVerified: true,
+    } as unknown as Selection;
+    const likeliest = {
+      key: "over25",
+      group: "Total goals",
+      label: "Over 2.5 goals",
+      prob: 0.62,
+      calibratedProb: 0.62,
+      hist: { hit: 120, n: 200, rate: 0.6, consistency: 60, seasons: [{ season: "2025/26", hits: 120, n: 200, rate: 0.6 }] },
+      verdict: "neutral",
+      odds: 1.55,
+      american: null,
+      implied: 0.645,
+      edge: -0.025,
+      ev: -0.039,
+      bestOdds: 1.55,
+      bestAmerican: null,
+      bestProvider: "Book A",
+      bestNoVigProb: 0.6,
+      bookCount: 3,
+      openingOdds: 1.55,
+      closingOdds: null,
+      movementDelta: 0,
+      marketVerified: true,
+    } as unknown as Selection;
+    const fixture = {
+      id: "fx-top-1",
+      league: "eng.1",
+      kickoff: "2026-12-26T15:00:00Z",
+      statusState: "pre",
+      status: "STATUS_SCHEDULED",
+      home: { name: "Arsenal", short: "ARS", abbr: "ARS", missing: false },
+      away: { name: "Chelsea", short: "CHE", abbr: "CHE", missing: false },
+      markets: [valuePick, likeliest],
+      predictionSupported: true,
+    } as unknown as Fixture;
+    const board = { fetchedAt: now.toISOString() } as unknown as FootballBoard;
+    const market = bestFootballTopMarket(board, fixture, now);
+    expect(market).not.toBeNull();
+    return market!;
+  }
+
+  function basketballTopMarket(): TopMarket {
+    const valuePick = {
+      key: "home",
+      group: "Moneyline",
+      label: "Lakers",
+      prob: 0.46,
+      calibratedProb: 0.46,
+      hist: { hit: 400, n: 830, rate: 0.6578, consistency: 55, seasons: [{ season: "2025-26", hits: 400, n: 830, rate: 0.48 }] },
+      verdict: "neutral",
+      odds: 2.2,
+      american: null,
+      implied: 0.4545,
+      edge: 0.0055,
+      ev: 0.012,
+      bestOdds: 2.2,
+      bestAmerican: null,
+      bestProvider: "Book B",
+      bestNoVigProb: 0.45,
+      bookCount: 3,
+      openingOdds: 2.2,
+      closingOdds: null,
+      movementDelta: 0,
+      marketVerified: true,
+    } as unknown as Selection;
+    const likeliest = {
+      key: "over",
+      group: "Total",
+      label: "Over 220.5",
+      prob: 0.61,
+      calibratedProb: 0.61,
+      hist: { hit: 400, n: 830, rate: 0.48, consistency: 55, seasons: [{ season: "2025-26", hits: 400, n: 830, rate: 0.48 }] },
+      verdict: "neutral",
+      odds: 1.55,
+      american: null,
+      implied: 0.645,
+      edge: -0.035,
+      ev: -0.0545,
+      bestOdds: 1.55,
+      bestAmerican: null,
+      bestProvider: "Book B",
+      bestNoVigProb: 0.6,
+      bookCount: 3,
+      openingOdds: 1.55,
+      closingOdds: null,
+      movementDelta: 0,
+      marketVerified: true,
+    } as unknown as Selection;
+    const game = {
+      id: "bb-top-1",
+      kickoff: "2026-12-26T01:00:00Z",
+      statusState: "pre",
+      status: "STATUS_SCHEDULED",
+      home: { short: "LAL" },
+      away: { short: "BOS" },
+      markets: [valuePick, likeliest],
+    } as unknown as BballGame;
+    const board = { fetchedAt: now.toISOString() } as unknown as BasketballBoard;
+    const market = bestBasketballTopMarket(board, game, now);
+    expect(market).not.toBeNull();
+    return market!;
+  }
+
+  it("keeps a football value pick on the watchlist when the likeliest result differs", () => {
+    const market = footballTopMarket();
+    expect(market.status).toBe("WATCHLIST");
+    expect(market.decision).toBeNull();
+    expect(market.selection).toBe("Arsenal win");
+    expect(market.mostLikely).toMatchObject({ group: "Total goals", selection: "Over 2.5 goals", modelProb: 0.62 });
+    expect(market.watchlist).toMatchObject({ group: "Match result", selection: "Arsenal win", odds: 2.3, modelProb: 0.48 });
+    expect(market.watchlist!.impliedProb).toBeCloseTo(1 / 2.3, 4);
+    expect(market.watchlist!.conservativeProb).toBeGreaterThan(0);
+    expect(market.watchlist!.conservativeProb).toBeLessThan(market.watchlist!.modelProb);
+    expect(market.historySelection).toBe("Arsenal win");
+
+    const html = renderToStaticMarkup(createElement(TopMarketPanel, { market }));
+    expect(html).toContain("No recommended bet");
+    expect(html).toContain("Most likely result: Over 2.5 goals (62%)");
+    expect(html).toContain("Possible value, not recommended: Arsenal win (Match result) · odds 2.30");
+    expect(html).toContain("bookmaker implied 43.5%");
+    expect(html).toContain("our estimate 48.0%");
+    expect(html).toContain(`cautious estimate ${(market.watchlist!.conservativeProb * 100).toFixed(1)}%`);
+    expect(html).toContain("Past hit rate for &quot;Arsenal win&quot; picks (not this match): 45% across 100 tracked picks · 2025/26: 45% (45/100)");
+    expect(html).not.toContain("chance</span>");
+  });
+
+  it("keeps a basketball value pick on the watchlist when the likeliest result differs", () => {
+    const market = basketballTopMarket();
+    expect(market.status).toBe("WATCHLIST");
+    expect(market.decision).toBeNull();
+    expect(market.selection).toBe("Lakers");
+    expect(market.mostLikely).toMatchObject({ group: "Total", selection: "Over 220.5", modelProb: 0.61 });
+    expect(market.watchlist).toMatchObject({ group: "Moneyline", selection: "Lakers", odds: 2.2, modelProb: 0.46 });
+    expect(market.watchlist!.impliedProb).toBeCloseTo(1 / 2.2, 4);
+    expect(market.watchlist!.conservativeProb).toBeLessThan(market.watchlist!.modelProb);
+    expect(market.historySelection).toBe("Lakers");
+
+    const html = renderToStaticMarkup(createElement(TopMarketPanel, { market }));
+    expect(html).toContain("No recommended bet");
+    expect(html).toContain("Most likely result: Over 220.5 (61%)");
+    expect(html).toContain("Possible value, not recommended: Lakers (Moneyline) · odds 2.20");
+    expect(html).toContain("bookmaker implied 45.5%");
+    expect(html).toContain("our estimate 46.0%");
+    expect(html).toContain(`cautious estimate ${(market.watchlist!.conservativeProb * 100).toFixed(1)}%`);
+    expect(html).toContain("Past hit rate for &quot;Lakers&quot; picks (not this match): 48% across 830 tracked picks · 2025-26: 48% (400/830)");
+    expect(html).not.toContain("chance</span>");
+  });
+
+  it("still headlines picks only for BEST_BET and POTENTIAL statuses", () => {
+    for (const [status, decision] of [["BEST_BET", "STRONG"], ["POTENTIAL", "POTENTIAL"]] as const) {
+      const market: TopMarket = {
+        group: "Match result",
+        selection: "Arsenal win",
+        modelProb: 0.55,
+        decision,
+        status,
+        statusLabel: status === "BEST_BET" ? "Best bet" : "Potential opportunity",
+        reason: "Fresh verified price and a positive cautious edge.",
+        odds: 2.1,
+        provider: "Book A",
+        quoteTimestamp: now.toISOString(),
+        mostLikely: { group: "Match result", selection: "Arsenal win", modelProb: 0.55 },
+        watchlist: null,
+        historySelection: "Arsenal win",
+        seasons: [{ season: "2025/26", hits: 55, n: 100, rate: 0.55 }],
+      };
+      const html = renderToStaticMarkup(createElement(TopMarketPanel, { market }));
+      expect(html).toContain(">Arsenal win</span>");
+      expect(html).toContain("55% chance");
+      expect(html).not.toContain("No recommended bet");
+      expect(html).toContain("Past hit rate for &quot;Arsenal win&quot; picks (not this match)");
+    }
   });
 });

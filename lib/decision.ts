@@ -21,6 +21,21 @@ export const TOP_MARKET_LABEL: Record<TopMarketStatus, string> = {
   MARKET_DATA_UNAVAILABLE: "Market data unavailable",
 };
 
+export interface TopMarketMostLikely {
+  group: string;
+  selection: string;
+  modelProb: number;
+}
+
+export interface TopMarketWatchlist {
+  group: string;
+  selection: string;
+  odds: number | null;
+  impliedProb: number | null;
+  modelProb: number;
+  conservativeProb: number;
+}
+
 export interface TopMarket {
   group: string;
   selection: string;
@@ -32,6 +47,12 @@ export interface TopMarket {
   odds: number | null;
   provider: string | null;
   quoteTimestamp: string | null;
+  /** The model's likeliest main-market result, regardless of whether it is a value pick. */
+  mostLikely?: TopMarketMostLikely | null;
+  /** The value selection kept on the watchlist only; set when status is WATCHLIST. */
+  watchlist?: TopMarketWatchlist | null;
+  /** Selection type whose record is in seasons (a history for that pick type, not this match). */
+  historySelection?: string | null;
   /** Per-season hit history for the picked selection when the model has tracked seasons. */
   seasons?: { season: string; hits: number; n: number; rate: number }[];
 }

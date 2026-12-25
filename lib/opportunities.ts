@@ -2,7 +2,7 @@ import type { FootballBoard, Selection } from "./football";
 import type { BasketballBoard, BballGame, PropPick } from "./basketball";
 import type { LeagueKey, MarketQuote, PickRecommendation, SportsBoard, SportsGame } from "./sports/types";
 import { sportsSelectionKey, type SportsSelectionKey } from "./ledger";
-import { evaluateOpportunity, rankOpportunities, TOP_MARKET_LABEL, type Opportunity, type OpportunitySport, type Reliability, type TopMarket, type TopMarketStatus } from "./decision";
+import { evaluateOpportunity, rankOpportunities, TOP_MARKET_LABEL, type Opportunity, type OpportunitySport, type Reliability, type TopMarket, type TopMarketMostLikely, type TopMarketStatus, type TopMarketWatchlist } from "./decision";
 import { fairOdds } from "./odds";
 import { staleLineSignal } from "./market-edges";
 import { calibratedSportsProb, type SportsCalibrationMap } from "./sports/calibration";
@@ -163,6 +163,7 @@ function topMarketFrom(
   options: {
     hasMarketData: boolean;
     modelOnly?: { group: string; selection: string; modelProb: number } | null;
+    modelMostLikely?: TopMarketMostLikely | null;
     histories?: Record<string, { season: string; hits: number; n: number; rate: number }[]>;
   },
 ): TopMarket {
@@ -170,6 +171,7 @@ function topMarketFrom(
   const best = ranked[0];
   if (!options.hasMarketData || !best || best.odds === null) {
     const selection = options.modelOnly?.selection ?? best?.selection ?? "No priced selection";
+    const mostLikely = options.modelMostLikely ?? options.modelOnly ?? (best ? { group: best.market, selection: best.selection, modelProb: best.calibratedProb } : null);
     return {
       group: options.modelOnly?.group ?? best?.market ?? "Match result",
       selection,
@@ -181,6 +183,9 @@ function topMarketFrom(
       odds: null,
       provider: null,
       quoteTimestamp: null,
+      mostLikely,
+      watchlist: null,
+      historySelection: selection,
       seasons: options.histories?.[selection] ?? [],
     };
   }
@@ -194,6 +199,19 @@ function topMarketFrom(
       : status === "POTENTIAL" ? "Fresh verified price and a positive cautious edge, but not strong enough to be a best bet."
         : status === "WATCHLIST" ? "Positive value against a verified price, but the edge is too small or too uncertain to act on."
           : (best.risks[0] ?? "No selection passes the recommendation checks at the available prices.");
+  const mostLikely = options.modelMostLikely ?? { group: best.market, selection: best.selection, modelProb: best.calibratedProb };
+  const watchlist: TopMarketWatchlist | null = status === "WATCHLIST"
+    ? {
+        group: best.market,
+        selection: best.selection,
+        odds: best.odds,
+        impliedProb: best.implied ?? (best.odds !== null ? 1 / best.odds : null),
+        modelProb: best.calibratedProb,
+        conservativeProb: best.conservativeProb,
+      }
+    : null;
+  const historySelection = status === "NO_QUALIFYING" ? (mostLikely.selection ?? best.selection) : best.selection;
+  const seasons = options.histories?.[historySelection] ?? [];
   return {
     group: best.market,
     selection: best.selection,
@@ -205,7 +223,10 @@ function topMarketFrom(
     odds: best.odds,
     provider: best.provider,
     quoteTimestamp: best.quoteTimestamp,
-    seasons: options.histories?.[best.selection] ?? [],
+    mostLikely,
+    watchlist,
+    historySelection,
+    seasons,
   };
 }
 
@@ -216,6 +237,7 @@ export function bestFootballTopMarket(board: FootballBoard, fixture: FootballBoa
   const priced = main.filter((s) => s.odds !== null);
   const list = priced.map((s) => footballOpp(board, fixture, s, now));
   const modelBest = [...main].sort((a, b) => b.calibratedProb - a.calibratedProb)[0];
+  const modelMostLikely = modelBest ? { group: modelBest.group, selection: modelBest.label, modelProb: modelBest.calibratedProb } : null;
   const histories: Record<string, { season: string; hits: number; n: number; rate: number }[]> = {};
   for (const s of main) {
     if (s.hist?.seasons?.length) histories[s.label] = s.hist.seasons;
@@ -223,11 +245,12 @@ export function bestFootballTopMarket(board: FootballBoard, fixture: FootballBoa
   if (!priced.length) {
     return topMarketFrom(list, {
       hasMarketData: false,
-      modelOnly: modelBest ? { group: modelBest.group, selection: modelBest.label, modelProb: modelBest.calibratedProb } : null,
+      modelOnly: modelMostLikely,
+      modelMostLikely,
       histories,
     });
   }
-  return topMarketFrom(list, { hasMarketData: true, histories });
+  return topMarketFrom(list, { hasMarketData: true, modelMostLikely, histories });
 }
 
 function basketballReliability(group: string): Reliability {
@@ -243,6 +266,7 @@ export function bestBasketballTopMarket(board: BasketballBoard, game: BballGame,
   const priced = main.filter((s) => s.odds !== null);
   const list = priced.map((s) => basketballMarketOpp(game, s, basketballReliability(s.group), [], 1, board.fetchedAt ?? null, now));
   const modelBest = [...main].sort((a, b) => b.calibratedProb - a.calibratedProb)[0];
+  const modelMostLikely = modelBest ? { group: modelBest.group, selection: modelBest.label, modelProb: modelBest.calibratedProb } : null;
   const histories: Record<string, { season: string; hits: number; n: number; rate: number }[]> = {};
   for (const s of main) {
     if (s.hist?.seasons?.length) histories[s.label] = s.hist.seasons;
@@ -250,11 +274,12 @@ export function bestBasketballTopMarket(board: BasketballBoard, game: BballGame,
   if (!priced.length) {
     return topMarketFrom(list, {
       hasMarketData: false,
-      modelOnly: modelBest ? { group: modelBest.group, selection: modelBest.label, modelProb: modelBest.calibratedProb } : null,
+      modelOnly: modelMostLikely,
+      modelMostLikely,
       histories,
     });
   }
-  return topMarketFrom(list, { hasMarketData: true, histories });
+  return topMarketFrom(list, { hasMarketData: true, modelMostLikely, histories });
 }
 
 function sportsNoVigProb(market: MarketQuote | null, key: SportsSelectionKey): number | null {
