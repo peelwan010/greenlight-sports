@@ -1,3 +1,4 @@
+import AccuracyReportPanel from "@/components/AccuracyReport";
 import OperationsPanel from "@/components/OperationsPanel";
 import SettingsTabs from "@/components/SettingsTabs";
 
@@ -16,6 +17,9 @@ export default function OperationsSettingsPage() {
       </div>
       <div className="mt-6">
         <OperationsPanel />
+      </div>
+      <div className="mt-6">
+        <AccuracyReportPanel />
       </div>
       <p className="mt-4 text-[11.5px] leading-relaxed text-[var(--muted)]">
         A red row links to the fix in Health. Amber rows are watches, not failures. GitHub links open in a new tab.
