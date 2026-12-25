@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { D1Like } from "./ledger-store";
+import { readHealth } from "./health";
+import { securityHeaders } from "./security-headers";
 import { githubLinks, readGithubOperations, readOperationsBudget } from "./operations";
 
 const NOW = Date.parse("2026-12-24T13:00:00Z");
@@ -75,5 +77,53 @@ describe("operations snapshot", () => {
     const result = await readOperationsBudget(db, NOW);
     expect(result.budget?.d1NewWritesPaused).toBe(true);
     expect(result.budget?.d1BacklogPaused).toBe(true);
+  });
+});
+
+describe("health endpoint", () => {
+  const NOW_DATE = new Date(NOW);
+
+  it("reports ok with the ledger storage in use", async () => {
+    const memory = await readHealth(NOW_DATE, async () => null);
+    expect(memory.status).toBe(200);
+    expect(memory.body).toEqual({ ok: true, status: "ok", storage: "memory", checkedAt: NOW_DATE.toISOString() });
+
+    const db = {
+      prepare: (sql: string) => ({
+        first: async () => {
+          expect(sql).toBe("SELECT 1 AS ok");
+          return { ok: 1 };
+        },
+      }),
+    } as unknown as D1Like;
+    const d1 = await readHealth(NOW_DATE, async () => db);
+    expect(d1.status).toBe(200);
+    expect(d1.body.storage).toBe("d1");
+    expect(d1.body.ok).toBe(true);
+  });
+
+  it("returns 503 degraded when the database check fails", async () => {
+    const db = {
+      prepare: () => ({
+        first: async () => {
+          throw new Error("D1 unavailable");
+        },
+      }),
+    } as unknown as D1Like;
+    const result = await readHealth(NOW_DATE, async () => db);
+    expect(result.status).toBe(503);
+    expect(result.body).toMatchObject({ ok: false, status: "degraded", storage: "d1", error: "database_unavailable" });
+  });
+});
+
+describe("security headers", () => {
+  it("sets the baseline browser hardening headers", () => {
+    const headers = Object.fromEntries(securityHeaders.map((h) => [h.key.toLowerCase(), h.value]));
+    expect(headers["x-content-type-options"]).toBe("nosniff");
+    expect(headers["x-frame-options"]).toBe("DENY");
+    expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+    expect(headers["permissions-policy"]).toContain("camera=()");
+    expect(headers["strict-transport-security"]).toContain("max-age=31536000");
+    expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
   });
 });

@@ -118,6 +118,23 @@ async function main() {
       `status ${accuracy.status}`,
     );
 
+    const health = await fetch(`${BASE}/api/health`, { signal: AbortSignal.timeout(10_000) });
+    const healthJson = await health.json().catch(() => null);
+    check(
+      "health API reports ok",
+      health.status === 200 && healthJson?.ok === true && typeof healthJson.storage === "string",
+      `status ${health.status}`,
+    );
+
+    check(
+      "security headers are set on pages and APIs",
+      home.headers.get("x-content-type-options") === "nosniff" &&
+        home.headers.get("x-frame-options") === "DENY" &&
+        /frame-ancestors 'none'/.test(home.headers.get("content-security-policy") || "") &&
+        accuracy.headers.get("x-content-type-options") === "nosniff",
+      `page ctype ${home.headers.get("x-content-type-options")} frame ${home.headers.get("x-frame-options")}`,
+    );
+
     const ledger = await fetch(`${BASE}/api/ledger`, { signal: AbortSignal.timeout(15_000) });
     const ledgerJson = await ledger.json().catch(() => null);
     check("ledger summary API responds", ledger.status === 200 && ledgerJson && typeof ledgerJson === "object", `status ${ledger.status}`);

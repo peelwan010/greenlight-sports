@@ -39,10 +39,12 @@ jobs:
           set -euo pipefail
           mkdir -p backups
           stamp=$(date -u +%Y%m%d-%H%M%S)
-          npx wrangler d1 export greenlight-ledger --remote --output "backups/greenlight-ledger-${stamp}.sql"
-          file=$(ls -1 backups/*.sql | head -1)
+          file="backups/greenlight-ledger-${stamp}.sql"
+          npx wrangler d1 export greenlight-ledger --remote --output "$file"
           test -s "$file"
           echo "exported $(wc -c < "$file") bytes"
+          remote=$(npx wrangler d1 execute greenlight-ledger --remote --json --command "SELECT COUNT(*) AS n FROM predictions" | jq -r '.[0].results[0].n')
+          node scripts/restore-drill.mjs "$file" --expect-predictions "$remote"
           gzip -9 "$file"
           sha256sum backups/*.sql.gz
 

@@ -1,6 +1,111 @@
+import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { buildAccuracyReport } from "./accuracy-report";
-import type { Prediction } from "./ledger";
+import { MIN_CLOSING_SAMPLE, buildAccuracyReport } from "./accuracy-report";
+import { loadAccuracyReport } from "./accuracy-data";
+import { aggregateLedger, summarizeLedgerFromGroups } from "./ledger-aggregate";
+import { summarizeLedger, type Prediction } from "./ledger";
+import type { D1Like } from "./ledger-store";
+
+const require = createRequire(import.meta.url);
+const { DatabaseSync } = require("node:sqlite") as { DatabaseSync: new (path: string) => any };
+
+const AGGREGATE_SCHEMA = `CREATE TABLE predictions (
+  sport TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  market_group TEXT NOT NULL,
+  model_version TEXT NOT NULL,
+  predicted_at TEXT NOT NULL,
+  outcome REAL,
+  odds_decimal REAL,
+  raw_prob REAL NOT NULL,
+  calibrated_prob REAL,
+  closing_odds_decimal REAL,
+  closing_odds_implied REAL
+)`;
+
+function sqliteD1(rows: Prediction[]): D1Like {
+  const db = new DatabaseSync(":memory:");
+  db.exec(AGGREGATE_SCHEMA);
+  const insert = db.prepare(
+    `INSERT INTO predictions
+      (sport, verdict, market_group, model_version, predicted_at, outcome, odds_decimal, raw_prob, calibrated_prob, closing_odds_decimal, closing_odds_implied)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  for (const r of rows) {
+    insert.run(
+      r.sport,
+      r.verdict,
+      r.marketGroup,
+      r.modelVersion,
+      r.predictedAt,
+      r.outcome,
+      r.oddsDecimal,
+      r.rawProb,
+      r.calibratedProb,
+      r.closingOddsDecimal,
+      r.closingOddsImplied,
+    );
+  }
+  return {
+    prepare(sql: string) {
+      const stmt = db.prepare(sql);
+      const statement = {
+        bind: () => statement,
+        all: async () => ({ results: stmt.all() }),
+        first: async () => stmt.get() ?? null,
+        run: async () => ({ success: true }),
+      };
+      return statement;
+    },
+  } as unknown as D1Like;
+}
+
+function expectClose(actual: any, expected: any, path = "report") {
+  if (typeof expected === "number") {
+    expect(actual, path).toBeCloseTo(expected, 9);
+    return;
+  }
+  if (Array.isArray(expected)) {
+    expect(Array.isArray(actual), path).toBe(true);
+    expect(actual.length, path).toBe(expected.length);
+    expected.forEach((v, i) => expectClose(actual[i], v, `${path}[${i}]`));
+    return;
+  }
+  if (expected && typeof expected === "object") {
+    expect(actual && typeof actual === "object", path).toBe(true);
+    expect(Object.keys(actual).sort(), path).toEqual(Object.keys(expected).sort());
+    for (const k of Object.keys(expected)) expectClose(actual[k], expected[k], `${path}.${k}`);
+    return;
+  }
+  expect(actual, path).toEqual(expected);
+}
+
+function ledgerFixture(count: number): Prediction[] {
+  const outcomes = [1, 0.75, 0.5, 0.25, 0];
+  const rows: Prediction[] = [];
+  for (let i = 0; i < count; i++) {
+    const outcome = i % 11 === 0 ? null : outcomes[i % 5];
+    const odds = i % 13 === 0 ? null : 1.5 + (i % 20) * 0.05;
+    rows.push(
+      row({
+        sport: i % 7 === 0 ? "basketball" : "football",
+        verdict: ["green", "lean", "trap", "watch"][i % 4],
+        marketGroup: ["1X2", "OU", "BTTS"][i % 3],
+        modelVersion: `v${i % 5}`,
+        predictedAt: new Date(Date.UTC(2026, 11, 1, 0, i)).toISOString(),
+        outcome: outcome as Prediction["outcome"],
+        rawProb: 0.35 + (i % 40) * 0.012,
+        calibratedProb: i % 9 === 0 ? 0.4 + (i % 30) * 0.01 : null,
+        oddsDecimal: odds,
+        oddsImplied: odds ? 1 / odds : null,
+        closingOddsImplied: i % 6 === 0 ? 0.45 + (i % 10) * 0.01 : null,
+        closingOddsDecimal: i % 6 === 3 ? 1 / (0.45 + (i % 10) * 0.01) : null,
+        settledAt: outcome === null ? null : "2026-12-20T17:00:00Z",
+      }),
+    );
+  }
+  return rows;
+}
 
 function row(over: Partial<Prediction>): Prediction {
   return {
@@ -72,5 +177,42 @@ describe("accuracy report", () => {
     expect(basketball.calibration.calibrated?.hitRate).toBeCloseTo(1);
     expect(basketball.closingLineValue.n).toBe(1);
     expect(basketball.closingLineValue.meanClv).toBeGreaterThan(0);
+    expect(basketball.closingLineValue.status).toBe("insufficient_data");
+    expect(basketball.closingLineValue.note).toBe("only 1 settled pick with closing odds (need 30)");
+  });
+
+  it("marks closing-line value insufficient at zero and below the minimum sample, ok at the boundary", () => {
+    const sample = (count: number) =>
+      Array.from({ length: count }, () =>
+        row({ outcome: 1, rawProb: 0.6, oddsDecimal: 2, closingOddsDecimal: 1.8, closingOddsImplied: 1 / 1.8 }),
+      );
+
+    const none = buildAccuracyReport([row({ outcome: null, settledAt: null })]).bySport.football.closingLineValue;
+    expect(none.status).toBe("insufficient_data");
+    expect(none.n).toBe(0);
+    expect(none.note).toBe("no closing odds recorded (free feeds do not provide closing lines)");
+
+    const below = buildAccuracyReport(sample(MIN_CLOSING_SAMPLE - 1)).bySport.football.closingLineValue;
+    expect(below.status).toBe("insufficient_data");
+    expect(below.note).toContain(`need ${MIN_CLOSING_SAMPLE}`);
+
+    const atBoundary = buildAccuracyReport(sample(MIN_CLOSING_SAMPLE)).bySport.football.closingLineValue;
+    expect(atBoundary.status).toBe("ok");
+    expect(atBoundary.note).toBeNull();
+    expect(atBoundary.beatCloseRate).toBe(1);
+  });
+
+  it("uses full-ledger SQL aggregates beyond the old 5,000-row sample with exact parity", async () => {
+    const rows = ledgerFixture(5050);
+    const db = sqliteD1(rows);
+    const now = new Date("2026-12-25T00:00:00Z");
+
+    const loaded = await loadAccuracyReport(db, now);
+    expect(loaded.storage).toBe("d1");
+    expect(loaded.total).toBe(5050);
+    expectClose(loaded, { storage: "d1", ...buildAccuracyReport(rows, now) });
+
+    const groups = await aggregateLedger(db, ["sport", "verdict", "market_group", "model_version"]);
+    expectClose(summarizeLedgerFromGroups(groups), summarizeLedger(rows));
   });
 });

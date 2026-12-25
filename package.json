@@ -15,7 +15,8 @@
     "cf:build": "opennextjs-cloudflare build",
     "cf:preview": "opennextjs-cloudflare preview",
     "cf:deploy": "opennextjs-cloudflare deploy",
-    "cf:upload": "opennextjs-cloudflare upload"
+    "cf:upload": "opennextjs-cloudflare upload",
+    "restore-drill": "node scripts/restore-drill.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.469.0",

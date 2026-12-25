@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-25 — Full-ledger accuracy, security headers and health
+
+### Added
+- `GET /api/health` (`lib/health.ts`, `app/api/health/route.ts`): `200 {"ok":true,"status":"ok","storage":"d1"|"memory"}` when D1 answers `SELECT 1` (or the app runs in memory mode), `503 {"ok":false,"status":"degraded","error":"database_unavailable"}` when the check fails.
+- Baseline security headers for every route (`lib/security-headers.ts`, `next.config.ts`): `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, HSTS and a framing/base-uri/form-action/object-src CSP.
+- Closing-line value now carries `status` (`ok` | `insufficient_data`), `minimumSample` (30) and a `note`; the Accuracy panel shows "Insufficient data" plus a per-sport note instead of a number when fewer than 30 settled picks have closing odds.
+- Local D1 restore drill (`scripts/restore-drill.mjs`, `npm run restore-drill -- <backup.sql[.gz]>`): restores a dump into an isolated `wrangler --local --persist-to` database and checks restored row counts; the daily backup workflow runs it and compares restored `predictions` rows with the live count before uploading.
+- Dependabot config (`.github/dependabot.yml`) for weekly npm and GitHub Actions updates.
+
+### Changed
+- `GET /api/accuracy` builds the report from one SQL aggregate query over the entire `predictions` table (`lib/ledger-aggregate.ts`, `lib/accuracy-report.ts:buildAccuracyReportFromGroups`, `lib/accuracy-data.ts`) instead of the newest 5,000 rows.
+- `GET /api/ledger` computes the summary from full-ledger SQL aggregates grouped by sport, verdict, market group and model version, and fetches only the newest 50 rows for `recent`; removed the unused 5,000-row `ledgerOverview` helper from `lib/ledger-settle.ts`.
+- `evaluateRows` shares additive stats and slice finalization (`EvalStats`, `sliceFromStats`) with the SQL aggregation path so both produce the same slices.
+
+### Measured
+- Live D1 before the change: 48,417 predictions (47,060 basketball, 1,357 football), so `/api/accuracy` sampled at most 5,000 rows (~10% of the ledger). After: report `total` equals the full ledger count, with parity between SQL aggregates and row evaluation tested on 5,050 synthetic rows.
+- Restore drill on a synthetic 2-row dump: `restore drill ok: predictions=2 migrations=1`.
+
+### Required on deploy
+- No new migrations or secrets. Security headers and routes apply on the next Worker deploy; the backup workflow uses the restore drill automatically.
+
 ## 2026-12-25 — Budget safety, smart jobs, accuracy report and reliability
 
 ### Added

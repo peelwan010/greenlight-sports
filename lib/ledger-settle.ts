@@ -4,7 +4,6 @@ import { applyResults, normalizePlayerName, type MatchResult, type Prediction } 
 import {
   countPendingPredictions,
   expireStalePredictionsDetailed,
-  listPredictions,
   markSettledDetailed,
   pendingMatchKeys,
   pendingPredictionsForMatches,
@@ -407,12 +406,4 @@ export async function settleDuePredictions(db: D1Like | null, now = new Date()):
     remaining,
     budgetLimited: expiry.limited || settledOutcome.limited || voidOutcome.limited,
   };
-}
-
-/** Ledger rows for the API; when settlement is requested, settle first. */
-export async function ledgerOverview(db: D1Like | null, opts: { settle?: boolean } = {}) {
-  let settleReport: SettleReport | null = null;
-  if (opts.settle) settleReport = await settleDuePredictions(db);
-  const rows = await listPredictions(db, 5000);
-  return { rows, settleReport };
 }

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { summarizeLedger } from "@/lib/ledger";
+import { aggregateLedger, summarizeLedgerFromGroups } from "@/lib/ledger-aggregate";
 import { settleDuePredictions } from "@/lib/ledger-settle";
-import { countLedgerTotals, listPredictions, resolveLedgerDb } from "@/lib/ledger-store";
+import { listPredictions, resolveLedgerDb } from "@/lib/ledger-store";
 import { liveValidationSummary, settleLivePredictions } from "@/lib/live-validation";
 import { settleOverviewPicks } from "@/lib/overview-picks";
 import { requireWriteAuth } from "@/lib/auth-route";
@@ -20,19 +21,21 @@ export async function GET(req: Request) {
     const settleReport = settle ? await settleDuePredictions(db) : null;
     const liveSettleReport = settle ? await settleLivePredictions(db) : null;
     if (settle) await settleOverviewPicks(db);
-    const rows = await listPredictions(db, 5000);
-    const totals = await countLedgerTotals(db);
+    const recent = await listPredictions(db, 50);
+    const summary = db
+      ? summarizeLedgerFromGroups(await aggregateLedger(db, ["sport", "verdict", "market_group", "model_version"]))
+      : summarizeLedger(await listPredictions(null, Number.MAX_SAFE_INTEGER));
     const liveValidation = await liveValidationSummary(db);
     return NextResponse.json({
       storage: db ? "d1" : "memory",
-      summary: { ...summarizeLedger(rows), ...totals },
+      summary,
       settleReport,
       liveSettleReport,
       liveValidation,
-      recent: rows.slice(0, 50),
+      recent,
     });
   } catch {
-    const rows = await listPredictions(null, 5000);
+    const rows = await listPredictions(null, Number.MAX_SAFE_INTEGER);
     return NextResponse.json({ storage: "memory", summary: summarizeLedger(rows), settleReport: null, liveValidation: null, recent: rows.slice(0, 50) });
   }
 }

@@ -689,67 +689,147 @@ const clip = (p: number) => Math.min(1 - eps, Math.max(eps, p));
  * where closing odds were recorded. Pushes are counted in `pushes` and left
  * out of the skill scores; half wins and half losses are scored at 0.75/0.25.
  */
+/** Additive per-slice totals, shared by the row evaluator and the D1 SQL aggregation. */
+export interface EvalStats {
+  n: number;
+  hits: number;
+  pushes: number;
+  halfWins: number;
+  halfLosses: number;
+  sumP: number;
+  brier: number;
+  logLoss: number;
+  stake: number;
+  returned: number;
+  clvSum: number;
+  closingN: number;
+  beatClose: number;
+  bins: Array<{ n: number; p: number; y: number }>;
+}
+
+export function emptyEvalStats(): EvalStats {
+  return {
+    n: 0,
+    hits: 0,
+    pushes: 0,
+    halfWins: 0,
+    halfLosses: 0,
+    sumP: 0,
+    brier: 0,
+    logLoss: 0,
+    stake: 0,
+    returned: 0,
+    clvSum: 0,
+    closingN: 0,
+    beatClose: 0,
+    bins: Array.from({ length: 10 }, () => ({ n: 0, p: 0, y: 0 })),
+  };
+}
+
+export function addEvalStats(target: EvalStats, add: EvalStats): EvalStats {
+  target.n += add.n;
+  target.hits += add.hits;
+  target.pushes += add.pushes;
+  target.halfWins += add.halfWins;
+  target.halfLosses += add.halfLosses;
+  target.sumP += add.sumP;
+  target.brier += add.brier;
+  target.logLoss += add.logLoss;
+  target.stake += add.stake;
+  target.returned += add.returned;
+  target.clvSum += add.clvSum;
+  target.closingN += add.closingN;
+  target.beatClose += add.beatClose;
+  for (let i = 0; i < target.bins.length; i++) {
+    target.bins[i].n += add.bins[i]?.n ?? 0;
+    target.bins[i].p += add.bins[i]?.p ?? 0;
+    target.bins[i].y += add.bins[i]?.y ?? 0;
+  }
+  return target;
+}
+
+export function sliceFromStats(s: EvalStats): Slice {
+  const calibration: CalibrationBin[] = s.bins
+    .map((b, i) => ({ bin: `${i * 10}-${i * 10 + 10}%`, n: b.n, meanProb: b.n ? b.p / b.n : 0, observed: b.n ? b.y / b.n : 0 }))
+    .filter((b) => b.n > 0);
+  if (!s.n) {
+    return {
+      n: 0,
+      hits: 0,
+      hitRate: null,
+      pushes: s.pushes,
+      halfWins: 0,
+      halfLosses: 0,
+      meanProb: null,
+      brier: null,
+      logLoss: null,
+      ece: null,
+      stake: 0,
+      returned: 0,
+      roi: null,
+      meanClv: null,
+      closingN: 0,
+      beatCloseRate: null,
+      calibration,
+    };
+  }
+  const ece = s.bins.reduce((acc, b) => (b.n ? acc + (b.n / s.n) * Math.abs(b.p / b.n - b.y / b.n) : acc), 0);
+  return {
+    n: s.n,
+    hits: s.hits,
+    hitRate: s.hits / s.n,
+    pushes: s.pushes,
+    halfWins: s.halfWins,
+    halfLosses: s.halfLosses,
+    meanProb: s.sumP / s.n,
+    brier: s.brier / s.n,
+    logLoss: s.logLoss / s.n,
+    ece,
+    stake: s.stake,
+    returned: s.returned,
+    roi: s.stake > 0 ? s.returned / s.stake - 1 : null,
+    meanClv: s.closingN > 0 ? s.clvSum / s.closingN : null,
+    closingN: s.closingN,
+    beatCloseRate: s.closingN > 0 ? s.beatClose / s.closingN : null,
+    calibration,
+  };
+}
+
 export function evaluateRows(rows: EvalRow[], useCalibrated = false): Slice {
-  let n = 0, hits = 0, pushes = 0, halfWins = 0, halfLosses = 0, sumP = 0, brier = 0, logLoss = 0, stake = 0, returned = 0, clvSum = 0, closingN = 0, beatClose = 0;
-  const bins = Array.from({ length: 10 }, () => ({ n: 0, p: 0, y: 0 }));
+  const stats = emptyEvalStats();
   for (const r of rows) {
     const y = r.outcome as Outcome | null | undefined;
     if (y === null || y === undefined) continue;
     const label = outcomeLabel(y);
     if (label === "push") {
-      pushes++;
+      stats.pushes++;
       continue;
     }
-    n++;
+    stats.n++;
     const p = clip(useCalibrated && r.calibratedProb !== null && r.calibratedProb !== undefined ? r.calibratedProb : r.rawProb);
-    hits += y;
-    if (label === "half win") halfWins++;
-    if (label === "half loss") halfLosses++;
-    sumP += p;
-    brier += (p - y) ** 2;
-    logLoss += -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+    stats.hits += y;
+    if (label === "half win") stats.halfWins++;
+    if (label === "half loss") stats.halfLosses++;
+    stats.sumP += p;
+    stats.brier += (p - y) ** 2;
+    stats.logLoss += -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
     const b = Math.min(9, Math.floor(p * 10));
-    bins[b].n++;
-    bins[b].p += p;
-    bins[b].y += y;
+    stats.bins[b].n++;
+    stats.bins[b].p += p;
+    stats.bins[b].y += y;
     const pay = r.oddsDecimal ? stakeReturn(y, r.oddsDecimal) : null;
     if (pay !== null) {
-      stake += 1;
-      returned += pay;
+      stats.stake += 1;
+      stats.returned += pay;
       const closingImplied = r.closingOddsImplied ?? (r.closingOddsDecimal && r.closingOddsDecimal > 1 ? 1 / r.closingOddsDecimal : null);
       if (closingImplied !== null && closingImplied !== undefined) {
-        clvSum += closingImplied - 1 / r.oddsDecimal!;
-        if (1 / r.oddsDecimal! < closingImplied) beatClose++;
-        closingN++;
+        stats.clvSum += closingImplied - 1 / r.oddsDecimal!;
+        if (1 / r.oddsDecimal! < closingImplied) stats.beatClose++;
+        stats.closingN++;
       }
     }
   }
-  const calibration: CalibrationBin[] = bins
-    .map((b, i) => ({ bin: `${i * 10}-${i * 10 + 10}%`, n: b.n, meanProb: b.n ? b.p / b.n : 0, observed: b.n ? b.y / b.n : 0 }))
-    .filter((b) => b.n > 0);
-  if (!n) {
-    return { n: 0, hits: 0, hitRate: null, pushes, halfWins: 0, halfLosses: 0, meanProb: null, brier: null, logLoss: null, ece: null, stake: 0, returned: 0, roi: null, meanClv: null, closingN: 0, beatCloseRate: null, calibration };
-  }
-  const ece = bins.reduce((acc, b) => (b.n ? acc + (b.n / n) * Math.abs(b.p / b.n - b.y / b.n) : acc), 0);
-  return {
-    n,
-    hits,
-    hitRate: hits / n,
-    pushes,
-    halfWins,
-    halfLosses,
-    meanProb: sumP / n,
-    brier: brier / n,
-    logLoss: logLoss / n,
-    ece,
-    stake,
-    returned,
-    roi: stake > 0 ? returned / stake - 1 : null,
-    meanClv: closingN > 0 ? clvSum / closingN : null,
-    closingN,
-    beatCloseRate: closingN > 0 ? beatClose / closingN : null,
-    calibration,
-  };
+  return sliceFromStats(stats);
 }
 
 export function sliceBy<T, K extends string>(rows: T[], keyOf: (r: T) => K): Record<K, T[]> {

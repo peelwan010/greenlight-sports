@@ -130,8 +130,12 @@ Only the Worker needs redeploying when the app changes; the Pages proxy stays as
 
 ```bash
 npm run typecheck && npm run lint && npm test && npm run build
+npm run e2e                            # production build: pages, login, APIs, /api/health, security headers
+npm run restore-drill -- backups/<file>.sql.gz   # restore a D1 export into an isolated local database
 python3 scripts/validate_upgrades.py   # walk-forward calibration evidence
 ```
+
+`GET /api/health` returns `200 {"ok":true,"status":"ok","storage":"d1"|"memory"}` when the ledger database answers `SELECT 1`, and `503 {"ok":false,"status":"degraded","error":"database_unavailable"}` when it does not. Baseline security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, HSTS and a framing/base-uri CSP) are set for every route in `next.config.ts`. The daily backup workflow restores each export into an isolated local database and compares the restored `predictions` row count with the live count before uploading it.
 
 ## Troubleshooting
 
@@ -139,7 +143,7 @@ python3 scripts/validate_upgrades.py   # walk-forward calibration evidence
 - **Player props show Pass** — the feed has no prop prices, so value cannot be measured. They remain projections with a calibrated probability.
 - **"Serving last-good cached ESPN response"** — ESPN failed or timed out, so the app is showing the previous cached payload; refresh later.
 - **`/api/ledger` reports `"storage":"memory"`** — the `LEDGER` D1 binding is missing or migrations are not applied (see above). Data in memory is lost when the process restarts.
-- **Closing line value shows "—"** — closing odds were not recorded for that pick yet; wait for ledger settlement to capture the close.
+- **Closing line value shows "Insufficient data"** — fewer than 30 settled picks have closing odds (currently free feeds record no closing lines at all); the note under the table explains it and no CLV value is shown.
 - **`/login` shows "Login is not configured on the server."** — set both Worker secrets `ACCESS_CODE` (exactly 6 digits) and `SESSION_SECRET`.
 - **`/login` returns "Login is temporarily unavailable"** — the `login_attempts` table is missing; apply `migrations/0016_login_attempts.sql` (remote and local) or check the `LEDGER` D1 binding.
 - **Workflows get `401 Sign in required` on write routes** — the GitHub Actions secret `API_SECRET` is missing or differs from the Worker secret `API_SECRET`.

@@ -39,7 +39,8 @@ export default function AccuracyReportPanel() {
       </h2>
       <p className="mt-1 text-[12px] leading-relaxed text-[var(--muted)]">
         Settled ledger picks only. Accuracy is hit rate on decided picks; calibration compares predicted probability with observed hit rate (lower
-        error is better); closing-line value is the average edge over the closing price where closing odds were recorded.
+        error is better); closing-line value is the average edge over the closing price where closing odds were recorded. Fewer than{" "}
+        {entries[0]?.closingLineValue.minimumSample ?? 30} settled picks with closing odds is shown as insufficient data, not as evidence.
       </p>
       {error ? <p className="mt-3 text-[12.5px] text-[var(--red)]">{error}</p> : null}
       {!report && !error ? <p className="mt-3 text-[12.5px] text-[var(--muted)]">Loading report…</p> : null}
@@ -69,13 +70,29 @@ export default function AccuracyReportPanel() {
                   <td className="py-2 pr-3 text-[var(--muted)]">{pct(s.calibration.meanProb)}</td>
                   <td className="py-2 pr-3 text-[var(--muted)]">{num(s.calibration.ece)}</td>
                   <td className="py-2 pr-3 text-[var(--muted)]">{num(s.accuracy.brier)}</td>
-                  <td className="py-2 pr-3 text-[var(--muted)]">{s.closingLineValue.n}</td>
-                  <td className="py-2 pr-3 text-[var(--heading)]">{pct(s.closingLineValue.meanClv, 2)}</td>
-                  <td className="py-2 pr-3 text-[var(--muted)]">{pct(s.closingLineValue.beatCloseRate)}</td>
+                  <td className="py-2 pr-3 text-[var(--muted)] tabular-nums">{s.closingLineValue.n}</td>
+                  <td className="py-2 pr-3 text-[var(--heading)] tabular-nums">
+                    {s.closingLineValue.status === "ok" ? pct(s.closingLineValue.meanClv, 2) : <span className="text-[var(--muted)]">Insufficient data</span>}
+                  </td>
+                  <td className="py-2 pr-3 text-[var(--muted)] tabular-nums">
+                    {s.closingLineValue.status === "ok" ? pct(s.closingLineValue.beatCloseRate) : "—"}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {entries.some((s) => s.closingLineValue.status !== "ok") ? (
+            <ul className="mt-3 space-y-1 text-[11.5px] leading-relaxed text-[var(--muted)]">
+              {entries
+                .filter((s) => s.closingLineValue.status !== "ok")
+                .map((s) => (
+                  <li key={s.sport}>
+                    <span className="font-semibold capitalize text-[var(--heading)]">{s.sport}</span>: closing-line value insufficient data —{" "}
+                    {s.closingLineValue.note}.
+                  </li>
+                ))}
+            </ul>
+          ) : null}
         </div>
       ) : null}
     </section>
