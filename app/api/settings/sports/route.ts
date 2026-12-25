@@ -45,7 +45,14 @@ async function update(req: Request) {
     await saveSportSetting(sport, mode, db);
     return NextResponse.json({ ...(await payload()), updated: { sport, mode } }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "saving sport setting failed" }, { status: 500 });
+    const message = e instanceof Error ? e.message : "saving sport setting failed";
+    if (/daily row write limit|write budget/i.test(message)) {
+      return NextResponse.json(
+        { error: "The daily database write limit is reached, so changes can't be saved until 00:00 UTC.", code: "write_limit" },
+        { status: 503 },
+      );
+    }
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 

@@ -9,6 +9,7 @@
 - Workflows `auto-refresh.yml` and `learn.yml` send `x-api-secret` from the GitHub Actions secret `API_SECRET`.
 
 ### Fixed
+- Sport settings saves that hit the daily D1 write limit now show a clear "changes can't be saved until 00:00 UTC" message instead of a JSON parse error; the Pages proxy passes through JSON error bodies for failed POST requests, and the settings page parses error responses safely (`cloudflare/pages-proxy/_worker.js`, `app/api/settings/sports/route.ts`, `components/SportSettings.tsx`).
 - Login no longer returns 503 when D1 writes are blocked (daily write limit hit or write budget denied): attempt counting falls back to the per-isolate in-memory throttle with the same 5-try lockout and daily cap, so the correct code is still accepted (`lib/login-throttle.ts`).
 - D1 live-share budget split now floors with `+1e-6`, so 90000 × 0.7 allocates 63000 live writes instead of 62999 (`lib/d1-budget.ts`).
 

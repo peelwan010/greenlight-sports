@@ -65,7 +65,7 @@ async function fetchOrigin(request, env, page = false, diag = null) {
   const retryable = request.method === "GET" || request.method === "HEAD";
   const attempts = retryable ? (page ? PAGE_ATTEMPTS : ATTEMPTS) : 1;
   const timeoutMs = page ? PAGE_ORIGIN_TIMEOUT_MS : ORIGIN_TIMEOUT_MS;
-  const init = { method: request.method, headers, redirect: "manual" };
+  const init = { method: request.method, headers, redirect: "manual", duplex: "half" };
 
   for (let i = 0; i < attempts; i++) {
     const controller = new AbortController();
@@ -74,6 +74,8 @@ async function fetchOrigin(request, env, page = false, diag = null) {
       if (request.method !== "GET" && request.method !== "HEAD") init.body = request.body;
       const r = await env.GREENLIGHT.fetch(new Request(request.url, { ...init, signal: controller.signal }));
       if (r.status < 500) return r;
+      const contentType = r.headers.get("content-type") || "";
+      if (request.method !== "GET" && request.method !== "HEAD" && contentType.includes("application/json")) return r;
       if (diag) {
         diag.status = r.status;
         try { diag.body = (await r.clone().text()).slice(0, 300); } catch {}

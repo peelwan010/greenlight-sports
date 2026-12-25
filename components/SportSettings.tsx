@@ -23,6 +23,21 @@ interface Payload {
   fixed: FixedSport[];
 }
 
+async function readJson<T extends object>(res: Response): Promise<T & { error?: string }> {
+  const text = await res.text();
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === "object" ? (parsed as T & { error?: string }) : ({} as T & { error?: string });
+  } catch {
+    return {
+      error:
+        res.status >= 500
+          ? "Saving is temporarily unavailable right now. Please try again shortly."
+          : "Unexpected response from the server.",
+    } as unknown as T & { error?: string };
+  }
+}
+
 function Switch({
   setting,
   busy,
@@ -95,7 +110,7 @@ export default function SportSettings() {
     setReloading(true);
     try {
       const res = await fetch("/api/settings/sports", { cache: "no-store" });
-      const json = await res.json();
+      const json = await readJson<Payload>(res);
       if (!res.ok) throw new Error(json.error ?? "Could not load sport settings");
       setData(json);
       setError(null);
@@ -121,7 +136,7 @@ export default function SportSettings() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ sport, ...body }),
         });
-        const json = await res.json();
+        const json = await readJson<Payload>(res);
         if (json.error === AUTH_REQUIRED_ERROR) {
           router.push(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
           return;

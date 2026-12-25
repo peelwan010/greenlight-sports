@@ -238,4 +238,29 @@ describe("pages proxy caching", () => {
     expect(second.body).toEqual({ n: 1 });
     expect(callLog.length).toBe(1);
   });
+
+  it("passes through JSON error bodies for failed POST requests instead of generic plain text", async () => {
+    const cache = new MemoryCache();
+    vi.stubGlobal("caches", { default: cache });
+    const { env } = makeEnv(
+      () =>
+        new Response(JSON.stringify({ error: "The daily database write limit is reached" }), {
+          status: 503,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const ctx = makeCtx();
+    const res = await worker.fetch(
+      new Request("https://greenlight-sports.pages.dev/api/settings/sports", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sport: "tennis", mode: "off" }),
+      }),
+      env,
+      ctx,
+    );
+    expect(res.status).toBe(503);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(await res.json()).toEqual({ error: "The daily database write limit is reached" });
+  });
 });
