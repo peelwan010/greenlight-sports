@@ -168,11 +168,9 @@ export interface LiveDataResult {
   freshness: LiveFreshness;
 }
 
-export const PROVIDER_PRIORITY = { espn: 1, openligadb: 2, nba_cdn: 2, thesportsdb: 3 };
+export const PROVIDER_PRIORITY = { espn: 1, openligadb: 2 };
 export const STALE_AFTER_MS = 180_000;
 export const CACHE_TTL_MS = 1_000;
 export const FETCH_TIMEOUT_MS = 8_000;
 export const MAX_FAILURE_BACKOFF_MS = 15_000;
 export const STALE_SUCCESS_MS = 60_000;
-export const NBA_CDN_SCOREBOARD_URL = "https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json";
-export const NBA_CDN_BOXSCORE_URL = "https://cdn.nba.com/static/json/liveData/boxscore/boxscore_";

@@ -5,8 +5,6 @@ import { clamp } from "../math";
 import { isSportEnabled } from "../sport-settings";
 import {
   FETCH_TIMEOUT_MS,
-  NBA_CDN_BOXSCORE_URL,
-  NBA_CDN_SCOREBOARD_URL,
   PROVIDER_PRIORITY,
   STALE_AFTER_MS,
   type LiveEvent,
@@ -57,20 +55,9 @@ async function fetchJson(url: string): Promise<any> {
     const res = await fetch(url, {
       cache: "no-store",
       signal: ctrl.signal,
-      // cdn.nba.com (Akamai) rejects non-browser clients with 403; it requires a
-      // recent Chrome UA plus client hints and a Sec-Fetch-Dest to return 200.
       headers: {
         accept: "application/json, text/plain, */*",
-        "accept-language": "en-US,en;q=0.9",
-        referer: "https://www.nba.com/",
-        origin: "https://www.nba.com",
-        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "sec-ch-ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
-        "sec-ch-ua-mobile": "?0",
-        "sec-ch-ua-platform": '"Windows"',
-        "sec-fetch-dest": "empty",
-        "sec-fetch-mode": "cors",
-        "sec-fetch-site": "same-site",
+        "user-agent": "GreenLight Sports/1.0 (+https://greenlight-sports.pages.dev)",
       },
     });
     if (!res.ok) {
@@ -134,17 +121,6 @@ export function teamNamesSimilar(a: string, b: string): boolean {
   for (const t of ta) if (tb.has(t)) shared++;
   return shared >= 2 && shared / Math.min(ta.size, tb.size) >= 0.66;
 }
-
-const TSDB_FOOTBALL_LEAGUES: Record<string, string> = {
-  "English Premier League": "eng.1",
-  "Spanish La Liga": "esp.1",
-  "Italian Serie A": "ita.1",
-  "German Bundesliga": "ger.1",
-  "French Ligue 1": "fra.1",
-  "Dutch Eredivisie": "ned.1",
-  "Portuguese Primeira Liga": "por.1",
-  "English Championship": "eng.2",
-};
 
 const GER_ALIASES: Record<string, string> = {
   "bayern munchen": "bayern munich",
@@ -409,61 +385,6 @@ export async function fetchEspnFootball(): Promise<NormalizedMatch[]> {
   return dedupeMatches(out);
 }
 
-export async function fetchTheSportsDbFootball(): Promise<NormalizedMatch[]> {
-  const json = await fetchJson("https://www.thesportsdb.com/api/v1/json/123/livescore.php?s=Soccer");
-  const rows: any[] = json?.livescore ?? [];
-  const now = Date.now();
-  const fdata = footballData();
-  const leagueMeta = new Map<string, any>(((fdata.leagues as any[]) ?? []).map((l) => [l.espn, l]));
-  const out: NormalizedMatch[] = [];
-  for (const r of rows) {
-    const league = TSDB_FOOTBALL_LEAGUES[String(r?.strLeague ?? "")];
-    if (!league) continue;
-    const statusRaw = String(r?.strStatus ?? "");
-    if (["NS", "FT", "AET", "PEN", "PST", "CANC", "ABD", "AWD", "WO"].includes(statusRaw)) continue;
-    const progressRaw = String(r?.strProgress ?? "");
-    if (progressRaw.includes("+")) {
-      const parts = progressRaw.split("+");
-      const base = num(parts[0]);
-      const add = num(parts[1]);
-      if (base + add > 130) continue;
-    }
-    const minute = clamp(parseFootballClock(progressRaw), 0, 130);
-    const updatedAt = Date.parse(String(r?.updated ?? "").replace(" ", "T") + "Z") || now;
-    const homeName = String(r?.strHomeTeam ?? "Home");
-    const awayName = String(r?.strAwayTeam ?? "Away");
-    const meta = leagueMeta.get(league) ?? { name: league, short: league.toUpperCase() };
-    out.push({
-      sport: "football",
-      id: `tsdb:${r?.idEvent}`,
-      league,
-      leagueName: meta.name,
-      leagueShort: meta.short,
-      kickoff: String(r?.strTimestamp ?? r?.dateEvent ?? new Date(now).toISOString()),
-      status: "in",
-      clock: statusRaw === "HT" ? "HT" : `${minute}'`,
-      period: statusRaw === "1H" ? 1 : statusRaw === "HT" ? 1 : 2,
-      minute,
-      progress: clamp(minute / 90, 0, 1),
-      home: { key: normalizeTeamName(homeName), name: homeName, short: homeName, abbr: homeName.slice(0, 3).toUpperCase(), score: num(r?.intHomeScore), stats: {} },
-      away: { key: normalizeTeamName(awayName), name: awayName, short: awayName, abbr: awayName.slice(0, 3).toUpperCase(), score: num(r?.intAwayScore), stats: {} },
-      redHome: 0,
-      redAway: 0,
-      events: [],
-      plays: [],
-      players: [],
-      provider: "thesportsdb",
-      priority: PROVIDER_PRIORITY.thesportsdb,
-      sources: ["thesportsdb"],
-      updatedAt,
-      fetchedAt: now,
-      conflicts: [],
-      quality: { hasStats: false, hasBoxscore: false, hasEvents: false, completeness: 0.4 },
-    });
-  }
-  return dedupeMatches(out);
-}
-
 export async function fetchOpenLigaFootball(): Promise<NormalizedMatch[]> {
   const json = await fetchJson("https://api.openligadb.de/getmatchdata/bl1");
   const rows: any[] = Array.isArray(json) ? json : [];
@@ -707,55 +628,6 @@ export async function fetchEspnBasketball(): Promise<NormalizedMatch[]> {
 function basketballProgress(period: number, clockLeftMin: number): number {
   if (period <= 4) return clamp(((period - 1) * 12 + (12 - clamp(clockLeftMin, 0, 12))) / 48, 0, 1);
   return clamp(1 + ((period - 5) * 5 + (5 - clamp(clockLeftMin, 0, 5))) / 48, 1, 1.25);
-}
-
-export async function fetchTheSportsDbBasketball(): Promise<NormalizedMatch[]> {
-  const json = await fetchJson("https://www.thesportsdb.com/api/v1/json/123/livescore.php?s=Basketball");
-  const rows: any[] = json?.livescore ?? [];
-  const now = Date.now();
-  const out: NormalizedMatch[] = [];
-  for (const r of rows) {
-    if (String(r?.strLeague ?? "") !== "NBA") continue;
-    const statusRaw = String(r?.strStatus ?? "");
-    if (["NS", "FT", "OT", "AOT", "PST", "CANC"].includes(statusRaw)) continue;
-    const progressRaw = String(r?.strProgress ?? "");
-    const periodMatch = progressRaw.match(/Q(\d)/i);
-    const clockMatch = progressRaw.match(/(\d+:\d+)/);
-    const period = periodMatch ? Number(periodMatch[1]) : 1;
-    const clock = clockMatch ? clockMatch[1] : "";
-    const progress = basketballProgress(period, parseClockSec(clock) / 60);
-    const updatedAt = Date.parse(String(r?.updated ?? "").replace(" ", "T") + "Z") || now;
-    const homeName = String(r?.strHomeTeam ?? "Home");
-    const awayName = String(r?.strAwayTeam ?? "Away");
-    out.push({
-      sport: "basketball",
-      id: `tsdb:${r?.idEvent}`,
-      league: "nba",
-      leagueName: "NBA",
-      leagueShort: "NBA",
-      kickoff: String(r?.strTimestamp ?? new Date(now).toISOString()),
-      status: "in",
-      clock: clock || statusRaw,
-      period,
-      minute: progress * 48,
-      progress,
-      home: { key: normalizeTeamName(homeName), name: homeName, short: homeName, abbr: homeName.slice(0, 3).toUpperCase(), score: num(r?.intHomeScore), stats: {} },
-      away: { key: normalizeTeamName(awayName), name: awayName, short: awayName, abbr: awayName.slice(0, 3).toUpperCase(), score: num(r?.intAwayScore), stats: {} },
-      redHome: 0,
-      redAway: 0,
-      events: [],
-      plays: [],
-      players: [],
-      provider: "thesportsdb",
-      priority: PROVIDER_PRIORITY.thesportsdb,
-      sources: ["thesportsdb"],
-      updatedAt,
-      fetchedAt: now,
-      conflicts: [],
-      quality: { hasStats: false, hasBoxscore: false, hasEvents: false, completeness: 0.35 },
-    });
-  }
-  return dedupeMatches(out);
 }
 
 function parseMlbStatMap(statistics: unknown): Record<string, number> {
@@ -1225,121 +1097,5 @@ export function mergeProviderMatches(
   return { matches: merged, conflicts };
 }
 
-function parseNbaMinutes(raw: unknown): number {
-  const m = String(raw ?? "").match(/PT(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?/i);
-  if (!m) return 0;
-  return num(m[1]) + num(m[2]) / 60;
-}
 
-/** NBA's public static live CDN: independent basketball feed used for failover and cross-checking. */
-export async function fetchNbaCdnBasketball(): Promise<NormalizedMatch[]> {
-  const bdata = basketballData();
-  const scoreboard = await fetchJson(NBA_CDN_SCOREBOARD_URL);
-  if (!scoreboard) throw new Error("NBA CDN unavailable");
-  const games: any[] = scoreboard?.scoreboard?.games ?? [];
-  noteKickoffs("nba_cdn:basketball", games.map((g) => g?.gameEt));
-  const now = Date.now();
-  const live = games.filter((g) => num(g?.gameStatus) === 2);
-  const out: NormalizedMatch[] = [];
-  await Promise.all(
-    live.map(async (g) => {
-      const gameId = String(g?.gameId ?? "");
-      if (!gameId) return;
-      const homeAbbr = String(g?.homeTeam?.teamTricode ?? "HOM");
-      const awayAbbr = String(g?.awayTeam?.teamTricode ?? "AWY");
-      const homeName = `${g?.homeTeam?.teamCity ?? ""} ${g?.homeTeam?.teamName ?? ""}`.trim() || homeAbbr;
-      const awayName = `${g?.awayTeam?.teamCity ?? ""} ${g?.awayTeam?.teamName ?? ""}`.trim() || awayAbbr;
-      const period = Math.max(1, num(g?.period, 1));
-      const clock = String(g?.gameClock ?? "");
-      const progress = basketballProgress(period, parseClockSec(clock) / 60);
-      const statsHome: Record<string, number> = {};
-      const statsAway: Record<string, number> = {};
-      const players: PlayerBox[] = [];
-      const box = await fetchJson(`${NBA_CDN_BOXSCORE_URL}${gameId}.json`).catch(() => null);
-      const game = box?.game;
-      for (const side of ["home", "away"] as const) {
-        const team = game?.[side]?.statistics;
-        const target = side === "home" ? statsHome : statsAway;
-        if (team) {
-          target.fgm = num(team.fieldGoalsMade);
-          target.fga = num(team.fieldGoalsAttempted);
-          target.tpm = num(team.threePointersMade);
-          target.tpa = num(team.threePointersAttempted);
-          target.ftm = num(team.freeThrowsMade);
-          target.fta = num(team.freeThrowsAttempted);
-          target.rebounds = num(team.reboundsTotal);
-          target.turnovers = num(team.turnoversTotal);
-          target.fouls = num(team.foulsTeam);
-          target.assists = num(team.assists);
-        }
-        for (const p of game?.[side]?.players ?? []) {
-          const st = p?.statistics ?? {};
-          const played = String(st?.minutes ?? "") !== "" && parseNbaMinutes(st?.minutes) > 0;
-          players.push({
-            id: String(p?.personId ?? ""),
-            name: String(p?.name ?? ""),
-            teamAbbr: side === "home" ? homeAbbr : awayAbbr,
-            side,
-            starter: Boolean(p?.position && String(p.position) !== ""),
-            active: true,
-            didNotPlay: !played,
-            min: parseNbaMinutes(st?.minutes),
-            pts: num(st?.points),
-            reb: num(st?.reboundsTotal),
-            ast: num(st?.assists),
-            tpm: num(st?.threePointersMade),
-            fgm: num(st?.fieldGoalsMade),
-            fga: num(st?.fieldGoalsAttempted),
-            ftm: num(st?.freeThrowsMade),
-            fta: num(st?.freeThrowsAttempted),
-            tov: num(st?.turnovers),
-            stl: num(st?.steals),
-            blk: num(st?.blocks),
-            oreb: num(st?.reboundsOffensive),
-            dreb: num(st?.reboundsDefensive),
-            pf: num(st?.foulsPersonal),
-            plusMinus: num(st?.plusMinusPoints),
-          });
-        }
-      }
-      const h = bdata.teams?.[homeAbbr];
-      const a = bdata.teams?.[awayAbbr];
-      const hasStats = Object.keys(statsHome).length > 0;
-      const hasBoxscore = players.length > 0;
-      out.push({
-        sport: "basketball",
-        id: `nba_cdn:${gameId}`,
-        league: "nba",
-        leagueName: "NBA",
-        leagueShort: "NBA",
-        kickoff: String(g?.gameEt ?? new Date(now).toISOString()),
-        status: "in",
-        clock,
-        period,
-        minute: progress * 48,
-        progress,
-        home: { key: normalizeTeamName(homeName), name: homeName, short: g?.homeTeam?.teamName ?? homeAbbr, abbr: homeAbbr, score: num(g?.homeTeam?.score), stats: statsHome },
-        away: { key: normalizeTeamName(awayName), name: awayName, short: g?.awayTeam?.teamName ?? awayAbbr, abbr: awayAbbr, score: num(g?.awayTeam?.score), stats: statsAway },
-        redHome: 0,
-        redAway: 0,
-        events: [],
-        plays: [],
-        players,
-        provider: "nba_cdn",
-        priority: PROVIDER_PRIORITY.nba_cdn,
-        sources: ["nba_cdn"],
-        updatedAt: now,
-        fetchedAt: now,
-        conflicts: [],
-        quality: {
-          hasStats,
-          hasBoxscore,
-          hasEvents: false,
-          completeness: clamp(0.3 + (hasStats ? 0.25 : 0) + (hasBoxscore ? 0.3 : 0) + (h && a ? 0.05 : 0), 0, 1),
-        },
-      });
-    }),
-  );
-  return dedupeMatches(out);
-}
 

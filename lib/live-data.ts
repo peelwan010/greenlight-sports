@@ -16,10 +16,7 @@ import {
   fetchEspnFootball,
   fetchEspnMlbLive,
   fetchEspnTennisLive,
-  fetchNbaCdnBasketball,
   fetchOpenLigaFootball,
-  fetchTheSportsDbBasketball,
-  fetchTheSportsDbFootball,
   hasNearMatch,
   isStale,
   mergeProviderMatches,
@@ -46,10 +43,7 @@ interface ProviderConfig {
 const PROVIDERS: ProviderConfig[] = [
   { name: "espn", sport: "football", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnFootball, liveIntervalMs: 3_000, idleIntervalMs: 12_000, quietIntervalMs: 600_000 },
   { name: "openligadb", sport: "football", priority: PROVIDER_PRIORITY.openligadb, fn: fetchOpenLigaFootball, liveIntervalMs: 8_000, idleIntervalMs: 30_000, quietIntervalMs: 1_200_000 },
-  { name: "thesportsdb", sport: "football", priority: PROVIDER_PRIORITY.thesportsdb, fn: fetchTheSportsDbFootball, liveIntervalMs: 45_000, idleIntervalMs: 180_000, quietIntervalMs: 3_600_000 },
   { name: "espn", sport: "basketball", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnBasketball, liveIntervalMs: 3_000, idleIntervalMs: 12_000, quietIntervalMs: 600_000 },
-  { name: "nba_cdn", sport: "basketball", priority: PROVIDER_PRIORITY.nba_cdn, fn: fetchNbaCdnBasketball, liveIntervalMs: 2_500, idleIntervalMs: 15_000, quietIntervalMs: 600_000 },
-  { name: "thesportsdb", sport: "basketball", priority: PROVIDER_PRIORITY.thesportsdb, fn: fetchTheSportsDbBasketball, liveIntervalMs: 45_000, idleIntervalMs: 180_000, quietIntervalMs: 3_600_000 },
   { name: "espn", sport: "mlb", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnMlbLive, liveIntervalMs: 10_000, idleIntervalMs: 60_000, quietIntervalMs: 900_000 },
   { name: "espn", sport: "tennis", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnTennisLive, liveIntervalMs: 12_000, idleIntervalMs: 90_000, quietIntervalMs: 1_200_000 },
 ];
