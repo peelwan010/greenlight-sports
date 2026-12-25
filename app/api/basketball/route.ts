@@ -2,6 +2,7 @@ import { after, NextResponse } from "next/server";
 import { getBasketballBoard } from "@/lib/basketball";
 import { recordBasketballBoard } from "@/lib/ledger-hook";
 import { slimBasketballBoard } from "@/lib/client-board";
+import { cachedResponse } from "@/lib/route-cache";
 import { isSportEnabled, SPORT_DISABLED_MESSAGE } from "@/lib/sport-settings";
 import { isAuthorized } from "@/lib/auth";
 
@@ -18,9 +19,18 @@ export async function GET(req: Request) {
         { status: 423, headers: { "Cache-Control": "no-store" } },
       );
     }
-    const board = await getBasketballBoard({ force });
-    if (canWrite) after(() => recordBasketballBoard(board).catch((e) => console.error("ledger basketball", e)));
-    return NextResponse.json(slimBasketballBoard(board), {
+    const board = await cachedResponse(
+      "basketball",
+      10_000,
+      force,
+      async () => {
+        const loaded = await getBasketballBoard({ force });
+        if (canWrite) after(() => recordBasketballBoard(loaded).catch((e) => console.error("ledger basketball", e)));
+        return slimBasketballBoard(loaded);
+      },
+      (task) => after(task),
+    );
+    return NextResponse.json(board, {
       headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=60" },
     });
   } catch (e) {

@@ -44,10 +44,29 @@ interface ProcessBudget {
 }
 
 const processBudgets = new Map<string, ProcessBudget>();
+const warnedThresholds = new Set<string>();
+
+export const BUDGET_WARN_FRACTION = 0.7;
+
+export function budgetWarningLevel(used: number, limit: number): "ok" | "warning" | "critical" {
+  if (limit <= 0) return "ok";
+  if (used >= limit) return "critical";
+  return used >= limit * BUDGET_WARN_FRACTION ? "warning" : "ok";
+}
+
+export function warnBudgetUse(provider: string, day: string, used: number, limit: number): void {
+  const level = budgetWarningLevel(used, limit);
+  if (level === "ok") return;
+  const key = `${provider}:${day}:${level}`;
+  if (warnedThresholds.has(key)) return;
+  warnedThresholds.add(key);
+  console.warn(`${provider} daily budget: ${used}/${limit} (${level})`);
+}
 
 /** Test hook for the in-memory budget used when D1 is absent. */
 export function resetProcessDailyBudgets(): void {
   processBudgets.clear();
+  warnedThresholds.clear();
 }
 
 export function allocateDailyBudget(
@@ -165,6 +184,7 @@ export async function reserveDailyBudget(
         .all();
       const row = res.results?.[0] as { used?: number; regular_used?: number; live_used?: number } | undefined;
       if (row && typeof row.used === "number") {
+        warnBudgetUse(policy.provider, day, row.used, allocation.total);
         return resultFrom(true, allocation, row.used, Number(row.regular_used ?? 0), Number(row.live_used ?? 0), true);
       }
       const cur = (await db
@@ -205,6 +225,7 @@ export async function reserveDailyBudget(
   cur.used += cost;
   if (bucket === "live") cur.liveUsed += cost;
   else cur.regularUsed += cost;
+  warnBudgetUse(policy.provider, day, cur.used, allocation.total);
   return resultFrom(true, allocation, cur.used, cur.regularUsed, cur.liveUsed, false);
 }
 

@@ -115,9 +115,17 @@ export async function recordPlayerClosingLines(
   const db = await resolveDb();
   if (!db) {
     const store = memory();
-    for (const r of rows) store.rows.set(r.key, r);
-    return rows.length;
+    let changed = 0;
+    for (const r of rows) {
+      const prev = store.rows.get(r.key);
+      if (prev && sameClosingLine(prev, r)) continue;
+      store.rows.set(r.key, r);
+      changed++;
+    }
+    return changed;
   }
+  const changedRows = await onlyChangedClosingLines(db, rows);
+  if (!changedRows.length) return 0;
   const sql = `INSERT INTO player_closing_lines
     (line_key, sport, event_date, home_team, away_team, player_name, player_id, stat, line, over_odds, under_odds, books, bookmaker, commence_time, captured_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -131,8 +139,8 @@ export async function recordPlayerClosingLines(
       commence_time = COALESCE(excluded.commence_time, player_closing_lines.commence_time),
       captured_at = excluded.captured_at`;
   let n = 0;
-  for (let i = 0; i < rows.length; i += 40) {
-    const chunk = rows.slice(i, i + 40);
+  for (let i = 0; i < changedRows.length; i += 40) {
+    const chunk = changedRows.slice(i, i + 40);
     const stmts = chunk.map((r) => db.prepare(sql).bind(
       r.key, r.sport, r.eventDate, normTeam(r.homeTeam), normTeam(r.awayTeam),
       normTeam(r.playerName), r.playerId ?? null, r.stat, r.line,
@@ -143,6 +151,62 @@ export async function recordPlayerClosingLines(
     n += results.reduce((acc, res) => acc + (res?.meta?.changes ?? 0), 0);
   }
   return n;
+}
+
+function sameClosingLine(a: ClosingLineRow, b: ClosingLineRow): boolean {
+  const num = (x: number | null | undefined) => (x == null ? null : Number(x));
+  return a.line === b.line
+    && num(a.overOdds) === num(b.overOdds)
+    && num(a.underOdds) === num(b.underOdds)
+    && a.books === b.books
+    && (a.bookmaker ?? null) === (b.bookmaker ?? null)
+    && (a.playerId ?? null) === (b.playerId ?? null)
+    && (a.commenceTime ?? null) === (b.commenceTime ?? null)
+    && normTeam(a.homeTeam) === normTeam(b.homeTeam)
+    && normTeam(a.awayTeam) === normTeam(b.awayTeam)
+    && normTeam(a.playerName) === normTeam(b.playerName);
+}
+
+async function onlyChangedClosingLines(db: D1Like, rows: ClosingLineRow[]): Promise<ClosingLineRow[]> {
+  const existing = new Map<string, ClosingLineRow>();
+  for (let i = 0; i < rows.length; i += 40) {
+    const chunk = rows.slice(i, i + 40);
+    try {
+      const res = await db
+        .prepare(
+          `SELECT line_key, line, over_odds, under_odds, books, bookmaker, player_id, commence_time, home_team, away_team, player_name, sport, event_date
+             FROM player_closing_lines WHERE line_key IN (${chunk.map(() => "?").join(", ")})`,
+        )
+        .bind(...chunk.map((r) => r.key))
+        .all<any>();
+      for (const r of (res.results ?? []) as any[]) {
+        existing.set(String(r.line_key), {
+          key: String(r.line_key),
+          sport: String(r.sport),
+          eventDate: String(r.event_date),
+          homeTeam: String(r.home_team),
+          awayTeam: String(r.away_team),
+          playerName: String(r.player_name),
+          playerId: r.player_id ?? null,
+          stat: r.stat,
+          line: Number(r.line),
+          overOdds: r.over_odds == null ? null : Number(r.over_odds),
+          underOdds: r.under_odds == null ? null : Number(r.under_odds),
+          bookmaker: r.bookmaker ?? null,
+          books: Number(r.books),
+          commenceTime: r.commence_time ?? null,
+          capturedAt: String(r.captured_at ?? ""),
+        });
+      }
+    } catch {
+      // If the existing rows cannot be read, write the whole batch as before.
+      return rows;
+    }
+  }
+  return rows.filter((r) => {
+    const prev = existing.get(r.key);
+    return !prev || !sameClosingLine(prev, r);
+  });
 }
 
 /** Load closing lines for a date window (default yesterday/today/tomorrow) into a name-keyed map. */

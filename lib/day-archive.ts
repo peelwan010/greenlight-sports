@@ -314,13 +314,54 @@ function upsertMemory(row: ArchivedRow): void {
   memoryRows.set(k, existing ? mergeArchiveRow(existing, row) : { ...row });
 }
 
+const ARCHIVE_CHANGE_KEYS = [
+  "league", "league_short", "kickoff", "home_team", "away_team",
+  "status_state", "home_score", "away_score", "home_ht_score", "away_ht_score", "completed_at",
+] as const;
+
+function sameArchiveRow(a: ArchivedRow, b: ArchivedRow): boolean {
+  return ARCHIVE_CHANGE_KEYS.every((k) => (a[k] ?? null) === (b[k] ?? null));
+}
+
+async function onlyChangedRows(db: D1Like, rows: ArchivedRow[]): Promise<ArchivedRow[]> {
+  const days = [...new Set(rows.map((r) => r.day_ist))];
+  const existing = new Map<string, ArchivedRow>();
+  const cols = `sport, match_id, day_ist, ${ARCHIVE_CHANGE_KEYS.join(", ")}`;
+  for (let i = 0; i < days.length; i += 20) {
+    const chunk = days.slice(i, i + 20);
+    try {
+      const res = await db
+        .prepare(`SELECT ${cols} FROM day_fixtures WHERE day_ist IN (${chunk.map(() => "?").join(",")})`)
+        .bind(...chunk)
+        .all<ArchivedRow>();
+      for (const row of res.results ?? []) existing.set(rowKey(row), row);
+    } catch {
+      // If the existing rows cannot be read, fall back to upserting as before.
+      return rows;
+    }
+  }
+  return rows.filter((row) => {
+    const prev = existing.get(rowKey(row));
+    if (!prev) return true;
+    return !sameArchiveRow(prev, mergeArchiveRow(prev, row));
+  });
+}
+
 async function upsertRows(db: D1Like | null, rows: ArchivedRow[]): Promise<void> {
   if (!rows.length) return;
   if (!db) {
-    for (const r of rows) upsertMemory(r);
+    for (const r of rows) {
+      const k = rowKey(r);
+      const existing = memoryRows.get(k);
+      const next = existing ? mergeArchiveRow(existing, r) : { ...r };
+      if (existing && sameArchiveRow(existing, next)) continue;
+      memoryRows.set(k, next);
+    }
     return;
   }
-  const stmts = rows.map((r) =>
+  const changed = await onlyChangedRows(db, rows);
+  if (!changed.length) return;
+  const stmts = changed.map((r) =>
     db.prepare(UPSERT_SQL).bind(
       r.sport, r.match_id, r.day_ist, r.league, r.league_short, r.kickoff, r.home_team, r.away_team,
       r.status_state, r.home_score, r.away_score, r.home_ht_score, r.away_ht_score, r.completed_at,

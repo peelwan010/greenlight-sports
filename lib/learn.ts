@@ -50,6 +50,8 @@ export interface GroupResult {
 }
 
 const MIN_ROWS = 60;
+/** Do not spend a retrain run until at least this many new graded results arrived since the last one. */
+export const MIN_NEW_GRADED = 20;
 const MIN_VALIDATION = 30;
 const MIN_COVERAGE_FRACTION = 0.33;
 const MIN_COVERAGE = 20;
@@ -425,6 +427,23 @@ export async function runLearning(db: D1Like, now = new Date()): Promise<Learnin
   if (rows.length < MIN_ROWS) {
     report.skipped = `only ${rows.length} settled predictions; need at least ${MIN_ROWS}`;
     return report;
+  }
+  const lastRunAt = (await recentExperiments(db, 1))[0]?.createdAt ?? null;
+  if (lastRunAt) {
+    let newGraded = Number.POSITIVE_INFINITY;
+    try {
+      const res = await db
+        .prepare("SELECT COUNT(*) AS n FROM predictions WHERE settled_at IS NOT NULL AND outcome IS NOT NULL AND settled_at > ?")
+        .bind(lastRunAt)
+        .all<any>();
+      newGraded = Number(res.results?.[0]?.n ?? 0);
+    } catch {
+      // Without a count, keep the previous behaviour and run the comparison.
+    }
+    if (newGraded < MIN_NEW_GRADED) {
+      report.skipped = `only ${newGraded} new graded results since ${lastRunAt}; need at least ${MIN_NEW_GRADED}`;
+      return report;
+    }
   }
   const byGroup: Record<GroupKey, SettledRow[]> = { football: [], basketball_team: [], basketball_prop: [] };
   for (const r of rows) {

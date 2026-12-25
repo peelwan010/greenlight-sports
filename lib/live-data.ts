@@ -4,6 +4,36 @@ import { ESPN_BASE, istDateString, parseCompetitors } from "./espn";
 import { clamp } from "./math";
 import { isSportEnabled } from "./sport-settings";
 
+/** Kickoff times seen in provider scoreboards, used to poll often only near kickoff and while live. */
+const upcomingKickoffs = new Map<string, number[]>();
+const NEAR_KICKOFF_MS = 90 * 60_000;
+const RECENT_LIVE_GRACE_MS = 30 * 60_000;
+
+function toTimestamp(raw: unknown): number {
+  if (typeof raw === "number") return raw;
+  if (typeof raw !== "string" || !raw.trim()) return NaN;
+  const s = /[zZ]$|[+-]\d\d:?\d\d$/.test(raw) ? raw : `${raw}Z`;
+  return Date.parse(s);
+}
+
+function noteKickoffs(key: string, dates: unknown[]): void {
+  const now = Date.now();
+  const kept = new Set<number>();
+  for (const raw of dates) {
+    const t = toTimestamp(raw);
+    if (!Number.isFinite(t)) continue;
+    if (t < now - 2 * 60 * 60_000 || t > now + 24 * 60 * 60_000) continue;
+    kept.add(t);
+  }
+  if (kept.size) upcomingKickoffs.set(key, [...kept]);
+}
+
+function hasNearMatch(key: string, now: number): boolean {
+  const list = upcomingKickoffs.get(key);
+  if (!list) return false;
+  return list.some((t) => t >= now - RECENT_LIVE_GRACE_MS && t <= now + NEAR_KICKOFF_MS);
+}
+
 export type LiveSport = "football" | "basketball" | "mlb" | "tennis";
 
 /** Sport-specific in-game state carried from the feed to the live models. */
@@ -467,6 +497,7 @@ export async function fetchEspnFootball(): Promise<NormalizedMatch[]> {
   ];
   const out: NormalizedMatch[] = [];
   const now = Date.now();
+  const hintDates: unknown[] = [];
   await Promise.all(
     leagues.map(async (lg) => {
       const events: any[] = [];
@@ -475,6 +506,7 @@ export async function fetchEspnFootball(): Promise<NormalizedMatch[]> {
         const json = await fetchJson(`${ESPN_BASE}/soccer/${lg.espn}/scoreboard?dates=${istDateString(d)}`);
         if (!json) continue;
         for (const ev of json.events ?? []) {
+          hintDates.push(ev?.date);
           if (ev?.status?.type?.state !== "in") continue;
           const id = String(ev.id);
           if (!seen.has(id)) {
@@ -536,6 +568,7 @@ export async function fetchEspnFootball(): Promise<NormalizedMatch[]> {
       }
     }),
   );
+  noteKickoffs("espn:football", hintDates);
   return dedupeMatches(out);
 }
 
@@ -597,6 +630,7 @@ export async function fetchTheSportsDbFootball(): Promise<NormalizedMatch[]> {
 export async function fetchOpenLigaFootball(): Promise<NormalizedMatch[]> {
   const json = await fetchJson("https://api.openligadb.de/getmatchdata/bl1");
   const rows: any[] = Array.isArray(json) ? json : [];
+  noteKickoffs("openligadb:football", rows.map((m) => m?.matchDateTimeUTC));
   const now = Date.now();
   const fdata = footballData();
   const meta = ((fdata.leagues as any[]) ?? []).find((l) => l.espn === "ger.1") ?? { name: "Bundesliga", short: "Bundesliga" };
@@ -720,10 +754,12 @@ export async function fetchEspnBasketball(): Promise<NormalizedMatch[]> {
   const now = Date.now();
   const events: any[] = [];
   const seen = new Set<string>();
+  const hintDates: unknown[] = [];
   for (const d of [-1, 0]) {
     const json = await fetchJson(`${ESPN_BASE}/basketball/nba/scoreboard?dates=${istDateString(d)}`);
     if (!json) continue;
     for (const ev of json.events ?? []) {
+      hintDates.push(ev?.date);
       if (ev?.status?.type?.state !== "in") continue;
       const id = String(ev.id);
       if (!seen.has(id)) {
@@ -827,6 +863,7 @@ export async function fetchEspnBasketball(): Promise<NormalizedMatch[]> {
       });
     }),
   );
+  noteKickoffs("espn:basketball", hintDates);
   return dedupeMatches(out);
 }
 
@@ -984,6 +1021,7 @@ async function fetchMlbSummary(eventId: string): Promise<any> {
 
 export async function fetchEspnMlbLive(): Promise<NormalizedMatch[]> {
   const json = await fetchJson(`${ESPN_BASE}/baseball/mlb/scoreboard`);
+  noteKickoffs("espn:mlb", (json?.events ?? []).map((ev: any) => ev?.date));
   const events: any[] = (json?.events ?? []).filter((ev: any) => ev?.status?.type?.state === "in");
   mlbSummaryBudget = MAX_MLB_LIVE_SUMMARIES;
   const now = Date.now();
@@ -1103,6 +1141,7 @@ export async function fetchEspnMlbLive(): Promise<NormalizedMatch[]> {
 export async function fetchEspnTennisLive(): Promise<NormalizedMatch[]> {
   const now = Date.now();
   const out: NormalizedMatch[] = [];
+  const hintDates: unknown[] = [];
   let anyOk = false;
   let firstError: unknown = null;
   for (const tour of [
@@ -1119,6 +1158,7 @@ export async function fetchEspnTennisLive(): Promise<NormalizedMatch[]> {
     }
     if (!json?.events) continue;
     for (const ev of json.events) {
+      hintDates.push(ev?.date);
       for (const grouping of ev?.groupings ?? []) {
         for (const comp of grouping?.competitions ?? []) {
           if (comp?.status?.type?.state !== "in") continue;
@@ -1211,6 +1251,7 @@ export async function fetchEspnTennisLive(): Promise<NormalizedMatch[]> {
     }
   }
   if (!anyOk) throw firstError instanceof Error ? firstError : new Error("tennis feeds unavailable");
+  noteKickoffs("espn:tennis", hintDates);
   return dedupeMatches(out);
 }
 
@@ -1359,6 +1400,7 @@ export async function fetchNbaCdnBasketball(): Promise<NormalizedMatch[]> {
   const scoreboard = await fetchJson(NBA_CDN_SCOREBOARD_URL);
   if (!scoreboard) throw new Error("NBA CDN unavailable");
   const games: any[] = scoreboard?.scoreboard?.games ?? [];
+  noteKickoffs("nba_cdn:basketball", games.map((g) => g?.gameEt));
   const now = Date.now();
   const live = games.filter((g) => num(g?.gameStatus) === 2);
   const out: NormalizedMatch[] = [];
@@ -1473,19 +1515,21 @@ interface ProviderConfig {
   fn: () => Promise<NormalizedMatch[]>;
   /** Polling interval while the provider reports live matches. */
   liveIntervalMs: number;
-  /** Slower adaptive cadence when the provider reports no live matches. */
+  /** Faster cadence near a kickoff or just after a match ends. */
   idleIntervalMs: number;
+  /** Slow cadence when nothing is live or starting soon. */
+  quietIntervalMs: number;
 }
 
 const PROVIDERS: ProviderConfig[] = [
-  { name: "espn", sport: "football", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnFootball, liveIntervalMs: 3_000, idleIntervalMs: 12_000 },
-  { name: "openligadb", sport: "football", priority: PROVIDER_PRIORITY.openligadb, fn: fetchOpenLigaFootball, liveIntervalMs: 8_000, idleIntervalMs: 30_000 },
-  { name: "thesportsdb", sport: "football", priority: PROVIDER_PRIORITY.thesportsdb, fn: fetchTheSportsDbFootball, liveIntervalMs: 45_000, idleIntervalMs: 180_000 },
-  { name: "espn", sport: "basketball", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnBasketball, liveIntervalMs: 3_000, idleIntervalMs: 12_000 },
-  { name: "nba_cdn", sport: "basketball", priority: PROVIDER_PRIORITY.nba_cdn, fn: fetchNbaCdnBasketball, liveIntervalMs: 2_500, idleIntervalMs: 15_000 },
-  { name: "thesportsdb", sport: "basketball", priority: PROVIDER_PRIORITY.thesportsdb, fn: fetchTheSportsDbBasketball, liveIntervalMs: 45_000, idleIntervalMs: 180_000 },
-  { name: "espn", sport: "mlb", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnMlbLive, liveIntervalMs: 10_000, idleIntervalMs: 60_000 },
-  { name: "espn", sport: "tennis", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnTennisLive, liveIntervalMs: 12_000, idleIntervalMs: 90_000 },
+  { name: "espn", sport: "football", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnFootball, liveIntervalMs: 3_000, idleIntervalMs: 12_000, quietIntervalMs: 600_000 },
+  { name: "openligadb", sport: "football", priority: PROVIDER_PRIORITY.openligadb, fn: fetchOpenLigaFootball, liveIntervalMs: 8_000, idleIntervalMs: 30_000, quietIntervalMs: 1_200_000 },
+  { name: "thesportsdb", sport: "football", priority: PROVIDER_PRIORITY.thesportsdb, fn: fetchTheSportsDbFootball, liveIntervalMs: 45_000, idleIntervalMs: 180_000, quietIntervalMs: 3_600_000 },
+  { name: "espn", sport: "basketball", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnBasketball, liveIntervalMs: 3_000, idleIntervalMs: 12_000, quietIntervalMs: 600_000 },
+  { name: "nba_cdn", sport: "basketball", priority: PROVIDER_PRIORITY.nba_cdn, fn: fetchNbaCdnBasketball, liveIntervalMs: 2_500, idleIntervalMs: 15_000, quietIntervalMs: 600_000 },
+  { name: "thesportsdb", sport: "basketball", priority: PROVIDER_PRIORITY.thesportsdb, fn: fetchTheSportsDbBasketball, liveIntervalMs: 45_000, idleIntervalMs: 180_000, quietIntervalMs: 3_600_000 },
+  { name: "espn", sport: "mlb", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnMlbLive, liveIntervalMs: 10_000, idleIntervalMs: 60_000, quietIntervalMs: 900_000 },
+  { name: "espn", sport: "tennis", priority: PROVIDER_PRIORITY.espn, fn: fetchEspnTennisLive, liveIntervalMs: 12_000, idleIntervalMs: 90_000, quietIntervalMs: 1_200_000 },
 ];
 
 interface ProviderState {
@@ -1615,12 +1659,15 @@ async function runProvider(
     };
   }
   const t0 = Date.now();
-  const intervalMs = st.lastMatches.length > 0 ? cfg.liveIntervalMs : cfg.idleIntervalMs;
   const prev = st.lastReport;
   try {
     const matches = await fnInternal(cfg.fn);
     const attemptAt = t0;
     const doneAt = Date.now();
+    const providerKey = `${cfg.name}:${cfg.sport}`;
+    let intervalMs = cfg.quietIntervalMs;
+    if (matches.length > 0) intervalMs = cfg.liveIntervalMs;
+    else if (hasNearMatch(providerKey, doneAt)) intervalMs = cfg.idleIntervalMs;
     const hash = matchesHash(matches);
     if (hash !== st.lastHash) {
       st.lastChangeAt = doneAt;
@@ -1697,4 +1744,5 @@ async function fnInternal(fn: () => Promise<NormalizedMatch[]>): Promise<Normali
 export function resetLiveDataCache(): void {
   cache = null;
   providerStates.clear();
+  upcomingKickoffs.clear();
 }

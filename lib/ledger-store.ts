@@ -104,7 +104,24 @@ export async function recordPredictionsDetailed(db: D1Like | null, rows: NewPred
   }
   let inserted = 0;
   let limited = false;
-  const future = full.filter((p) => new Date(p.matchDate).getTime() > new Date(now).getTime());
+  const candidates = full.filter((p) => new Date(p.matchDate).getTime() > new Date(now).getTime());
+  // Look up which fingerprints already exist first: a repeated board read must not spend
+  // quota writes or an INSERT batch on rows that cannot change.
+  const existing = new Set<string>();
+  for (let i = 0; i < candidates.length; i += 40) {
+    const chunk = candidates.slice(i, i + 40);
+    try {
+      const res = await db
+        .prepare(`SELECT fingerprint FROM predictions WHERE fingerprint IN (${chunk.map(() => "?").join(", ")})`)
+        .bind(...chunk.map((p) => p.fingerprint))
+        .all();
+      for (const r of (res.results ?? []) as any[]) existing.add(String(r.fingerprint));
+    } catch {
+      // If the lookup fails, fall through to the INSERT OR IGNORE path.
+    }
+  }
+  const future = candidates.filter((p) => !existing.has(p.fingerprint));
+  if (!future.length) return { changed: 0, requested: 0, limited: false };
   for (let i = 0; i < future.length; i += 40) {
     const chunk = future.slice(i, i + 40);
     const budget = await reserveD1WritesBudget(db, chunk.length, { live: false });

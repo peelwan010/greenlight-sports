@@ -1,7 +1,8 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getBasketballBoard } from "@/lib/basketball";
 import { getFootballBoard } from "@/lib/football";
 import { getArchivedDayBoard, isDayKey, type DaySport } from "@/lib/day-archive";
+import { cachedResponse } from "@/lib/route-cache";
 import { isSportEnabled } from "@/lib/sport-settings";
 import { isAuthorized } from "@/lib/auth";
 
@@ -16,13 +17,21 @@ export async function GET(req: Request) {
   const force = url.searchParams.get("force") === "1";
   const canWrite = await isAuthorized(req);
   try {
-    if (day !== "yesterday") {
-      const jobs: Promise<unknown>[] = [];
-      if (sport !== "basketball") jobs.push(getFootballBoard({ force, days: 4 }));
-      if (sport !== "football" && (await isSportEnabled("nba"))) jobs.push(getBasketballBoard({ force, days: 4 }));
-      await Promise.allSettled(jobs);
-    }
-    const board = await getArchivedDayBoard(day, { sport, refreshResults: day === "yesterday" && canWrite });
+    const board = await cachedResponse(
+      `days:${day}:${sport}`,
+      15_000,
+      force,
+      async () => {
+        if (day !== "yesterday") {
+          const jobs: Promise<unknown>[] = [];
+          if (sport !== "basketball") jobs.push(getFootballBoard({ force, days: 4 }));
+          if (sport !== "football" && (await isSportEnabled("nba"))) jobs.push(getBasketballBoard({ force, days: 4 }));
+          await Promise.allSettled(jobs);
+        }
+        return getArchivedDayBoard(day, { sport, refreshResults: day === "yesterday" && canWrite });
+      },
+      (task) => after(task),
+    );
     return NextResponse.json(board, {
       headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=60" },
     });

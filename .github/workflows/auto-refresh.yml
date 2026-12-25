@@ -41,9 +41,23 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: pip install -r pipeline/requirements.txt
 
+      - name: Cache pipeline downloads
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: actions/cache@v4
+        with:
+          path: pipeline/.cache
+          key: pipeline-cache-${{ github.run_id }}
+          restore-keys: |
+            pipeline-cache-
+
+      - name: Check whether matches are live or near
+        id: gate
+        if: github.event_name == 'schedule'
+        run: node scripts/refresh-gate.mjs >> "$GITHUB_OUTPUT"
+
       - name: Refresh prediction data
         id: pipeline
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && steps.gate.outputs.refresh == 'true')
         run: |
           set +e
           python3 pipeline/build.py
@@ -122,6 +136,10 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Estimate D1 migration writes
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.commit.outputs.changed == 'true'
+        run: node scripts/migration-guard.mjs
+
       - name: Apply D1 migrations
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.commit.outputs.changed == 'true'
         run: npx wrangler d1 migrations apply greenlight-ledger --remote
@@ -149,7 +167,7 @@ jobs:
         run: npx wrangler pages deploy cloudflare/pages-proxy --project-name=greenlight-sports --branch=main --commit-dirty=true
 
       - name: Settle due predictions
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && steps.gate.outputs.refresh == 'true')
         env:
           API_SECRET: ${{ secrets.API_SECRET }}
         run: |

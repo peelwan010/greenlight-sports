@@ -112,7 +112,11 @@ async function readSnapshot(url: string): Promise<{ payload: any; at: string } |
 }
 
 async function writeSnapshot(url: string, payload: any, at: string): Promise<void> {
+  const body = JSON.stringify(payload);
+  const prev = fallbackSnapshots.get(url);
+  const unchanged = prev !== undefined && JSON.stringify(prev.payload) === body;
   fallbackSnapshots.set(url, { payload, at });
+  if (unchanged) return;
   const now = Date.now();
   if (now - (lastSnapshotWrite.get(url) ?? 0) < SNAPSHOT_WRITE_EVERY_MS) return;
   lastSnapshotWrite.set(url, now);
@@ -124,7 +128,7 @@ async function writeSnapshot(url: string, payload: any, at: string): Promise<voi
         `INSERT INTO feed_snapshots (url, payload, fetched_at) VALUES (?, ?, ?)
          ON CONFLICT(url) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at`,
       )
-      .bind(url, JSON.stringify(payload), at)
+      .bind(url, body, at)
       .run();
   } catch {
     // Snapshotting is best effort; the in-memory copy still covers this instance.
