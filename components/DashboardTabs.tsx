@@ -487,7 +487,7 @@ export default function DashboardTabs({
         </div>
       </div>
 
-      <div role="tablist" aria-label={`${sport} match windows`} className="mb-7 flex flex-wrap gap-2">
+      <div role="group" aria-label={`${sport} match windows`} className="mb-7 flex flex-wrap gap-2">
         {TABS.map((tab, idx) => {
           const selected = active === tab.key;
           return (
@@ -497,9 +497,8 @@ export default function DashboardTabs({
                 tabRefs.current[tab.key] = el;
               }}
               id={`${baseId}-tab-${tab.key}`}
-              role="tab"
               type="button"
-              aria-selected={selected}
+              aria-pressed={selected}
               aria-controls={`${baseId}-panel-${tab.key}`}
               tabIndex={selected ? 0 : -1}
               onClick={() => setActive(tab.key)}
