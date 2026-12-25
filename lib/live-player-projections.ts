@@ -1,5 +1,8 @@
 import { clamp } from "./math";
 import type { NormalizedMatch, PlayerBox } from "./live-data";
+import type { PlayerMarket } from "./basketball";
+import { LIVE_QUOTE_MAX_AGE_MS, playerNamesMatch, quoteAgeSec } from "./market-matching";
+import { buildBuyTarget, marketPairNoVig } from "./value-gaps";
 
 export type PropStat = "pts" | "reb" | "ast" | "pra";
 
@@ -18,10 +21,16 @@ export interface PropLine {
   line: number;
   over: number;
   under: number;
-  /** Where the line comes from: a real bookmaker closing line or the model's fair line. */
-  source?: "bookmaker" | "model";
+  /** live_book: real in-play quote; buy_target: no live line, watch these odds; skip: no clear gap. */
+  source?: "bookmaker" | "model" | "live_book" | "buy_target" | "skip";
+  decision?: "live_line" | "buy_target" | "skip";
+  buyTarget?: string | null;
+  live?: boolean;
+  quoteAgeSec?: number | null;
+  overOdds?: number | null;
+  underOdds?: number | null;
   fairLine?: number;
-  /** Probability edge vs the de-vigged/closing price (only when a priced book line exists). */
+  /** Probability edge vs the de-vigged/live price (only when a real live quote exists). */
   overEdge?: number | null;
   underEdge?: number | null;
   bookmaker?: string | null;
@@ -73,8 +82,11 @@ export interface PlayerProjectionContext {
   paceFactor: { home: number; away: number };
   storedPlayers: Record<string, any>;
   logs25?: Record<string, any>;
-  /** Real closing bookmaker lines captured before tip-off, keyed by normalized name or player id. */
+  /** Kept for CLV/back-end reference only; never shown as a live line. */
   closingLines?: ClosingLinesMap;
+  /** Player-prop markets from odds sources; only fresh isLive===true quotes are used as live lines. */
+  liveMarkets?: PlayerMarket[];
+  nowMs?: number;
 }
 
 const STAT_KEYS: PropStat[] = ["pts", "reb", "ast", "pra"];
@@ -400,26 +412,36 @@ export function projectGamePlayers(match: NormalizedMatch, ctx: PlayerProjection
     let sumPts = 0;
     let sumReb = 0;
     let sumAst = 0;
-    const overCount = { pts: 0, reb: 0, ast: 0, pra: 0 };
     const fairLines = {
       pts: halfLine(current.pts + rate.pts * remMin),
       reb: halfLine(current.reb + rate.reb * remMin),
       ast: halfLine(current.ast + rate.ast * remMin),
       pra: halfLine(current.pra + (rate.pts + rate.reb + rate.ast) * remMin),
     };
-    const bookFor = ctx.closingLines?.[String(d.id)] ?? ctx.closingLines?.[normName(d.name)] ?? {};
-    const bookLines = {
-      pts: Number.isFinite(bookFor.pts?.line) ? Number(bookFor.pts!.line) : null,
-      reb: Number.isFinite(bookFor.reb?.line) ? Number(bookFor.reb!.line) : null,
-      ast: Number.isFinite(bookFor.ast?.line) ? Number(bookFor.ast!.line) : null,
-      pra: Number.isFinite(bookFor.pra?.line) ? Number(bookFor.pra!.line) : null,
+    const nowMs = ctx.nowMs ?? Date.now();
+    const liveFor = (stat: PropStat): PlayerMarket | null => {
+      const candidates = (ctx.liveMarkets ?? []).filter((m) => {
+        if (m.isLive !== true || m.stat !== stat) return false;
+        if (!playerNamesMatch(m.playerName, d.name)) return false;
+        const age = quoteAgeSec(m.providerTimestamp ?? m.retrievedAt, nowMs);
+        return age !== null && age * 1000 <= LIVE_QUOTE_MAX_AGE_MS;
+      });
+      if (!candidates.length) return null;
+      return candidates.sort(
+        (a, b) => Math.abs(a.line - fairLines[stat]) - Math.abs(b.line - fairLines[stat]) || Math.max(b.overOdds, b.underOdds) - Math.max(a.overOdds, a.underOdds),
+      )[0];
     };
-    // Anchor to the real bookmaker closing line when we have it; otherwise show the model fair line.
-    const lines = {
-      pts: bookLines.pts ?? fairLines.pts,
-      reb: bookLines.reb ?? fairLines.reb,
-      ast: bookLines.ast ?? fairLines.ast,
-      pra: bookLines.pra ?? fairLines.pra,
+    const bookFor = {
+      pts: liveFor("pts"),
+      reb: liveFor("reb"),
+      ast: liveFor("ast"),
+      pra: liveFor("pra"),
+    };
+    const bookLines = {
+      pts: bookFor.pts?.line ?? null,
+      reb: bookFor.reb?.line ?? null,
+      ast: bookFor.ast?.line ?? null,
+      pra: bookFor.pra?.line ?? null,
     };
     const sigmaMult = { pts: 0.14, reb: 0.16, ast: 0.19 };
     for (let s = 0; s < draws; s++) {
@@ -450,10 +472,6 @@ export function projectGamePlayers(match: NormalizedMatch, ctx: PlayerProjection
       sumPts += fPts;
       sumReb += fReb;
       sumAst += fAst;
-      if (fPts > lines.pts) overCount.pts++;
-      if (fReb > lines.reb) overCount.reb++;
-      if (fAst > lines.ast) overCount.ast++;
-      if (fPra > lines.pra) overCount.pra++;
     }
     const meanPts = sumPts / draws;
     const meanReb = sumReb / draws;
@@ -463,28 +481,92 @@ export function projectGamePlayers(match: NormalizedMatch, ctx: PlayerProjection
     arrReb.sort((a, b) => a - b);
     arrAst.sort((a, b) => a - b);
     arrPra.sort((a, b) => a - b);
-    const lineFor = (stat: PropStat, anchor: number): PropLine => {
+    const arrFor = (stat: PropStat) => (stat === "pts" ? arrPts : stat === "reb" ? arrReb : stat === "ast" ? arrAst : arrPra);
+    const probAbove = (stat: PropStat, line: number): number => {
+      const arr = arrFor(stat);
+      let above = 0;
+      for (let i = 0; i < arr.length; i++) if (arr[i] > line) above++;
+      return clamp(above / draws, 0.001, 0.999);
+    };
+    const meanFor: Record<PropStat, number> = { pts: meanPts, reb: meanReb, ast: meanAst, pra: meanPra };
+    const sdFor = (stat: PropStat): number => {
+      const arr = arrFor(stat);
+      return Math.max(0.25, (quantile(arr, 0.9) - quantile(arr, 0.1)) / 2.563103);
+    };
+    const STAT_LABELS: Record<PropStat, string> = { pts: "Points", reb: "Rebounds", ast: "Assists", pra: "Pts + Reb + Ast" };
+    const lineFor = (stat: PropStat): PropLine => {
       const book = bookFor[stat];
-      const hasBook = bookLines[stat] !== null;
-      // Recompute against the anchored line when it differs from the fair line used during draws.
-      let over = clamp(overCount[stat] / draws, 0.001, 0.999);
-      if (Math.abs(anchor - fairLines[stat]) > 0.001) {
-        const arr = stat === "pts" ? arrPts : stat === "reb" ? arrReb : stat === "ast" ? arrAst : arrPra;
-        let above = 0;
-        for (let i = 0; i < arr.length; i++) if (arr[i] > anchor) above++;
-        over = clamp(above / draws, 0.001, 0.999);
+      const bookLine = bookLines[stat];
+      const fair = fairLines[stat];
+      if (book && bookLine !== null) {
+        const over = probAbove(stat, bookLine);
+        const overOdds = book.overOdds > 1 ? book.overOdds : null;
+        const underOdds = book.underOdds > 1 ? book.underOdds : null;
+        const pair = marketPairNoVig(overOdds, underOdds);
+        return {
+          line: bookLine,
+          over,
+          under: 1 - over,
+          source: "live_book",
+          decision: "live_line",
+          live: true,
+          buyTarget: null,
+          quoteAgeSec: quoteAgeSec(book.providerTimestamp ?? book.retrievedAt, nowMs),
+          overOdds,
+          underOdds,
+          fairLine: fair,
+          overEdge: overOdds ? over - (pair ? pair.over : 1 / overOdds) : null,
+          underEdge: underOdds ? 1 - over - (pair ? pair.under : 1 / underOdds) : null,
+          bookmaker: book.bookmaker ?? book.source ?? "live book",
+        };
       }
-      const overOdds = hasBook && book?.overOdds && book.overOdds > 1 ? book.overOdds : null;
-      const underOdds = hasBook && book?.underOdds && book.underOdds > 1 ? book.underOdds : null;
+      const target = buildBuyTarget({
+        stat,
+        statLabel: STAT_LABELS[stat],
+        mu: meanFor[stat],
+        sd: sdFor(stat),
+        uncertainty: 0.5 * sdFor(stat),
+        minProb: 0.58,
+        minOdds: 1.9,
+        minLineGap: 0.5,
+      });
+      if (!target.skip && (target.over || target.under)) {
+        const pick = target.over ?? target.under;
+        const line = pick!.line;
+        const over = probAbove(stat, line);
+        return {
+          line,
+          over,
+          under: 1 - over,
+          source: "buy_target",
+          decision: "buy_target",
+          live: true,
+          buyTarget: target.text,
+          quoteAgeSec: null,
+          overOdds: null,
+          underOdds: null,
+          fairLine: fair,
+          overEdge: null,
+          underEdge: null,
+          bookmaker: null,
+        };
+      }
+      const over = probAbove(stat, fair);
       return {
-        line: anchor,
+        line: fair,
         over,
         under: 1 - over,
-        source: hasBook ? "bookmaker" : "model",
-        fairLine: fairLines[stat],
-        overEdge: overOdds ? over - 1 / overOdds : null,
-        underEdge: underOdds ? 1 - over - 1 / underOdds : null,
-        bookmaker: hasBook ? book?.bookmaker ?? "closing book line" : null,
+        source: "skip",
+        decision: "skip",
+        live: true,
+        buyTarget: null,
+        quoteAgeSec: null,
+        overOdds: null,
+        underOdds: null,
+        fairLine: fair,
+        overEdge: null,
+        underEdge: null,
+        bookmaker: null,
       };
     };
     const confScore = clamp(
@@ -538,10 +620,10 @@ export function projectGamePlayers(match: NormalizedMatch, ctx: PlayerProjection
       fairLines: { ...fairLines },
       bookLines: { ...bookLines },
       lines: {
-        pts: lineFor("pts", lines.pts),
-        reb: lineFor("reb", lines.reb),
-        ast: lineFor("ast", lines.ast),
-        pra: lineFor("pra", lines.pra),
+        pts: lineFor("pts"),
+        reb: lineFor("reb"),
+        ast: lineFor("ast"),
+        pra: lineFor("pra"),
       },
       ratePrior: d.ratePrior,
       rateLive: d.rateLive,
@@ -549,8 +631,8 @@ export function projectGamePlayers(match: NormalizedMatch, ctx: PlayerProjection
         `Projected final: ${meanPts.toFixed(1)} pts / ${meanReb.toFixed(1)} reb / ${meanAst.toFixed(1)} ast (current game script, ${remMin.toFixed(1)} min left)`,
         `Realistic range (10th-90th pct): ${quantile(arrPts, 0.1)}-${quantile(arrPts, 0.9)} pts, ${quantile(arrReb, 0.1)}-${quantile(arrReb, 0.9)} reb, ${quantile(arrAst, 0.1)}-${quantile(arrAst, 0.9)} ast`,
         ...(bookLines.pts !== null || bookLines.reb !== null || bookLines.ast !== null || bookLines.pra !== null
-          ? [`Anchored to closing book line: ${(["pts", "reb", "ast", "pra"] as PropStat[]).filter((k) => bookLines[k] !== null).map((k) => `${k.toUpperCase()} ${bookLines[k]}`).join(", ")}`]
-          : ["No pregame book line captured for this player: over/under is against the model fair line, not a bookmaker price"]),
+          ? [`Anchored to live bookmaker line: ${(["pts", "reb", "ast", "pra"] as PropStat[]).filter((k) => bookLines[k] !== null).map((k) => `${k.toUpperCase()} ${bookLines[k]}`).join(", ")}`]
+          : ["No live bookmaker line: showing BUY TARGET where model-minus-uncertainty supports it, otherwise SKIP — never a 50/50 fair line"]),
         d.current.pf >= 4 ? `Foul trouble: ${d.current.pf} fouls limits remaining minutes` : `Fouls: ${d.current.pf}`,
         d.__usageBoost > 1.005 ? "Usage boosted by inactive teammates" : "Usage at normal share",
         Math.abs(d.__paceFactor - 1) > 0.02

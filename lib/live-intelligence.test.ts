@@ -325,6 +325,37 @@ describe("real ESPN box-score fixture", () => {
   });
 });
 
+describe("live player prop lines", () => {
+  const stored = {
+    "1": { id: "1", name: "Test Starter", min: 32, ppg: 20, rpg: 6, apg: 5, pos: "SF", logs26: logs(15, 32, 20, 6, 5) },
+  };
+  function buildMatch(players: PlayerBox[]): NormalizedMatch {
+    return baseMatch({ sport: "basketball", league: "nba", leagueName: "NBA", leagueShort: "NBA", period: 2, clock: "6:00", progress: 0.375, home: { key: "arsenal", name: "Home", short: "HOM", abbr: "HOM", score: 55, stats: {} }, away: { key: "chelsea", name: "Away", short: "AWY", abbr: "AWY", score: 50, stats: {} }, players });
+  }
+  const ctx = { remainingMin: 30, elapsedMin: 18, otProb: 0.05, projectedMargin: 4, paceFactor: { home: 1, away: 1 }, storedPlayers: stored };
+
+  it("uses a fresh live book line, otherwise a buy target or skip — never a 50/50 fair line", () => {
+    const match = buildMatch([player({ id: "1", name: "Test Starter", side: "home", teamAbbr: "HOM", starter: true })]);
+    const noMarkets = projectGamePlayers(match, ctx)[0];
+    for (const k of ["pts", "reb", "ast", "pra"] as const) {
+      const line = noMarkets.lines[k];
+      expect(["live_book", "buy_target", "skip"]).toContain(line.source);
+      if (line.source === "buy_target") expect(line.buyTarget).toMatch(/^Watch: (Over|Under) [\d.]+ if offered at [\d.]+ or better/);
+      if (line.source === "skip") expect(line.line).toBe(line.fairLine ?? line.line);
+      if (line.source !== "skip" && line.fairLine !== undefined) expect(Math.abs(line.line - line.fairLine)).toBeGreaterThan(0.001);
+    }
+    const nowIso = new Date().toISOString();
+    const live = projectGamePlayers(match, {
+      ...ctx,
+      liveMarkets: [{ playerId: "1", playerName: "Test Starter", matchId: "m1", stat: "pts", line: 12.5, overOdds: 1.85, underOdds: 1.95, bookmaker: "DraftKings", source: "PropLine", providerTimestamp: nowIso, retrievedAt: nowIso, isLive: true }],
+    })[0];
+    expect(live.lines.pts.source).toBe("live_book");
+    expect(live.lines.pts.line).toBe(12.5);
+    expect(live.lines.pts.bookmaker).toBe("DraftKings");
+    expect(live.lines.pts.quoteAgeSec ?? 999).toBeLessThan(60);
+  });
+});
+
 describe("provider normalization and merge", () => {
   it("normalizes team names and matches provider variants", () => {
     expect(normalizeTeamName("FC Bayern München")).toBe("bayern munchen");

@@ -351,12 +351,16 @@ function FootballCard({ m, history }: { m: LiveFootballMatch; history: { p: numb
   );
 }
 
-function PropCell({ label, proj, line, over, interval, floor, ceiling, source, fairLine }: {
+function PropCell({ label, proj, line, over, interval, floor, ceiling, source, fairLine, buyTarget, quoteAgeSec, overOdds, underOdds }: {
   label: string; proj: number; line: number; over: number; interval: [number, number];
-  floor: number; ceiling: number; source?: "bookmaker" | "model"; fairLine?: number;
+  floor: number; ceiling: number; source?: "bookmaker" | "model" | "live_book" | "buy_target" | "skip"; fairLine?: number;
+  buyTarget?: string | null; quoteAgeSec?: number | null; overOdds?: number | null; underOdds?: number | null;
 }) {
   const strong = over >= 0.65 || over <= 0.35;
-  const isBook = source === "bookmaker";
+  const isBook = source === "bookmaker" || source === "live_book";
+  const isLiveBook = source === "live_book";
+  const isBuyTarget = source === "buy_target";
+  const isSkip = source === "skip";
   return (
     <div className="rounded-[4px] border border-white/[0.07] bg-black/20 p-2">
       <div className="flex items-center justify-between text-[10px] uppercase tracking-wide text-[var(--faint)]">
@@ -367,15 +371,31 @@ function PropCell({ label, proj, line, over, interval, floor, ceiling, source, f
       <div className="mt-1 text-[10px] text-[var(--faint)]">
         Min <span className="mono text-[var(--ink)]">{floor.toFixed(0)}</span> · Max <span className="mono text-[var(--ink)]">{ceiling.toFixed(0)}</span>
       </div>
-      <div className="mt-1.5 flex items-center justify-between text-[10.5px]">
-        <span className={isBook ? "text-[var(--accent)]" : "text-[var(--muted)]"}>
-          {isBook ? "Book" : "Fair"} line {line}
+      <div className="mt-1.5 flex items-center justify-between gap-1 text-[10.5px]">
+        <span className={isLiveBook || source === "bookmaker" ? "text-[var(--accent)]" : isBuyTarget ? "text-[var(--amber)]" : "text-[var(--muted)]"}>
+          {isLiveBook
+            ? `Live line ${line}`
+            : isBuyTarget
+              ? `Watch ${line}`
+              : isSkip
+                ? "No live line · skip"
+                : `${source === "bookmaker" ? "Book" : "Fair"} line ${line}`}
           {isBook && fairLine !== undefined ? ` · fair ${fairLine}` : ""}
+          {isLiveBook && quoteAgeSec != null ? ` · ${Math.max(0, Math.round(quoteAgeSec))}s old` : ""}
         </span>
-        <span className={over >= 0.5 ? (strong ? "font-semibold text-[var(--accent)]" : "text-[var(--ink)]") : strong ? "font-semibold text-[var(--red)]" : "text-[var(--ink)]"}>
-          O {pctStr(over)} · U {pctStr(1 - over)}
-        </span>
+        {!isSkip && (
+          <span className={over >= 0.5 ? (strong ? "font-semibold text-[var(--accent)]" : "text-[var(--ink)]") : strong ? "font-semibold text-[var(--red)]" : "text-[var(--ink)]"}>
+            O {pctStr(over)} · U {pctStr(1 - over)}
+          </span>
+        )}
       </div>
+      {isBuyTarget && buyTarget && <div className="mt-1 text-[10px] leading-snug text-[var(--amber)]">{buyTarget}</div>}
+      {isLiveBook && overOdds != null && underOdds != null && (
+        <div className="mt-1 text-[10px] text-[var(--muted)]">Book odds: O {overOdds.toFixed(2)} · U {underOdds.toFixed(2)}</div>
+      )}
+      {isSkip && (
+        <div className="mt-1 text-[10px] leading-snug text-[var(--faint)]">No live book line and the model edge is inside its uncertainty — no 50/50 invented line.</div>
+      )}
     </div>
   );
 }
@@ -403,10 +423,10 @@ function PlayerRow({ pl }: { pl: PlayerProjection }) {
         </button>
       </div>
       <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-        <PropCell label="Points" proj={pl.projection.pts} line={pl.lines.pts.line} over={pl.lines.pts.over} interval={pl.interval80.pts} floor={pl.floor.pts} ceiling={pl.ceiling.pts} source={pl.lines.pts.source} fairLine={pl.lines.pts.fairLine} />
-        <PropCell label="Rebounds" proj={pl.projection.reb} line={pl.lines.reb.line} over={pl.lines.reb.over} interval={pl.interval80.reb} floor={pl.floor.reb} ceiling={pl.ceiling.reb} source={pl.lines.reb.source} fairLine={pl.lines.reb.fairLine} />
-        <PropCell label="Assists" proj={pl.projection.ast} line={pl.lines.ast.line} over={pl.lines.ast.over} interval={pl.interval80.ast} floor={pl.floor.ast} ceiling={pl.ceiling.ast} source={pl.lines.ast.source} fairLine={pl.lines.ast.fairLine} />
-        <PropCell label="Pts+Reb+Ast" proj={pl.projection.pra} line={pl.lines.pra.line} over={pl.lines.pra.over} interval={pl.interval80.pra} floor={pl.floor.pra} ceiling={pl.ceiling.pra} source={pl.lines.pra.source} fairLine={pl.lines.pra.fairLine} />
+        <PropCell label="Points" proj={pl.projection.pts} line={pl.lines.pts.line} over={pl.lines.pts.over} interval={pl.interval80.pts} floor={pl.floor.pts} ceiling={pl.ceiling.pts} source={pl.lines.pts.source} fairLine={pl.lines.pts.fairLine} buyTarget={pl.lines.pts.buyTarget} quoteAgeSec={pl.lines.pts.quoteAgeSec} overOdds={pl.lines.pts.overOdds} underOdds={pl.lines.pts.underOdds} />
+        <PropCell label="Rebounds" proj={pl.projection.reb} line={pl.lines.reb.line} over={pl.lines.reb.over} interval={pl.interval80.reb} floor={pl.floor.reb} ceiling={pl.ceiling.reb} source={pl.lines.reb.source} fairLine={pl.lines.reb.fairLine} buyTarget={pl.lines.reb.buyTarget} quoteAgeSec={pl.lines.reb.quoteAgeSec} overOdds={pl.lines.reb.overOdds} underOdds={pl.lines.reb.underOdds} />
+        <PropCell label="Assists" proj={pl.projection.ast} line={pl.lines.ast.line} over={pl.lines.ast.over} interval={pl.interval80.ast} floor={pl.floor.ast} ceiling={pl.ceiling.ast} source={pl.lines.ast.source} fairLine={pl.lines.ast.fairLine} buyTarget={pl.lines.ast.buyTarget} quoteAgeSec={pl.lines.ast.quoteAgeSec} overOdds={pl.lines.ast.overOdds} underOdds={pl.lines.ast.underOdds} />
+        <PropCell label="Pts+Reb+Ast" proj={pl.projection.pra} line={pl.lines.pra.line} over={pl.lines.pra.over} interval={pl.interval80.pra} floor={pl.floor.pra} ceiling={pl.ceiling.pra} source={pl.lines.pra.source} fairLine={pl.lines.pra.fairLine} buyTarget={pl.lines.pra.buyTarget} quoteAgeSec={pl.lines.pra.quoteAgeSec} overOdds={pl.lines.pra.overOdds} underOdds={pl.lines.pra.underOdds} />
       </div>
       {open && (
         <ul className="mt-2 space-y-1 rounded-[4px] border border-white/[0.06] bg-black/20 p-2 text-[10.5px] leading-relaxed text-[var(--muted)]">

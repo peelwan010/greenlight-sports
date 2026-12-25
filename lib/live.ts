@@ -9,6 +9,8 @@ import { getSportBoard } from "./sports";
 import type { SportsGame } from "./sports/types";
 import { projectGamePlayers, type ClosingLinesMap, type PlayerProjection } from "./live-player-projections";
 import { dateWindowAround, loadClosingLines } from "./player-closing-lines";
+import type { PlayerMarket } from "./basketball";
+import { loadMergedNbaMarkets } from "./nba-markets";
 
 export interface LiveTip {
   label: string;
@@ -325,7 +327,7 @@ function buildFootballMatch(match: NormalizedMatch, fdata: any): LiveFootballMat
   };
 }
 
-function buildBasketballGame(match: NormalizedMatch, bdata: any, closingLines?: ClosingLinesMap): LiveBasketballGame {
+function buildBasketballGame(match: NormalizedMatch, bdata: any, closingLines?: ClosingLinesMap, liveMarkets?: PlayerMarket[]): LiveBasketballGame {
   const lgData = bdata.league ?? { avgPoints: 114, homeBoost: 1.03, sigmaMargin: 11.5 };
   const ht = bdata.teams?.[match.home.abbr];
   const at = bdata.teams?.[match.away.abbr];
@@ -384,6 +386,7 @@ function buildBasketballGame(match: NormalizedMatch, bdata: any, closingLines?: 
     },
     storedPlayers: bdata.players ?? {},
     closingLines,
+    liveMarkets,
   });
 
   const labelFor = (k: "home" | "draw" | "away") =>
@@ -609,8 +612,17 @@ export async function getLiveBoard(opts: { force?: boolean } = {}): Promise<Live
       closingByDate.set(date, {});
     }
   }
+  let liveMarkets: PlayerMarket[] = [];
+  if (data.basketball.length) {
+    try {
+      const merged = await loadMergedNbaMarkets(!!opts.force);
+      liveMarkets = merged.markets.filter((m) => m.isLive === true);
+    } catch (e) {
+      console.error("load live NBA markets", e);
+    }
+  }
   const basketballGames = data.basketball
-    .map((m) => buildBasketballGame(m, bdata, closingByDate.get((m.kickoff || new Date().toISOString()).slice(0, 10))))
+    .map((m) => buildBasketballGame(m, bdata, closingByDate.get((m.kickoff || new Date().toISOString()).slice(0, 10)), liveMarkets))
     .sort((a, b) => b.progress - a.progress);
   const [mlbBoardGames, tennisBoardGames] = await Promise.all([
     preMatchGames("mlb", data.mlb.length > 0),

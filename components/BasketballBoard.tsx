@@ -533,6 +533,79 @@ export default function BasketballBoard({
                 : "The NBA feed returned no player picks for today. Hit refresh, or check back closer to tip-off."
             }
           />
+          {((board.topGaps?.length ?? 0) + (board.experimentalGaps?.length ?? 0)) > 0 && (
+            <div className="mb-7 rounded-[4px] border border-white/[0.08] bg-white/[0.02] p-4 sm:p-5">
+              <div className="mono mb-1.5 text-[11px] uppercase tracking-wider text-[var(--accent)]">Today&apos;s top gaps · ranked by edge</div>
+              <p className="mb-3 text-[12px] leading-relaxed text-[var(--muted)]">
+                Real bookmaker lines only, ranked by model % minus no-vig market %, with the age of the quote. Experimental teammate-out gaps are labelled and tracked separately — not recommended bets.
+              </p>
+              <ul className="space-y-1.5">
+                {[...(board.topGaps ?? []), ...(board.experimentalGaps ?? [])].slice(0, 25).map((g) => (
+                  <li key={g.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-[4px] border border-white/[0.06] bg-black/20 px-2.5 py-1.5 text-[11.5px]">
+                    {g.experimental && <span className="rounded-[3px] border border-[var(--amber)]/40 px-1 text-[9.5px] uppercase tracking-wide text-[var(--amber)]">Experimental</span>}
+                    <span className="font-semibold text-[var(--heading)]">{g.label}</span>
+                    <span className="text-[var(--faint)]">{g.bookmaker ?? g.source}</span>
+                    <span className="mono text-[var(--ink)]">{g.odds != null ? g.odds.toFixed(2) : "no price"}</span>
+                    <span className="mono text-[var(--muted)]">model {pct(g.modelPct)}</span>
+                    <span className="mono text-[var(--muted)]">market {g.marketPct != null ? pct(g.marketPct) : "—"}</span>
+                    <span className={`mono font-semibold ${g.edge != null && g.edge >= 0 ? "text-[var(--accent)]" : "text-[var(--red)]"}`}>
+                      edge {g.edge != null ? `${g.edge >= 0 ? "+" : ""}${(g.edge * 100).toFixed(1)}pp` : "—"}
+                    </span>
+                    <span className="mono text-[var(--faint)]">
+                      {g.quoteAgeSec != null ? `${Math.round(g.quoteAgeSec)}s old` : "quote age unknown"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {(board.buyTargets?.length ?? 0) > 0 && (
+            <details className="mb-7 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.05] px-4 py-3 sm:px-5">
+              <summary className="mono cursor-pointer list-none py-1 text-[11px] uppercase tracking-wider text-[var(--amber)]">
+                Buy targets · no real line offered ({board.buyTargets.length})
+              </summary>
+              <p className="mt-1 mb-2 text-[12px] text-[var(--muted)]">
+                Where no bookmaker line exists, these are the lines worth watching — built from the model projection minus its uncertainty (never a line next to the projection).
+              </p>
+              <ul className="space-y-1.5 border-t border-white/[0.07] pt-3">
+                {board.buyTargets.slice(0, 40).map((t) => (
+                  <li key={`${t.playerId}-${t.stat}`} className="text-[12px] leading-snug">
+                    <span className="font-semibold text-[var(--heading)]">{t.playerName}</span>
+                    <span className="text-[var(--faint)]"> · {t.statLabel} · {t.team} vs {t.opp}</span>
+                    <div className="text-[var(--amber)]">{t.text}</div>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {board.coverage && (
+            <details className="mb-7 rounded-[4px] border border-white/[0.08] bg-white/[0.02] px-4 py-3 sm:px-5">
+              <summary className="mono cursor-pointer list-none py-1 text-[11px] uppercase tracking-wider text-[var(--muted)]">
+                Odds coverage · {board.coverage.linesFound}/{board.coverage.playersProjected} players with lines · {board.coverage.matchCoverage?.withLines ?? 0}/{board.coverage.matchCoverage?.games ?? 0} games with lines
+              </summary>
+              <div className="mt-3 space-y-2 border-t border-white/[0.07] pt-3 text-[11.5px] text-[var(--muted)]">
+                {(board.coverage.sources ?? []).map((s) => (
+                  <div key={`${s.source}-${s.sport}`} className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="font-semibold text-[var(--heading)]">{s.source}</span>
+                    <span className={s.ok ? "text-[var(--accent)]" : "text-[var(--red)]"}>{s.ok ? "ok" : "failed"}</span>
+                    <span className="mono">{s.marketsFound ?? 0} markets · {s.players ?? 0} players</span>
+                    {s.error && <span className="text-[var(--red)]">{s.error}</span>}
+                  </div>
+                ))}
+                {(board.coverage.playerCoverage?.reasons ?? []).slice(0, 8).map((r, i) => (
+                  <div key={`pr-${i}`}>
+                    <span className="mono text-[var(--ink)]">{r.count}×</span> {r.reason}
+                    {r.examples?.length ? <span className="text-[var(--faint)]"> ({r.examples.join(", ")})</span> : null}
+                  </div>
+                ))}
+                {(board.coverage.matchCoverage?.reasons ?? []).slice(0, 4).map((r, i) => (
+                  <div key={`mr-${i}`}>
+                    <span className="mono text-[var(--ink)]">{r.count}×</span> {r.reason}
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
           {board.gapEdges?.filter((e) => tabMode === "all" || visibleGameIds.has(e.gameId)).length > 0 && (
             <div className="mb-7 rounded-[4px] border border-[var(--accent)]/30 bg-[var(--accent)]/[0.06] p-5">
               <div className="mono mb-1.5 text-[11px] uppercase tracking-wider text-[var(--accent)]">Teammates out · best picks when a key player sits</div>

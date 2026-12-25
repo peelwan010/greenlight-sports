@@ -47,12 +47,26 @@ export interface GapProfile {
   withoutLogs: any[][];
 }
 
-export function logStat(row: any[], stat: GapStat): number {
-  if (stat === "pts") return Number(row?.[3]) || 0;
-  if (stat === "reb") return Number(row?.[4]) || 0;
-  if (stat === "ast") return Number(row?.[5]) || 0;
-  if (stat === "tpm") return Number(row?.[6]) || 0;
-  return (Number(row?.[3]) || 0) + (Number(row?.[4]) || 0) + (Number(row?.[5]) || 0);
+export function logStat(row: any[], stat: string): number {
+  const pts = Number(row?.[3]) || 0;
+  const reb = Number(row?.[4]) || 0;
+  const ast = Number(row?.[5]) || 0;
+  const tpm = Number(row?.[6]) || 0;
+  const stl = Number(row?.[7]) || 0;
+  const blk = Number(row?.[8]) || 0;
+  const to = Number(row?.[9]) || 0;
+  if (stat === "pts") return pts;
+  if (stat === "reb") return reb;
+  if (stat === "ast") return ast;
+  if (stat === "tpm") return tpm;
+  if (stat === "stl") return stl;
+  if (stat === "blk") return blk;
+  if (stat === "to") return to;
+  if (stat === "pr") return pts + reb;
+  if (stat === "pa") return pts + ast;
+  if (stat === "ra") return reb + ast;
+  if (stat === "stlblk") return stl + blk;
+  return pts + reb + ast;
 }
 
 function logDate(row: any[]): string {

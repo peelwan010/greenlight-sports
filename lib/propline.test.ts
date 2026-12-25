@@ -225,7 +225,8 @@ describe("PropLine cache and failure handling", () => {
     const headers = fetchMock.mock.calls[0][1].headers;
     expect(headers["X-API-Key"]).toBe("test-key");
     expect(fetchMock.mock.calls[0][0]).not.toContain("test-key");
-    expect(fetchMock.mock.calls[0][0]).toContain("bookmakers=draftkings,fanduel,betmgm");
+    expect(fetchMock.mock.calls[0][0]).toContain("markets=player_points");
+    expect(fetchMock.mock.calls[0][0]).not.toContain("bookmakers=");
     expect(proplineQuota(NOW)).toMatchObject({
       day: "2026-12-22",
       used: 1,

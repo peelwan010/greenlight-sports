@@ -14,6 +14,13 @@ export const PROPLINE_MARKETS = [
   "player_assists",
   "player_threes",
   "player_points_rebounds_assists",
+  "player_points_rebounds",
+  "player_points_assists",
+  "player_rebounds_assists",
+  "player_steals",
+  "player_blocks",
+  "player_turnovers",
+  "player_steals_blocks",
 ] as const;
 export const PROPLINE_BOOKMAKERS = ["draftkings", "fanduel", "betmgm"] as const;
 
@@ -437,23 +444,34 @@ export function parseProplineOdds(payload: unknown, retrievedAt: string = new Da
   for (const event of payload as any[]) {
     const matchId = String(event?.id ?? "");
     if (!matchId) continue;
+    const isLive = event?.live === true;
     for (const book of event?.bookmakers ?? []) {
       const bookmaker = String(book?.title ?? book?.key ?? "").trim();
       if (!bookmaker) continue;
       for (const market of book?.markets ?? []) {
         const stat = MARKET_TO_STAT[String(market?.key ?? "")];
         if (!stat) continue;
-        if (market?.line_type !== "main" && market?.line_type !== "alternate") continue;
+        const lineType = String(market?.line_type ?? "").toLowerCase();
+        if (lineType && lineType !== "main" && lineType !== "alternate") continue;
         if (market?.suspended_at) continue;
         const outcomes = Array.isArray(market?.outcomes) ? market.outcomes : [];
-        const over = outcomes.find((o: any) => String(o?.name ?? "").toLowerCase() === "over");
-        const under = outcomes.find((o: any) => String(o?.name ?? "").toLowerCase() === "under");
+        const sideOf = (o: any): "over" | "under" | "" => {
+          const side = String(o?.side ?? "").toLowerCase();
+          if (side === "over") return "over";
+          if (side === "under") return "under";
+          const name = String(o?.name ?? "").trim().toLowerCase();
+          if (/^over\b/.test(name)) return "over";
+          if (/^under\b/.test(name)) return "under";
+          return "";
+        };
+        const over = outcomes.find((o: any) => sideOf(o) === "over");
+        const under = outcomes.find((o: any) => sideOf(o) === "under");
         if (!over || !under || !samePoint(over.point, under.point)) continue;
         const overOdds = parsePrice(over.price);
         const underOdds = parsePrice(under.price);
         if (overOdds === null || underOdds === null) continue;
         const playerName = String(over.description ?? under.description ?? market.description ?? "")
-          .replace(/\s+(Points|Rebounds|Assists|Threes|3-Pointers Made|Pts \+ Reb \+ Ast)$/i, "")
+          .replace(/\s+(Points|Rebounds|Assists|Threes|3-Pointers Made|Turnovers|Steals|Blocks|Pts \+ Reb \+ Ast|Pts \+ Reb|Pts \+ Ast|Reb \+ Ast|Stl \+ Blk|Points \+ Rebounds \+ Assists|Points \+ Rebounds|Points \+ Assists|Rebounds \+ Assists|Steals \+ Blocks)$/i, "")
           .trim();
         const playerId = normalizePlayerId(over.player_id ?? under.player_id);
         if (!playerName && !playerId) continue;
@@ -472,6 +490,7 @@ export function parseProplineOdds(payload: unknown, retrievedAt: string = new Da
           eventHomeTeam: String(event?.home_team ?? ""),
           eventAwayTeam: String(event?.away_team ?? ""),
           commenceTime: String(event?.commence_time ?? ""),
+          isLive,
         });
       }
     }
@@ -528,7 +547,7 @@ export async function loadProplineNbaMarkets(force = false, nowMs: number = Date
                 : "PropLine daily request guard reached",
           );
         } else {
-          const url = `${PROPLINE_BASE}/sports/basketball_nba/odds?markets=${PROPLINE_MARKETS.join(",")}&bookmakers=${PROPLINE_BOOKMAKERS.join(",")}`;
+          const url = `${PROPLINE_BASE}/sports/basketball_nba/odds?markets=${PROPLINE_MARKETS.join(",")}`;
           const res = await fetch(url, {
             headers: { Accept: "application/json", "X-API-Key": key },
             cache: "no-store",
@@ -787,7 +806,7 @@ export async function loadProplineSoccerOdds(
     }
     const quotaCheck = await reserveProplineQuota(db, nowMs, live);
     if (!quotaCheck.allowed) return hit ? { ...hit.snapshot, stale: true, error: "PropLine daily quota reached" } : { ...empty, error: "PropLine daily quota reached" };
-    const url = `${PROPLINE_BASE}/sports/${sportKey}/odds?markets=h2h,spreads,totals&bookmakers=${PROPLINE_BOOKMAKERS.join(",")}`;
+    const url = `${PROPLINE_BASE}/sports/${sportKey}/odds?markets=h2h,spreads,totals`;
     const res = await fetch(url, {
       headers: { Accept: "application/json", "X-API-Key": key },
       cache: "no-store",
@@ -834,7 +853,7 @@ export async function loadProplineSportOdds(
     }
     const quotaCheck = await reserveProplineQuota(db, nowMs, { liveActive: false, borrowLive: false });
     if (!quotaCheck.allowed) return hit ? { ...hit.snapshot, stale: true, error: "PropLine daily quota reached" } : { ...empty, error: "PropLine daily quota reached" };
-    const url = `${PROPLINE_BASE}/sports/${sportKey}/odds?markets=h2h,spreads,totals&bookmakers=${PROPLINE_BOOKMAKERS.join(",")}`;
+    const url = `${PROPLINE_BASE}/sports/${sportKey}/odds?markets=h2h,spreads,totals`;
     const res = await fetch(url, {
       headers: { Accept: "application/json", "X-API-Key": key },
       cache: "no-store",

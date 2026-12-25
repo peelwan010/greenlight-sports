@@ -459,8 +459,76 @@ function espnDecimal(raw: string | null | undefined): number | null {
   return oddsToDecimal(raw, "american");
 }
 
+function summaryAmerican(...nodes: any[]): string | null {
+  for (const node of nodes) {
+    const raw = node?.american;
+    if (raw !== null && raw !== undefined && raw !== "") return String(raw);
+  }
+  return null;
+}
+
+function summaryLine(...nodes: any[]): number | null {
+  for (const node of nodes) {
+    const raw = node?.alternateDisplayValue ?? node?.american ?? node?.line ?? node?.value;
+    const line = lineNumber(raw);
+    if (line !== null) return line;
+  }
+  return null;
+}
+
+/**
+ * ESPN's summary endpoint nests odds under homeTeamOdds/awayTeamOdds/current while the
+ * scoreboard uses moneyline/total/pointSpread. Flatten the summary shape onto the scoreboard shape.
+ */
+export function normalizeEspnOddsBook(book: any): any {
+  if (!book || typeof book !== "object") return book;
+  if (book.moneyline || book.total || book.pointSpread) return book;
+  const homeT = book.homeTeamOdds;
+  const awayT = book.awayTeamOdds;
+  const cur = book.current ?? {};
+  if (!homeT && !awayT && !cur.total) return book;
+  const curHome = cur.homeTeamOdds ?? homeT?.current;
+  const curAway = cur.awayTeamOdds ?? awayT?.current;
+  const homeMl =
+    summaryAmerican(curHome?.moneyLine, homeT?.current?.moneyLine) ??
+    (homeT?.moneyLine !== null && homeT?.moneyLine !== undefined && typeof homeT.moneyLine !== "object" ? String(homeT.moneyLine) : null);
+  const awayMl =
+    summaryAmerican(curAway?.moneyLine, awayT?.current?.moneyLine) ??
+    (awayT?.moneyLine !== null && awayT?.moneyLine !== undefined && typeof awayT.moneyLine !== "object" ? String(awayT.moneyLine) : null);
+  const drawMl = summaryAmerican(cur.drawTeamOdds?.moneyLine, book.drawTeamOdds?.current?.moneyLine, book.drawTeamOdds?.moneyLine);
+  const overMl = summaryAmerican(cur.over, cur.total?.over, book.total?.over) ?? (cur.over?.american ? String(cur.over.american) : null);
+  const underMl = summaryAmerican(cur.under, cur.total?.under, book.total?.under) ?? (cur.under?.american ? String(cur.under.american) : null);
+  const totalLine = summaryLine(cur.total, book.total, { value: book.overUnder });
+  const homeSpreadLine = summaryLine(curHome?.pointSpread, homeT?.current?.pointSpread);
+  const awaySpreadLine = summaryLine(curAway?.pointSpread, awayT?.current?.pointSpread);
+  const homeSpreadOdds =
+    summaryAmerican(curHome?.spread, curHome?.spreadOdds, homeT?.current?.spread) ??
+    (homeT?.spreadOdds !== null && homeT?.spreadOdds !== undefined ? String(homeT.spreadOdds) : null);
+  const awaySpreadOdds =
+    summaryAmerican(curAway?.spread, curAway?.spreadOdds, awayT?.current?.spread) ??
+    (awayT?.spreadOdds !== null && awayT?.spreadOdds !== undefined ? String(awayT.spreadOdds) : null);
+  return {
+    ...book,
+    provider: book.provider ?? { name: "ESPN" },
+    moneyline: {
+      home: { current: { odds: homeMl } },
+      away: { current: { odds: awayMl } },
+      draw: drawMl ? { current: { odds: drawMl } } : undefined,
+    },
+    total: {
+      over: { current: { odds: overMl, line: totalLine } },
+      under: { current: { odds: underMl, line: totalLine } },
+    },
+    pointSpread: {
+      home: { current: { odds: homeSpreadOdds, line: homeSpreadLine } },
+      away: { current: { odds: awaySpreadOdds, line: awaySpreadLine } },
+    },
+  };
+}
+
 export function parseEspnOdds(comp: any): ParsedOdds | null {
-  const list: any[] = Array.isArray(comp?.odds) ? comp.odds.filter(Boolean) : [];
+  const rawList: any[] = Array.isArray(comp?.odds) ? comp.odds.filter(Boolean) : [];
+  const list: any[] = rawList.map(normalizeEspnOddsBook);
   const o = list[0];
   if (!o) return null;
   const homeAm = currentMoneyline(o, "home");
