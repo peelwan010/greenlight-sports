@@ -102,6 +102,8 @@ export interface PropPick {
   /** Every bookmaker whose live feed quoted this exact player, stat, side and line. */
   bookmakers?: string[];
   decimalOdds?: number | null;
+  /** No-vig probability for this side from the same bookmaker's over/under pair. */
+  noVigProb?: number | null;
   source?: string;
   /** A model projection is shown as analysis (watchlist) until a verified bookmaker market exists. */
   actionable?: boolean;
@@ -514,6 +516,7 @@ export function attachPlayerMarkets(picks: PropPick[], markets: PlayerMarket[], 
       pick.bookmaker = null;
       pick.bookmakers = [];
       pick.decimalOdds = null;
+      pick.noVigProb = null;
       pick.source = "GreenLight model projection";
       pick.actionable = false;
       pick.quoteTimestamp = null;
@@ -526,6 +529,12 @@ export function attachPlayerMarkets(picks: PropPick[], markets: PlayerMarket[], 
     pick.bookmaker = best.match.bookmaker;
     pick.bookmakers = [...bookmakerSet].sort((a, b) => a.localeCompare(b));
     pick.decimalOdds = best.price;
+    const overImplied = best.match.overOdds > 1 ? 1 / best.match.overOdds : null;
+    const underImplied = best.match.underOdds > 1 ? 1 / best.match.underOdds : null;
+    const totalImplied = overImplied !== null && underImplied !== null ? overImplied + underImplied : null;
+    pick.noVigProb = totalImplied && totalImplied > 0
+      ? (pick.side === "over" ? overImplied! : underImplied!) / totalImplied
+      : null;
     pick.source = best.match.source;
     pick.actionable = true;
     pick.quoteTimestamp = best.match.providerTimestamp ?? best.match.retrievedAt ?? null;

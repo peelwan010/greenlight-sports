@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "active": {
+    "name": "statistical-baseline",
+    "version": "statistical-v1",
+    "artifact": null,
+    "activatedAt": null
+  },
+  "history": []
+}

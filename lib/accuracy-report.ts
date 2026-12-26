@@ -46,11 +46,30 @@ export interface SportAccuracyReport {
   byVerdict: Record<string, { n: number; hitRate: number | null; meanClv: number | null; closingN: number }>;
 }
 
+export interface MarketBenchmark {
+  sport: string;
+  market: string;
+  n: number;
+  decided: number;
+  modelBrier: number | null;
+  marketBrier: number | null;
+  brierDelta: number | null;
+  modelLogLoss: number | null;
+  marketLogLoss: number | null;
+  closingN: number;
+  closingModelBrier: number | null;
+  closingMarketBrier: number | null;
+  verdict: "model" | "market" | "inconclusive" | "insufficient_data";
+  note: string;
+}
+
 export interface AccuracyReport {
   generatedAt: string;
   total: number;
   overall: SportAccuracyReport;
   bySport: Record<string, SportAccuracyReport>;
+  marketBenchmark: MarketBenchmark[];
+  benchmarkNote: string | null;
 }
 
 /** Rolled-up ledger stats per sport and verdict, e.g. from `aggregateLedger`. */
@@ -188,6 +207,87 @@ function sortSports(sports: Iterable<string>): string[] {
   });
 }
 
+/** Minimum settled rows with a stored no-vig market probability before a verdict is issued. */
+export const MIN_MARKET_BENCHMARK_SAMPLE = 30;
+/** A Brier-score gap smaller than this is treated as noise, not a win. */
+export const MIN_MARKET_BRIER_EDGE = 0.005;
+
+const brier = (probs: number[], outcomes: number[]): number | null => {
+  if (!probs.length) return null;
+  return probs.reduce((sum, p, i) => sum + (p - outcomes[i]) ** 2, 0) / probs.length;
+};
+
+const logLoss = (probs: number[], outcomes: number[]): number | null => {
+  if (!probs.length) return null;
+  const eps = 1e-6;
+  return probs.reduce((sum, p, i) => {
+    const y = Math.min(1 - eps, Math.max(eps, outcomes[i]));
+    const q = Math.min(1 - eps, Math.max(eps, p));
+    return sum - (y * Math.log(q) + (1 - y) * Math.log(1 - q));
+  }, 0) / probs.length;
+};
+
+/**
+ * Honest row-level comparison against the no-vig market. Rows without a persisted
+ * no-vig probability are excluded rather than reconstructed or guessed.
+ */
+export function buildMarketBenchmark(rows: Prediction[]): MarketBenchmark[] {
+  const groups = new Map<string, Prediction[]>();
+  for (const r of rows) {
+    if (isInvalidPrediction(r)) continue;
+    if (r.settledAt === null || typeof r.outcome !== "number") continue;
+    if (typeof r.marketNoVigProb !== "number" || !Number.isFinite(r.marketNoVigProb)) continue;
+    const key = `${r.sport}\u0000${r.marketGroup}`;
+    const list = groups.get(key);
+    if (list) list.push(r);
+    else groups.set(key, [r]);
+  }
+  const out: MarketBenchmark[] = [];
+  for (const [key, list] of [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const [sport, market] = key.split("\u0000");
+    const outcomes = list.map((r) => r.outcome as number);
+    const modelProbs = list.map((r) => r.rawProb);
+    const marketProbs = list.map((r) => r.marketNoVigProb as number);
+    const closing = list.filter((r) => typeof r.closingMarketNoVigProb === "number" && Number.isFinite(r.closingMarketNoVigProb));
+    const modelBrier = brier(modelProbs, outcomes);
+    const marketBrier = brier(marketProbs, outcomes);
+    const brierDelta = modelBrier !== null && marketBrier !== null ? modelBrier - marketBrier : null;
+    const decided = outcomes.filter((o) => Math.abs(o - 0.5) > 1e-9).length;
+    let verdict: MarketBenchmark["verdict"] = "insufficient_data";
+    let note = list.length < MIN_MARKET_BENCHMARK_SAMPLE
+      ? `only ${list.length} row${list.length === 1 ? "" : "s"} with stored no-vig probability (need ${MIN_MARKET_BENCHMARK_SAMPLE})`
+      : "model and market are within the noise threshold";
+    if (list.length >= MIN_MARKET_BENCHMARK_SAMPLE && brierDelta !== null) {
+      if (brierDelta <= -MIN_MARKET_BRIER_EDGE) {
+        verdict = "model";
+        note = "model Brier score is lower than the no-vig market by a clear margin";
+      } else if (brierDelta >= MIN_MARKET_BRIER_EDGE) {
+        verdict = "market";
+        note = "no-vig market Brier score is lower than the model by a clear margin";
+      } else {
+        verdict = "inconclusive";
+      }
+    }
+    out.push({
+      sport,
+      market,
+      n: list.length,
+      decided,
+      modelBrier,
+      marketBrier,
+      brierDelta,
+      modelLogLoss: logLoss(modelProbs, outcomes),
+      marketLogLoss: logLoss(marketProbs, outcomes),
+      closingN: closing.length,
+      closingModelBrier: brier(closing.map((r) => r.rawProb), closing.map((r) => r.outcome as number)),
+      closingMarketBrier: brier(closing.map((r) => r.closingMarketNoVigProb as number), closing.map((r) => r.outcome as number)),
+      verdict,
+      note,
+    });
+  }
+  return out;
+}
+
 /** Per-sport accuracy, calibration and closing-line value from the prediction ledger. */
 export function buildAccuracyReport(rows: Prediction[], now = new Date()): AccuracyReport {
   const valid = rows.filter((r) => !isInvalidPrediction(r));
@@ -201,6 +301,8 @@ export function buildAccuracyReport(rows: Prediction[], now = new Date()): Accur
     total: valid.length,
     overall: reportFor("overall", valid),
     bySport,
+    marketBenchmark: buildMarketBenchmark(valid),
+    benchmarkNote: null,
   };
 }
 
@@ -218,5 +320,7 @@ export function buildAccuracyReportFromGroups(groups: AccuracyStatsGroup[], now 
     total,
     overall: reportForGroups("overall", groups),
     bySport,
+    marketBenchmark: [],
+    benchmarkNote: "Row-level market benchmark is attached by loadAccuracyReport.",
   };
 }

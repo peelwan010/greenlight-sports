@@ -297,6 +297,52 @@ const VOID_GRACE_MS = 6 * 60 * 60 * 1000;
  * Settle due predictions against ESPN final results. Only rows that are still
  * unsettled are touched; grading is deterministic from the final score / box score.
  */
+export async function attachPlayerClosingPrices(db: D1Like | null, rows: Prediction[]): Promise<void> {
+  const props = rows.filter((p) =>
+    p.sport === "basketball" && p.playerId && p.stat && p.side && typeof p.line === "number");
+  if (!props.length || !db) return;
+  const dates = [...new Set(props.map((p) => String(p.matchDate).slice(0, 10)))];
+  let results: any[] = [];
+  try {
+    const placeholders = dates.map(() => "?").join(",");
+    const res = await db.prepare(
+      `SELECT event_date, player_id, player_name, stat, line, over_odds, under_odds
+       FROM player_closing_lines WHERE sport = 'basketball' AND event_date IN (${placeholders})`,
+    ).bind(...dates).all();
+    results = (res.results ?? []) as any[];
+  } catch (e) {
+    console.warn("player closing lines lookup", e);
+    return;
+  }
+  const keyOf = (date: string, id: string, stat: string, line: number) => `${date}|${id}|${stat}|${Number(line).toFixed(2)}`;
+  const byId = new Map<string, any>();
+  const byName = new Map<string, any>();
+  for (const r of results) {
+    const line = Number(r.line);
+    if (!Number.isFinite(line)) continue;
+    if (r.player_id) byId.set(keyOf(String(r.event_date), String(r.player_id), String(r.stat), line), r);
+    if (r.player_name) byName.set(keyOf(String(r.event_date), normalizePlayerName(String(r.player_name)), String(r.stat), line), r);
+  }
+  for (const p of props) {
+    const date = String(p.matchDate).slice(0, 10);
+    const line = Number(p.line);
+    const name = (p.selectionLabel ?? "").replace(/^(.+?)\s+(?:over|under)\s+.*$/i, "$1").trim();
+    const closing = byId.get(keyOf(date, String(p.playerId), String(p.stat), line))
+      ?? byName.get(keyOf(date, normalizePlayerName(name), String(p.stat), line));
+    if (!closing) continue;
+    const over = Number(closing.over_odds);
+    const under = Number(closing.under_odds);
+    const sideOdds = p.side === "over" ? over : under;
+    if (!Number.isFinite(sideOdds) || sideOdds <= 1) continue;
+    p.closingOddsDecimal = sideOdds;
+    p.closingOddsImplied = 1 / sideOdds;
+    if (over > 1 && under > 1) {
+      const total = 1 / over + 1 / under;
+      p.closingMarketNoVigProb = (p.side === "over" ? 1 / over : 1 / under) / total;
+    }
+  }
+}
+
 export async function settleDuePredictions(db: D1Like | null, now = new Date()): Promise<SettleReport> {
   const cutoff = new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString();
   // Rows whose result can no longer be found are closed out so they stop sitting at the
@@ -375,6 +421,7 @@ export async function settleDuePredictions(db: D1Like | null, now = new Date()):
       p.closingOddsImplied = 1 / dec;
     }
   }
+  await attachPlayerClosingPrices(db, updated);
   // Props for players missing from the final box score (DNP, late scratch, parser gap) never
   // grade and used to sit at the head of the queue until the stale cutoff, blocking newer
   // matches. Once a final result has been available past the grace period, void them.

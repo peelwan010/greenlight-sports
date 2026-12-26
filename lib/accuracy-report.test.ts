@@ -20,7 +20,10 @@ const AGGREGATE_SCHEMA = `CREATE TABLE predictions (
   raw_prob REAL NOT NULL,
   calibrated_prob REAL,
   closing_odds_decimal REAL,
-  closing_odds_implied REAL
+  closing_odds_implied REAL,
+  market_no_vig_prob REAL,
+  closing_market_no_vig_prob REAL,
+  settled_at TEXT
 )`;
 
 function sqliteD1(rows: Prediction[]): D1Like {
@@ -28,8 +31,8 @@ function sqliteD1(rows: Prediction[]): D1Like {
   db.exec(AGGREGATE_SCHEMA);
   const insert = db.prepare(
     `INSERT INTO predictions
-      (sport, verdict, market_group, model_version, predicted_at, outcome, odds_decimal, raw_prob, calibrated_prob, closing_odds_decimal, closing_odds_implied)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (sport, verdict, market_group, model_version, predicted_at, outcome, odds_decimal, raw_prob, calibrated_prob, closing_odds_decimal, closing_odds_implied, settled_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   for (const r of rows) {
     insert.run(
@@ -44,15 +47,17 @@ function sqliteD1(rows: Prediction[]): D1Like {
       r.calibratedProb,
       r.closingOddsDecimal,
       r.closingOddsImplied,
+      r.settledAt,
     );
   }
   return {
     prepare(sql: string) {
       const stmt = db.prepare(sql);
+      let bound: any[] = [];
       const statement = {
-        bind: () => statement,
-        all: async () => ({ results: stmt.all() }),
-        first: async () => stmt.get() ?? null,
+        bind: (...args: any[]) => { bound = args; return statement; },
+        all: async () => ({ results: stmt.all(...bound) }),
+        first: async () => stmt.get(...bound) ?? null,
         run: async () => ({ success: true }),
       };
       return statement;

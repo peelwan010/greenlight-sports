@@ -61,11 +61,15 @@ function basketballBoard() {
     home: { abbr: "LAL", name: "Lakers" }, away: { abbr: "BOS", name: "Celtics" },
     markets, topPicks: [markets[0]], marketGap: null, odds: { spreadHomeLine: -3.5, totalLine: 224.5, provider: "ESPN BET" },
   };
-  const pick = (stat: string, side: "over" | "under", line: number, verdict: string, kind: string) => ({
-    key: `${stat}:${line}:${side}:${kind}`, stat, statLabel: stat.toUpperCase(), line, side, prob: 0.68, verdict, kind,
+  const pick = (stat: string, side: "over" | "under", line: number, verdict: string, kind: string, extra: Record<string, unknown> = {}) => ({
+    key: `${stat}:${line}:${side}:${kind}`, stat, statLabel: stat.toUpperCase(), line, side, prob: 0.68, verdict, kind, ...extra,
   });
-  const recommended = [pick("pts", "over", 24.5, "green", "recommended"), pick("tpm", "under", 3.5, "lean", "recommended")];
-  const allProps = [...recommended, pick("pts", "over", 27.5, "green", "milestone"), pick("reb", "over", 9.5, "neutral", "alt")];
+  const quote = { marketVerified: true, lineSource: "bookmaker", decimalOdds: 1.91, bookmaker: "DraftKings", noVigProb: 0.55 };
+  const recommended = [
+    pick("pts", "over", 24.5, "green", "recommended", quote),
+    pick("tpm", "under", 3.5, "lean", "recommended", { ...quote, decimalOdds: 2.05, bookmaker: "FanDuel", noVigProb: 0.52 }),
+  ];
+  const allProps = [...recommended, pick("pts", "over", 27.5, "green", "milestone", quote), pick("reb", "over", 9.5, "neutral", "alt")];
   const player = { id: "p1", name: "LeBron James", team: "LAL", gameId: "nba1", recommended, allProps };
   return { fetchedAt: new Date().toISOString(), ratingsThrough: "2026-12-17", games: [game], players: [player] } as any;
 }
@@ -93,7 +97,22 @@ describe("ledger recording", () => {
     const spread = rows.find((r) => r.selectionKey === "spread_home")!;
     expect(spread.line).toBe(-3.5);
     const prop = rows.find((r) => r.selectionKey === "player:p1:pts:over:24.5")!;
-    expect(prop).toMatchObject({ playerId: "p1", stat: "pts", side: "over", line: 24.5, homeTeam: "Lakers", awayTeam: "Celtics" });
+    expect(prop).toMatchObject({
+      playerId: "p1", stat: "pts", side: "over", line: 24.5, homeTeam: "Lakers", awayTeam: "Celtics",
+      oddsDecimal: 1.91, oddsProvider: "DraftKings", marketNoVigProb: 0.55,
+    });
+  });
+
+  it("never records model-only player-prop thresholds as picks", async () => {
+    const board = basketballBoard();
+    for (const pick of [...board.players[0].recommended, ...board.players[0].allProps]) {
+      delete pick.marketVerified;
+      delete pick.lineSource;
+      delete pick.decimalOdds;
+      delete pick.bookmaker;
+    }
+    const rows = await basketballLedgerRows(board, "2026-12-18T00:00:00Z");
+    expect(rows.map((r) => r.selectionKey).sort()).toEqual(["ml_home", "spread_home"]);
   });
 
   it("dedupes identical predictions and never inserts a match that already kicked off", async () => {

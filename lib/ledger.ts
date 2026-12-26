@@ -57,6 +57,10 @@ export interface NewPrediction {
   /** Closing odds, filled when the settlement source provides them. Null = unavailable (no CLV). */
   closingOddsDecimal?: number | null;
   closingOddsImplied?: number | null;
+  /** No-vig market probability for the selected side at prediction time. */
+  marketNoVigProb?: number | null;
+  /** No-vig market probability for the selected side from the closing over/under pair. */
+  closingMarketNoVigProb?: number | null;
 }
 
 export interface Prediction extends NewPrediction {
@@ -226,6 +230,8 @@ export async function sportsBoardLedgerRows(board: SportsBoard, dataGeneratedAt:
         oddsProvider: g.market?.provider ?? null,
         closingOddsDecimal: null,
         closingOddsImplied: null,
+        marketNoVigProb: null,
+        closingMarketNoVigProb: null,
       });
     }
   }
@@ -295,10 +301,21 @@ export async function footballLedgerRows(board: FootballBoard, dataGeneratedAt: 
         oddsProvider: fx.odds?.provider ?? null,
         closingOddsDecimal: null,
         closingOddsImplied: null,
+        marketNoVigProb: s.marketVerified === true ? (s.bestNoVigProb ?? null) : null,
+        closingMarketNoVigProb: null,
       });
     }
   }
   return withFingerprints(rows);
+}
+
+/** Only a fresh bookmaker quote is a recordable prop pick; model-only thresholds are analysis. */
+export function isVerifiedPropPick(pick: PropPick): boolean {
+  return pick.marketVerified === true
+    && pick.lineSource === "bookmaker"
+    && typeof pick.decimalOdds === "number"
+    && Number.isFinite(pick.decimalOdds)
+    && pick.decimalOdds > 1;
 }
 
 function propLedgerBase(
@@ -306,16 +323,15 @@ function propLedgerBase(
   pick: PropPick,
   ctx: { game: { id: string; kickoff: string; league?: string; home: { abbr: string; name?: string }; away: { abbr: string; name?: string } }; predictedAt: string; modelVersion: string; ratingsThrough: string | null; dataGeneratedAt: string | null },
 ): Omit<NewPrediction, "fingerprint"> {
-  const side = ctx.game.home.abbr === player.team ? ctx.game.home : ctx.game.away;
-  const opp = ctx.game.home.abbr === player.team ? ctx.game.away : ctx.game.home;
+  const odds = isVerifiedPropPick(pick) ? pick.decimalOdds! : null;
   return {
     predictedAt: ctx.predictedAt,
     sport: "basketball",
     league: ctx.game.league ?? "nba",
     matchId: ctx.game.id,
     matchDate: ctx.game.kickoff,
-    homeTeam: side.name ?? side.abbr,
-    awayTeam: opp.name ?? opp.abbr,
+    homeTeam: ctx.game.home.name ?? ctx.game.home.abbr,
+    awayTeam: ctx.game.away.name ?? ctx.game.away.abbr,
     marketGroup: `Player props / ${pick.statLabel}`,
     selectionKey: `player:${player.id}:${pick.stat}:${pick.side}:${pick.line}`,
     selectionLabel: `${player.name} ${pick.side} ${pick.line} ${pick.statLabel}`,
@@ -331,12 +347,14 @@ function propLedgerBase(
     ratingsThrough: ctx.ratingsThrough,
     dataGeneratedAt: ctx.dataGeneratedAt,
     boardFetchedAt: ctx.predictedAt,
-    oddsDecimal: null,
-    oddsImplied: null,
+    oddsDecimal: odds,
+    oddsImplied: odds !== null ? 1 / odds : null,
     oddsAmerican: null,
-    oddsProvider: null,
+    oddsProvider: odds !== null ? (pick.bookmaker ?? pick.source ?? null) : null,
     closingOddsDecimal: null,
     closingOddsImplied: null,
+    marketNoVigProb: odds !== null ? (pick.noVigProb ?? null) : null,
+    closingMarketNoVigProb: null,
   };
 }
 
@@ -394,6 +412,8 @@ export async function basketballLedgerRows(board: BasketballBoard, dataGenerated
         oddsProvider: g.odds?.provider ?? null,
         closingOddsDecimal: null,
         closingOddsImplied: null,
+        marketNoVigProb: s.marketVerified === true ? (s.bestNoVigProb ?? null) : null,
+        closingMarketNoVigProb: null,
       });
     }
   }
@@ -410,12 +430,13 @@ export async function basketballLedgerRows(board: BasketballBoard, dataGenerated
     };
     const picked = new Set<string>();
     for (const p of player.recommended) {
+      if (!isVerifiedPropPick(p)) continue;
       picked.add(p.key);
       rows.push(propLedgerBase(player, p, ctx));
     }
     for (const p of player.allProps) {
       if (picked.has(p.key)) continue;
-      if (!isTrackedVerdict(p.verdict)) continue;
+      if (!isTrackedVerdict(p.verdict) || !isVerifiedPropPick(p)) continue;
       rows.push(propLedgerBase(player, p, ctx));
     }
   }

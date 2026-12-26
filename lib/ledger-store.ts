@@ -31,6 +31,7 @@ const COLUMNS = [
   "market_group", "selection_key", "selection_label", "line", "player_id", "stat", "side", "verdict", "raw_prob",
   "calibrated_prob", "model_version", "rule_version", "ratings_through", "data_generated_at", "board_fetched_at",
   "odds_decimal", "odds_implied", "odds_american", "odds_provider", "closing_odds_decimal", "closing_odds_implied",
+  "market_no_vig_prob", "closing_market_no_vig_prob",
   "settled_at", "outcome", "actual_value", "settlement_detail", "settlement_source",
 ] as const;
 
@@ -42,12 +43,14 @@ function rowValues(p: Prediction): any[] {
     p.marketGroup, p.selectionKey, p.selectionLabel, p.line, p.playerId, p.stat, p.side, p.verdict, p.rawProb,
     p.calibratedProb, p.modelVersion, p.ruleVersion, p.ratingsThrough, p.dataGeneratedAt, p.boardFetchedAt,
     p.oddsDecimal, p.oddsImplied, p.oddsAmerican, p.oddsProvider, p.closingOddsDecimal ?? null, p.closingOddsImplied ?? null,
+    p.marketNoVigProb ?? null, p.closingMarketNoVigProb ?? null,
     p.settledAt, p.outcome, p.actualValue, p.settlementDetail, p.settlementSource,
   ] as any[]).map((v) => (v === undefined ? null : v));
 }
 
 const UPDATE_SQL = `UPDATE predictions SET settled_at = ?, outcome = ?, actual_value = ?, settlement_detail = ?, settlement_source = ?,
-  closing_odds_decimal = COALESCE(closing_odds_decimal, ?), closing_odds_implied = COALESCE(closing_odds_implied, ?)
+  closing_odds_decimal = COALESCE(closing_odds_decimal, ?), closing_odds_implied = COALESCE(closing_odds_implied, ?),
+  closing_market_no_vig_prob = COALESCE(closing_market_no_vig_prob, ?)
   WHERE prediction_id = ? AND settled_at IS NULL`;
 
 type MemoryStore = { rows: Map<string, Prediction> };
@@ -266,6 +269,8 @@ function fromDbRow(r: any): Prediction {
     oddsProvider: r.odds_provider ?? null,
     closingOddsDecimal: r.closing_odds_decimal ?? null,
     closingOddsImplied: r.closing_odds_implied ?? null,
+    marketNoVigProb: r.market_no_vig_prob ?? null,
+    closingMarketNoVigProb: r.closing_market_no_vig_prob ?? null,
     settledAt: r.settled_at ?? null,
     outcome: r.outcome ?? null,
     actualValue: r.actual_value ?? null,
@@ -466,6 +471,7 @@ export async function markSettledDetailed(
         ...p,
         closingOddsDecimal: cur.closingOddsDecimal ?? p.closingOddsDecimal ?? null,
         closingOddsImplied: cur.closingOddsImplied ?? p.closingOddsImplied ?? null,
+        closingMarketNoVigProb: cur.closingMarketNoVigProb ?? p.closingMarketNoVigProb ?? null,
       });
       n++;
     }
@@ -484,7 +490,7 @@ export async function markSettledDetailed(
     }
     const stmts = chunk.map((p) => db.prepare(UPDATE_SQL).bind(
       p.settledAt, p.outcome, p.actualValue, p.settlementDetail, p.settlementSource,
-      p.closingOddsDecimal ?? null, p.closingOddsImplied ?? null, p.predictionId,
+      p.closingOddsDecimal ?? null, p.closingOddsImplied ?? null, p.closingMarketNoVigProb ?? null, p.predictionId,
     ));
     const results = await db.batch(stmts);
     const changed = results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
