@@ -7,11 +7,13 @@ import type { PlayerProjection } from "@/lib/live-player-projections";
 import { formatTimeIST } from "@/lib/format";
 import { fetchBoard, isStaleBoard } from "@/lib/fetch-board";
 import { pollEspnLive } from "@/lib/live-direct";
+import type { LiveDiscovery } from "@/lib/live-discovery";
 import StaleBanner from "@/components/StaleBanner";
 import BoardPending from "./BoardPending";
 
 const LIVE_POLL_MS = 60_000;
 const DIRECT_POLL_MS = 12_000;
+const DISCOVERY_POLL_MS = 30_000;
 const LIVE_MEMO_MS = 0;
 
 type SportFilter = "all" | "football" | "basketball" | "mlb" | "tennis";
@@ -916,6 +918,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
   const [feedback, setFeedback] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [directAt, setDirectAt] = useState<string | null>(null);
   const [directError, setDirectError] = useState<string | null>(null);
+  const [discovery, setDiscovery] = useState<LiveDiscovery | null>(null);
   const inFlight = useRef(false);
   const boardRef = useRef<LiveBoard | null>(initial);
   useEffect(() => {
@@ -1040,6 +1043,28 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
     };
   }, [hasLiveMatches, appendHistory]);
 
+  // Independent of D1 and snapshots: discover today's live games straight from ESPN.
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const run = async () => {
+      if (cancelled || document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch("/api/live-discovery", { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setDiscovery((await res.json()) as LiveDiscovery);
+      } catch {
+        // keep the last successful discovery
+      }
+    };
+    void run();
+    timer = setInterval(run, DISCOVERY_POLL_MS);
+    return () => {
+      cancelled = true;
+      if (timer) clearInterval(timer);
+    };
+  }, []);
+
   const onManualRefresh = () => {
     startTransition(async () => {
       await refresh(true);
@@ -1047,6 +1072,10 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
   };
 
   const staleProviders = useMemo(() => (board?.providers ?? []).filter((p) => !p.ok || p.stale > 0), [board]);
+  const discoveredLive = useMemo(() => (discovery?.games ?? []).filter((g) => g.state === "in"), [discovery]);
+  const boardLive = board ? board.football.length + board.basketball.length + (board.mlb?.length ?? 0) + (board.tennis?.length ?? 0) : 0;
+  const liveCount = Math.max(boardLive, discoveredLive.length);
+  const discoveryFallback = boardLive === 0 && discoveredLive.length > 0;
 
   if (!board) {
     return (
@@ -1074,11 +1103,13 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
             <h1 className="text-[30px] leading-[1.05] text-[var(--heading)] sm:text-[40px]">Live matches</h1>
             <Pill tone="live">
               <span className="live-dot inline-block h-1.5 w-1.5 rounded-full bg-[var(--live)]" aria-hidden="true" />
-              {totalLive} LIVE
+              {liveCount} LIVE
             </Pill>
           </div>
           <p className="mt-1 max-w-[680px] text-[12px] leading-relaxed text-[var(--muted)]">
-            Live win chances for football, basketball, MLB and tennis, updated as the score and clock change, plus player projections that adjust while the game is being played.
+            {discoveryFallback
+              ? `${discoveredLive.length} live match${discoveredLive.length === 1 ? "" : "es"} found directly from ESPN; the saved board is stuck, so scores below refresh in the browser.`
+              : "Live win chances for football, basketball, MLB and tennis, updated as the score and clock change, plus player projections that adjust while the game is being played."}
           </p>
         </div>
         <div className="flex flex-col items-end gap-1">
@@ -1112,6 +1143,27 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
           <span className="text-[var(--amber)]">Refreshing…</span>
         ) : null}
       </div>
+
+      {discoveryFallback ? (
+        <div className="card-soft mt-3 p-3 text-[12px] leading-relaxed" role="status" data-discovery="live">
+          <p className="text-[var(--amber)]">
+            Snapshot is stuck at {staleAt ? formatTimeIST(staleAt) : "an older time"} IST — live match discovery is
+            coming straight from ESPN (checked {discovery ? formatTimeIST(discovery.checkedAt) : "—"} IST). Odds and win
+            chances stay hidden until the snapshot recovers.
+          </p>
+          <ul className="mt-2 grid gap-1 sm:grid-cols-2">
+            {discoveredLive.map((g) => (
+              <li key={`${g.sport}:${g.league}:${g.id}`} className="flex items-center justify-between gap-2 rounded-[4px] border border-[var(--border)] px-2 py-1">
+                <span className="min-w-0">
+                  <span className="text-[10px] uppercase tracking-wide text-[var(--faint)]">{g.leagueName}</span>
+                  <span className="block truncate text-[var(--ink)]">{g.away} {g.awayScore} – {g.homeScore} {g.home}</span>
+                </span>
+                <span className="mono shrink-0 text-[10.5px] text-[var(--muted)]">{g.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <div className="mt-4 flex flex-wrap items-center gap-1.5">
         {(
