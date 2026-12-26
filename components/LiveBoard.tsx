@@ -8,12 +8,13 @@ import { formatTimeIST } from "@/lib/format";
 import { fetchBoard, isStaleBoard } from "@/lib/fetch-board";
 import { pollEspnLive } from "@/lib/live-direct";
 import type { LiveDiscovery } from "@/lib/live-discovery";
+import { resolveLiveView } from "@/lib/live-view";
 import StaleBanner from "@/components/StaleBanner";
 import BoardPending from "./BoardPending";
 
 const LIVE_POLL_MS = 60_000;
 const DIRECT_POLL_MS = 12_000;
-const DISCOVERY_POLL_MS = 30_000;
+const DISCOVERY_POLL_MS = 15_000;
 const LIVE_MEMO_MS = 0;
 
 type SportFilter = "all" | "football" | "basketball" | "mlb" | "tennis";
@@ -1003,7 +1004,10 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
   }, [refresh]);
 
   const hasLiveMatches = Boolean(
-    board && (board.football.length > 0 || board.basketball.length > 0 || board.mlb.length > 0 || board.tennis.length > 0),
+    board &&
+      staleAt === null &&
+      !isStaleBoard(board) &&
+      (board.football.length > 0 || board.basketball.length > 0 || board.mlb.length > 0 || board.tennis.length > 0),
   );
 
   useEffect(() => {
@@ -1074,8 +1078,10 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
   const staleProviders = useMemo(() => (board?.providers ?? []).filter((p) => !p.ok || p.stale > 0), [board]);
   const discoveredLive = useMemo(() => (discovery?.games ?? []).filter((g) => g.state === "in"), [discovery]);
   const boardLive = board ? board.football.length + board.basketball.length + (board.mlb?.length ?? 0) + (board.tennis?.length ?? 0) : 0;
-  const liveCount = Math.max(boardLive, discoveredLive.length);
-  const discoveryFallback = boardLive === 0 && discoveredLive.length > 0;
+  const snapshotStale = staleAt !== null || (board ? isStaleBoard(board) : false);
+  const liveView = resolveLiveView({ stale: snapshotStale, boardLive, discoveryLive: discoveredLive.length });
+  const liveCount = liveView.liveCount;
+  const discoveryFallback = liveView.useDiscovery;
 
   if (!board) {
     return (
@@ -1085,11 +1091,21 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
     );
   }
 
-  const football = filter === "all" || filter === "football" ? board.football : [];
-  const basketball = filter === "all" || filter === "basketball" ? board.basketball : [];
-  const mlb = filter === "all" || filter === "mlb" ? board.mlb ?? [] : [];
-  const tennis = filter === "all" || filter === "tennis" ? board.tennis ?? [] : [];
-  const totalLive = board.football.length + board.basketball.length + (board.mlb?.length ?? 0) + (board.tennis?.length ?? 0);
+  // A stale snapshot is ignored completely: its live arrays are never shown.
+  const football = !discoveryFallback && (filter === "all" || filter === "football") ? board.football : [];
+  const basketball = !discoveryFallback && (filter === "all" || filter === "basketball") ? board.basketball : [];
+  const mlb = !discoveryFallback && (filter === "all" || filter === "mlb") ? board.mlb ?? [] : [];
+  const tennis = !discoveryFallback && (filter === "all" || filter === "tennis") ? board.tennis ?? [] : [];
+  const discoveredShown = filter === "all" ? discoveredLive : discoveredLive.filter((g) => g.sport === filter);
+  const sportCounts = discoveryFallback
+    ? {
+        football: discoveredLive.filter((g) => g.sport === "football").length,
+        basketball: discoveredLive.filter((g) => g.sport === "basketball").length,
+        mlb: discoveredLive.filter((g) => g.sport === "mlb").length,
+        tennis: discoveredLive.filter((g) => g.sport === "tennis").length,
+      }
+    : { football: board.football.length, basketball: board.basketball.length, mlb: (board.mlb ?? []).length, tennis: (board.tennis ?? []).length };
+  const totalLive = sportCounts.football + sportCounts.basketball + sportCounts.mlb + sportCounts.tennis;
   const okProviders = board.providers.filter((p) => p.ok);
 
   return (
@@ -1118,7 +1134,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
             {pending ? "Refreshing" : "Refresh now"}
           </button>
           <span className="text-[10.5px] text-[var(--faint)]">
-            IST {new Date(clockMs).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false })} · live scores every 12s · board every 60s
+            IST {new Date(clockMs).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false })} · live scores every {discoveryFallback ? "15s" : "12s · board every 60s"}
           </span>
         </div>
       </div>
@@ -1147,21 +1163,27 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
       {discoveryFallback ? (
         <div className="card-soft mt-3 p-3 text-[12px] leading-relaxed" role="status" data-discovery="live">
           <p className="text-[var(--amber)]">
-            Snapshot is stuck at {staleAt ? formatTimeIST(staleAt) : "an older time"} IST — live match discovery is
-            coming straight from ESPN (checked {discovery ? formatTimeIST(discovery.checkedAt) : "—"} IST). Odds and win
-            chances stay hidden until the snapshot recovers.
+            {snapshotStale
+              ? `Snapshot is stuck at ${staleAt ? formatTimeIST(staleAt) : board.freshness?.providerUpdatedAt ? formatTimeIST(board.freshness.providerUpdatedAt) : "an older time"} IST — its live matches are ignored and games below come straight from ESPN (checked ${discovery ? formatTimeIST(discovery.checkedAt) : "—"} IST), refreshing every 15s. Odds and win chances stay hidden until the snapshot recovers.`
+              : `No live matches in the saved board — games below come straight from ESPN (checked ${discovery ? formatTimeIST(discovery.checkedAt) : "—"} IST), refreshing every 15s.`}
           </p>
-          <ul className="mt-2 grid gap-1 sm:grid-cols-2">
-            {discoveredLive.map((g) => (
-              <li key={`${g.sport}:${g.league}:${g.id}`} className="flex items-center justify-between gap-2 rounded-[4px] border border-[var(--border)] px-2 py-1">
-                <span className="min-w-0">
-                  <span className="text-[10px] uppercase tracking-wide text-[var(--faint)]">{g.leagueName}</span>
-                  <span className="block truncate text-[var(--ink)]">{g.away} {g.awayScore} – {g.homeScore} {g.home}</span>
-                </span>
-                <span className="mono shrink-0 text-[10.5px] text-[var(--muted)]">{g.detail}</span>
-              </li>
-            ))}
-          </ul>
+          {discoveredShown.length === 0 ? (
+            <p className="mt-2 text-[var(--faint)]">
+              No {filter === "all" ? "" : filter.toUpperCase() + " "}matches live right now.
+            </p>
+          ) : (
+            <ul className="mt-2 grid gap-1 sm:grid-cols-2">
+              {discoveredShown.map((g) => (
+                <li key={`${g.sport}:${g.league}:${g.id}`} className="flex items-center justify-between gap-2 rounded-[4px] border border-[var(--border)] px-2 py-1">
+                  <span className="min-w-0">
+                    <span className="text-[10px] uppercase tracking-wide text-[var(--faint)]">{g.leagueName}</span>
+                    <span className="block truncate text-[var(--ink)]">{g.away} {g.awayScore} – {g.homeScore} {g.home}</span>
+                  </span>
+                  <span className="mono shrink-0 text-[10.5px] text-[var(--muted)]">{g.detail}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       ) : null}
 
@@ -1169,10 +1191,10 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         {(
           [
             { key: "all", label: `All (${totalLive})` },
-            { key: "football", label: `Football (${board.football.length})` },
-            { key: "basketball", label: `Basketball (${board.basketball.length})` },
-            { key: "mlb", label: `MLB (${(board.mlb ?? []).length})` },
-            { key: "tennis", label: `Tennis (${(board.tennis ?? []).length})` },
+            { key: "football", label: `Football (${sportCounts.football})` },
+            { key: "basketball", label: `Basketball (${sportCounts.basketball})` },
+            { key: "mlb", label: `MLB (${sportCounts.mlb})` },
+            { key: "tennis", label: `Tennis (${sportCounts.tennis})` },
           ] as { key: SportFilter; label: string }[]
         ).map(({ key, label }) => (
           <button
@@ -1226,7 +1248,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         )}
       </div>
 
-      {(filter === "all" || filter === "football") && (
+      {!discoveryFallback && (filter === "all" || filter === "football") && (
         <section className="mt-5" aria-label="Live football">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-[var(--gold)]">Football live</h2>
@@ -1244,7 +1266,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         </section>
       )}
 
-      {(filter === "all" || filter === "basketball") && (
+      {!discoveryFallback && (filter === "all" || filter === "basketball") && (
         <section className="mt-6" aria-label="Live basketball">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-[var(--gold)]">Basketball live</h2>
@@ -1262,7 +1284,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         </section>
       )}
 
-      {(filter === "all" || filter === "mlb") && (
+      {!discoveryFallback && (filter === "all" || filter === "mlb") && (
         <section className="mt-6" aria-label="Live MLB">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-[var(--gold)]">MLB live</h2>
@@ -1280,7 +1302,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         </section>
       )}
 
-      {(filter === "all" || filter === "tennis") && (
+      {!discoveryFallback && (filter === "all" || filter === "tennis") && (
         <section className="mt-6" aria-label="Live tennis">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-[var(--gold)]">Tennis live</h2>

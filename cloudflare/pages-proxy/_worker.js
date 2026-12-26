@@ -132,7 +132,9 @@ const worker = {
     const url = new URL(request.url);
     const force = url.searchParams.get("force") === "1";
     const page = isPageRequest(request, url.pathname);
-    const cacheable = request.method === "GET" && !url.pathname.startsWith("/_next/");
+    // Live discovery must always hit the Worker fresh (never served from proxy cache).
+    const noCache = url.pathname === "/api/live-discovery";
+    const cacheable = request.method === "GET" && !url.pathname.startsWith("/_next/") && !noCache;
     const cache = cacheable && typeof caches !== "undefined" && caches.default ? caches.default : null;
 
     // Forced refreshes target the canonical (force-less) cache key so the fresh

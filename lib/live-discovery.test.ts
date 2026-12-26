@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { discoverLiveGames } from "./live-discovery";
+import { resolveLiveView } from "./live-view";
 
 function event(id: string, state: string, homeScore: number, awayScore: number, home = "Home FC", away = "Away FC") {
   return {
@@ -77,5 +78,37 @@ describe("discoverLiveGames", () => {
     const result = await discoverLiveGames();
     expect(result.live).toBe(0);
     expect(result.errors.length).toBeGreaterThan(0);
+  });
+
+  it("ignores a stale snapshot with a finished match and shows only live discovery games", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: any) => {
+      const url = String(input);
+      if (url.includes("/basketball/nba/")) {
+        // One finished game (post) plus two live games.
+        return new Response(
+          JSON.stringify(scoreboard([
+            event("done", "post", 110, 98, "Knicks", "Heat"),
+            event("live1", "in", 55, 51, "Lakers", "Suns"),
+            event("live2", "in", 30, 28, "Celtics", "Bucks"),
+          ])),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify(scoreboard([])), { status: 200 });
+    }));
+    const discovery = await discoverLiveGames();
+    const discoveredLive = discovery.games.filter((g) => g.state === "in");
+    expect(discoveredLive.map((g) => g.id).sort()).toEqual(["live1", "live2"]);
+
+    // The stale snapshot still carries the finished match as "live" (boardLive = 1).
+    const view = resolveLiveView({ stale: true, boardLive: 1, discoveryLive: discoveredLive.length });
+    expect(view).toEqual({ useDiscovery: true, liveCount: 2 });
+  });
+
+  it("keeps board live games when the snapshot is fresh, and falls back only when it has none", () => {
+    expect(resolveLiveView({ stale: false, boardLive: 3, discoveryLive: 8 })).toEqual({ useDiscovery: false, liveCount: 3 });
+    expect(resolveLiveView({ stale: false, boardLive: 0, discoveryLive: 4 })).toEqual({ useDiscovery: true, liveCount: 4 });
+    expect(resolveLiveView({ stale: false, boardLive: 0, discoveryLive: 0 })).toEqual({ useDiscovery: false, liveCount: 0 });
+    expect(resolveLiveView({ stale: true, boardLive: 5, discoveryLive: 0 })).toEqual({ useDiscovery: true, liveCount: 0 });
   });
 });

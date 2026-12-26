@@ -265,4 +265,36 @@ describe("pages proxy caching", () => {
     expect(res.headers.get("content-type")).toContain("application/json");
     expect(await res.json()).toEqual({ error: "The daily database write limit is reached" });
   });
+
+  it("never serves cached data for /api/live-discovery, even when an old cache entry exists", async () => {
+    const cache = new MemoryCache();
+    vi.stubGlobal("caches", { default: cache });
+    let n = 0;
+    let fail = false;
+    const { env, calls } = makeEnv(() => {
+      if (fail) return new Response("origin down", { status: 500 });
+      n += 1;
+      return new Response(JSON.stringify({ live: n }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    const ctx = makeCtx();
+    const url = "https://greenlight-sports.pages.dev/api/live-discovery";
+
+    const first = await run(url, env, ctx);
+    await ctx.flush();
+    expect(first.body).toEqual({ live: 1 });
+    expect(cache.store.size).toBe(0);
+
+    const second = await run(url, env, ctx);
+    await ctx.flush();
+    expect(second.body).toEqual({ live: 2 });
+    expect(second.res.headers.get("x-gl-cache")).toBeNull();
+    expect(calls.length).toBe(2);
+
+    // A pre-existing cached copy must be ignored: no HIT and no fallback on failure.
+    await cache.put(new Request(url), new Response(JSON.stringify({ live: 99 }), { status: 200 }));
+    fail = true;
+    const failed = await run(url, env, ctx);
+    expect(failed.res.status).toBe(503);
+    expect(failed.body).not.toEqual({ live: 99 });
+  });
 });
