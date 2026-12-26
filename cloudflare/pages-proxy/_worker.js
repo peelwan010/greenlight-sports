@@ -27,14 +27,17 @@ function isPageRequest(request, pathname) {
 }
 
 function retryPage() {
+  // Reload with a growing delay (3s, 6s, 12s, 24s, 48s) and stop after five
+  // tries: an endless 3-second reload loop hides a real outage and burns
+  // the visitor's connection. The count survives reloads in localStorage.
   return new Response(
-    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="3"><title>Retrying — GreenLight Sports</title><style>body{margin:0;background:#05070a;color:#e6edf3;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;display:grid;place-items:center;min-height:100vh;text-align:center;padding:24px}a{color:#3ddc84}</style></head><body><div><p style="letter-spacing:.12em;font-size:12px;color:#8b98a5">RETRYING</p><h1 style="font-size:20px;margin:12px 0">The feed is retrying in the background</h1><p style="font-size:13px;color:#8b98a5">This page reloads automatically in a few seconds.</p><p style="font-size:13px"><a href="">Reload now</a></p></div><script>setTimeout(function(){location.reload()},3000)</script></body></html>`,
+    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Retrying — GreenLight Sports</title><style>body{margin:0;background:#05070a;color:#e6edf3;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;display:grid;place-items:center;min-height:100vh;text-align:center;padding:24px}a{color:#3ddc84}</style></head><body><div><p style="letter-spacing:.12em;font-size:12px;color:#8b98a5">RETRYING</p><h1 style="font-size:20px;margin:12px 0">GreenLight is temporarily unavailable</h1><p id="msg" style="font-size:13px;color:#8b98a5">The server is not responding right now. Retrying automatically…</p><p style="font-size:13px"><a href="">Reload now</a></p></div><script>(function(){var K="gl-retry-count",T="gl-retry-at",MAX=5;var n=0,last=0;try{n=parseInt(localStorage.getItem(K)||"0",10)||0;last=parseInt(localStorage.getItem(T)||"0",10)||0}catch(e){}var now=Date.now();if(last&&now-last>600000)n=0;var done=n>=MAX;if(done){try{localStorage.setItem(K,"0")}catch(e){}}else{var wait=Math.min(48,3*Math.pow(2,n))*1000;try{localStorage.setItem(K,String(n+1));localStorage.setItem(T,String(now))}catch(e){}setTimeout(function(){location.reload()},wait);var t=document.getElementById("msg");if(t)t.textContent="The server is not responding right now. Retrying in "+Math.round(wait/1000)+" seconds (try "+(n+1)+" of "+MAX+")…";return}var m=document.getElementById("msg");if(m)m.textContent="The server is still not responding after "+MAX+" tries. It may be down — try again later, or press Reload now."})();</script></body></html>`,
     {
       status: 503,
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
-        "retry-after": "2",
+        "retry-after": "5",
       },
     },
   );

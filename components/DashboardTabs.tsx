@@ -6,8 +6,9 @@ import type { DayFixture, DayTip } from "@/lib/day-archive";
 import type { SportDashboard } from "@/lib/dashboard-window";
 import { formatKickoff, formatTimeIST, pct } from "@/lib/format";
 import { isStrongTip } from "@/lib/tip-stats";
-import { fetchBoard } from "@/lib/fetch-board";
+import { fetchBoard, isStaleBoard } from "@/lib/fetch-board";
 import BoardPending from "./BoardPending";
+import StaleBanner from "./StaleBanner";
 import FootballBoardClient from "./FootballBoard";
 import BasketballBoard from "./BasketballBoard";
 
@@ -380,22 +381,26 @@ export default function DashboardTabs({
   const baseId = useId().replace(/:/g, "");
   const [data, setData] = useState<SportDashboard | null>(initial);
   const [active, setActive] = useState<TabKey>("today");
+  const [loadedTab, setLoadedTab] = useState<TabKey | null>(initial ? "today" : null);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState<string | null>(null);
+  const [staleAt, setStaleAt] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({ finished: null, today: null, upcoming: null });
 
   const refresh = useCallback(
-    async (force = false) => {
+    async (force: boolean, tab: TabKey) => {
       setRefreshing(true);
       setError(null);
       try {
-        const qs = new URLSearchParams({ sport });
+        const qs = new URLSearchParams({ sport, tab });
         if (force) qs.set("force", "1");
         const next = await fetchBoard<SportDashboard>(`/api/dashboard?${qs.toString()}`);
         setData(next);
+        setLoadedTab(tab);
+        setStaleAt(isStaleBoard(next) ? (next as { __staleSnapshotAt?: string }).__staleSnapshotAt ?? null : null);
         const status = next.board?.refresh?.status ?? "success";
         if (force) {
           setFeedback(
@@ -421,21 +426,21 @@ export default function DashboardTabs({
   );
 
   useEffect(() => {
-    if (initial) return;
-    const start = setTimeout(() => void refresh(false), 0);
+    if (loadedTab === active) return;
+    const start = setTimeout(() => void refresh(false, active), 0);
     return () => clearTimeout(start);
-  }, [initial, refresh]);
+  }, [active, loadedTab, refresh]);
 
   useEffect(() => {
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
-      void refresh(false);
-    }, 20_000);
+      void refresh(false, active);
+    }, 60_000);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [active, refresh]);
 
   if (!data) {
-    return <BoardPending loading={loading} error={error} onRetry={() => void refresh(false)} />;
+    return <BoardPending loading={loading} error={error} onRetry={() => void refresh(false, active)} />;
   }
 
   const counts = data.counts;
@@ -451,6 +456,11 @@ export default function DashboardTabs({
 
   return (
     <div>
+      {loadedTab === active && staleAt ? (
+        <div className="mb-4">
+          <StaleBanner snapshotAt={staleAt} />
+        </div>
+      ) : null}
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="label flex items-center gap-2.5 text-[var(--gold)]">
@@ -467,7 +477,7 @@ export default function DashboardTabs({
         <div className="flex flex-col items-start gap-1.5 sm:items-end">
           <button
             type="button"
-            onClick={() => void refresh(true)}
+            onClick={() => void refresh(true, active)}
             disabled={refreshing}
             aria-busy={refreshing}
             className="btn !px-3 !py-1.5 text-[12px]"
@@ -552,11 +562,16 @@ export default function DashboardTabs({
       )}
       <div aria-live="polite" className="sr-only">{announcement}</div>
 
+      {loadedTab !== active && (
+        <BoardPending loading={refreshing || loading} error={error} onRetry={() => void refresh(false, active)} />
+      )}
+
       <div
         id={`${baseId}-panel-${active}`}
         role="tabpanel"
         aria-labelledby={`${baseId}-tab-${active}`}
-        className="min-w-0"
+        hidden={loadedTab !== active}
+        className={loadedTab !== active ? "hidden" : "min-w-0"}
       >
         {active === "finished" && (
           <FinishedPanel sport={sport} fixtures={data.finished} now={data.now} />

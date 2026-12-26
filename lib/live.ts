@@ -58,6 +58,7 @@ export interface LiveFootballMatch {
   homeStats: Record<string, number>;
   awayStats: Record<string, number>;
   events: LiveEvent[];
+  liveInput?: { lh: number; la: number };
   meta: LiveMatchMeta;
 }
 
@@ -84,8 +85,10 @@ export interface LiveBasketballGame {
   note: string;
   prediction: BasketballLivePrediction;
   players: PlayerProjection[];
+  plays?: PlayEvent[];
   homeStats: Record<string, number>;
   awayStats: Record<string, number>;
+  liveInput?: { predHome: number; predAway: number; sigmaMargin: number };
   meta: LiveMatchMeta;
 }
 
@@ -122,6 +125,7 @@ export interface LiveMlbGame {
   plays: PlayEvent[];
   homeStats: Record<string, number>;
   awayStats: Record<string, number>;
+  liveInput?: { homeRunsPerGame: number; awayRunsPerGame: number };
   meta: LiveMatchMeta;
 }
 
@@ -150,6 +154,7 @@ export interface LiveTennisMatch {
   tips: LiveTip[];
   note: string;
   prediction: TennisLivePrediction;
+  liveInput?: { holdA: number; holdB: number; homeProb: number };
   meta: LiveMatchMeta;
 }
 
@@ -323,6 +328,7 @@ function buildFootballMatch(match: NormalizedMatch, fdata: any): LiveFootballMat
     homeStats: match.home.stats,
     awayStats: match.away.stats,
     events: match.events,
+    liveInput: { lh: priors.lh, la: priors.la },
     meta: metaFor(match),
   };
 }
@@ -423,8 +429,10 @@ function buildBasketballGame(match: NormalizedMatch, bdata: any, closingLines?: 
     note,
     prediction,
     players,
+    plays: match.plays,
     homeStats: match.home.stats,
     awayStats: match.away.stats,
+    liveInput: { predHome, predAway, sigmaMargin },
     meta: metaFor(match),
   };
 }
@@ -500,6 +508,7 @@ function buildMlbGame(match: NormalizedMatch, prior: MlbPrior | null): LiveMlbGa
     plays: match.plays,
     homeStats: match.home.stats,
     awayStats: match.away.stats,
+    liveInput: { homeRunsPerGame: homeLambda, awayRunsPerGame: awayLambda },
     meta: metaFor(match),
   };
 }
@@ -578,6 +587,7 @@ function buildTennisMatch(match: NormalizedMatch, prior: TennisPrior | null): Li
     tips,
     note,
     prediction,
+    liveInput: { holdA, holdB, homeProb: preHome },
     meta: metaFor(match),
   };
 }

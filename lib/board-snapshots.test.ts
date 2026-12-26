@@ -32,12 +32,27 @@ describe("board snapshots", () => {
     expect(await res!.text()).toBe(payload);
   });
 
-  it("returns null when the snapshot is missing, empty, or older than the cap", async () => {
+  it("returns null when the snapshot is missing or empty, whatever its age", async () => {
     expect(await serveBoardSnapshot("/api/basketball", { db: fakeDb(null) })).toBeNull();
     expect(await serveBoardSnapshot("/api/basketball", { db: fakeDb({ payload: "", fetched_at: new Date().toISOString() }) })).toBeNull();
-    const old = new Date(Date.now() - 61 * 60 * 1000).toISOString();
-    expect(await serveBoardSnapshot("/api/basketball", { db: fakeDb({ payload: "{}", fetched_at: old }) })).toBeNull();
     expect(await readBoardSnapshot("gl-board:/api/basketball", null)).toBeNull();
+  });
+
+  it("serves an old snapshot at any age with x-gl-stale: 1 (stale + failed build)", async () => {
+    const old = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    const res = await serveBoardSnapshot("/api/basketball", { db: fakeDb({ payload: '{"games":[]}', fetched_at: old }) });
+    expect(res).not.toBeNull();
+    expect(res!.status).toBe(200);
+    expect(res!.headers.get("x-gl-stale")).toBe("1");
+    expect(res!.headers.get("x-gl-snapshot-at")).toBe(old);
+    expect(await res!.text()).toBe('{"games":[]}');
+  });
+
+  it("marks a fresh snapshot as not stale", async () => {
+    const fresh = new Date().toISOString();
+    const res = await serveBoardSnapshot("/api/basketball", { db: fakeDb({ payload: "{}", fetched_at: fresh }) });
+    expect(res).not.toBeNull();
+    expect(res!.headers.get("x-gl-stale")).toBe("0");
   });
 
   it("reports snapshot age", async () => {

@@ -19,8 +19,11 @@ export default function BoardPending({
           Feed unavailable
           <span className="gold-rule rotate-180 !bg-[var(--amber)]" aria-hidden="true" />
         </div>
-        <h1 className="font-display text-[30px] font-semibold leading-tight tracking-[-0.03em] text-[var(--heading)]">This board could not be loaded</h1>
-        <p className="mx-auto mt-2 max-w-md text-[13.5px] leading-relaxed text-[var(--muted)]">{error}</p>
+        <h1 className="font-display text-[30px] font-semibold leading-tight tracking-[-0.03em] text-[var(--heading)]">This board is temporarily unavailable</h1>
+        <p className="mx-auto mt-2 max-w-md text-[13.5px] leading-relaxed text-[var(--muted)]">
+          The server did not answer this request. Saved data will be shown the moment the server responds again.
+        </p>
+        <p className="mx-auto mt-1 max-w-md text-[12px] leading-relaxed text-[var(--muted)]">{error}</p>
         <button type="button" onClick={onRetry} className="btn btn-primary mt-5">
           <RefreshCw className="h-4 w-4" aria-hidden="true" />
           Try again

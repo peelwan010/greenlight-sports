@@ -2,7 +2,7 @@ import { resolveLedgerDb, type D1Like } from "./ledger-store";
 
 /** Prefix for precomputed board responses stored in the existing feed_snapshots table. */
 export const BOARD_SNAPSHOT_PREFIX = "gl-board:";
-/** Ignore snapshots older than this so a stalled refresher falls back to a live build. */
+/** Snapshots older than this are still served, but clients hide expired live data and odds. */
 export const BOARD_SNAPSHOT_MAX_AGE_MS = 60 * 60 * 1000;
 
 /** Canonical snapshot key for an API path: drops cache-busting params and sorts the rest. */
@@ -32,31 +32,81 @@ export async function readBoardSnapshot(key: string, dbOverride?: D1Like | null)
     if (!row || typeof row.payload !== "string" || !row.payload) return null;
     const fetchedAt = String(row.fetched_at ?? "");
     const at = Date.parse(fetchedAt);
-    return { payload: row.payload, fetchedAt, ageMs: Number.isFinite(at) ? Date.now() - at : Infinity };
+    return { payload: row.payload, fetchedAt, ageMs: Number.isFinite(at) ? Math.max(0, Date.now() - at) : Infinity };
   } catch {
     return null;
   }
 }
 
-/** Pass the stored JSON through untouched: parsing and re-serialising a large board is too much CPU for the free Worker plan. */
-export function boardSnapshotResponse(snapshot: BoardSnapshot): Response {
+/**
+ * Pass the stored JSON through untouched. Parsing and re-serialising a large board
+ * exceeds the free Worker's 10 ms CPU budget, so the snapshot string is returned as
+ * the response body without touching its contents.
+ */
+export function boardSnapshotResponse(snapshot: BoardSnapshot, opts: { stale?: boolean } = {}): Response {
+  const at = Number.isFinite(Date.parse(snapshot.fetchedAt))
+    ? snapshot.fetchedAt
+    : new Date(0).toISOString();
+  const stale = opts.stale ?? (!Number.isFinite(snapshot.ageMs) || snapshot.ageMs > BOARD_SNAPSHOT_MAX_AGE_MS);
   return new Response(snapshot.payload, {
     status: 200,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "public, s-maxage=20, stale-while-revalidate=60",
-      "x-gl-snapshot-at": snapshot.fetchedAt,
+      "x-gl-snapshot-at": at,
+      "x-gl-age-ms": Number.isFinite(snapshot.ageMs) ? String(Math.round(snapshot.ageMs)) : "unknown",
+      "x-gl-stale": stale ? "1" : "0",
+      "x-gl-mode": "snapshot",
     },
   });
 }
 
+/** Static, low-CPU response when no snapshot has been built yet. Never triggers a build. */
+export function snapshotUnavailableResponse(input: string): Response {
+  return new Response(
+    JSON.stringify({
+      error: "Board snapshot is still being prepared. Try again shortly.",
+      path: new URL(input, "http://snapshot.local").pathname,
+      retryAfterSeconds: 20,
+    }),
+    {
+      status: 503,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "retry-after": "20",
+        "x-gl-mode": "snapshot",
+      },
+    },
+  );
+}
+
+/**
+ * Serve the last saved board snapshot whenever one exists, at any age. A fresh
+ * snapshot is passed through as-is; an old one is served with x-gl-stale: 1 so
+ * clients label it ("Last updated X ago") and hide expired live data and odds.
+ * Missing snapshots return 503 without ever building a board or calling a provider.
+ */
 export async function serveBoardSnapshot(
   input: string,
-  opts: { maxAgeMs?: number; db?: D1Like | null } = {},
+  opts: { maxAgeMs?: number; db?: D1Like | null; fallbacks?: string[] } = {},
 ): Promise<Response | null> {
-  const snapshot = await readBoardSnapshot(boardSnapshotKey(input), opts.db);
+  let snapshot = await readBoardSnapshot(boardSnapshotKey(input), opts.db);
+  if (!snapshot) {
+    for (const fallback of opts.fallbacks ?? []) {
+      snapshot = await readBoardSnapshot(boardSnapshotKey(fallback), opts.db);
+      if (snapshot) break;
+    }
+  }
   if (!snapshot) return null;
   const maxAge = opts.maxAgeMs ?? BOARD_SNAPSHOT_MAX_AGE_MS;
-  if (snapshot.ageMs > maxAge) return null;
-  return boardSnapshotResponse(snapshot);
+  const stale = !Number.isFinite(snapshot.ageMs) || snapshot.ageMs > maxAge;
+  return boardSnapshotResponse(snapshot, { stale });
+}
+
+export async function serveBoardSnapshotOr503(
+  input: string,
+  opts: { maxAgeMs?: number; db?: D1Like | null; fallbacks?: string[] } = {},
+): Promise<Response> {
+  return (await serveBoardSnapshot(input, opts)) ?? snapshotUnavailableResponse(input);
 }

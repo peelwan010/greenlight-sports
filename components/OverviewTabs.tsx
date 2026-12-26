@@ -11,8 +11,9 @@ import { formatKickoff, formatTimeIST, pct, plainPropReason } from "@/lib/format
 import { ProbBar, SectionHead, VerdictPill } from "@/components/ui";
 import { DECISION_LABEL, type Decision, type Opportunity } from "@/lib/decision";
 import { rankTopPicks } from "@/lib/opportunities";
-import { fetchBoard } from "@/lib/fetch-board";
+import { fetchBoard, isStaleBoard } from "@/lib/fetch-board";
 import BoardPending from "./BoardPending";
+import StaleBanner from "./StaleBanner";
 import { FinishedPanel } from "./DashboardTabs";
 import { FixtureCard } from "./FootballBoard";
 import { GameCard } from "./BasketballBoard";
@@ -378,20 +379,24 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
   const baseId = useId().replace(/:/g, "");
   const [data, setData] = useState<OverviewDashboard | null>(initial);
   const [active, setActive] = useState<TabKey>("today");
+  const [loadedTab, setLoadedTab] = useState<TabKey | null>(initial ? "today" : null);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState<string | null>(null);
+  const [staleAt, setStaleAt] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [openMatchId, setOpenMatchId] = useState<string | null>(null);
   const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({ finished: null, today: null, upcoming: null });
 
-  const refresh = useCallback(async (force = false) => {
+  const refresh = useCallback(async (force: boolean, tab: TabKey) => {
     setRefreshing(true);
     setError(null);
     try {
-      const next = await fetchBoard<OverviewDashboard>(`/api/overview${force ? "?force=1" : ""}`);
+      const next = await fetchBoard<OverviewDashboard>(`/api/overview?tab=${tab}${force ? "&force=1" : ""}`);
       setData(next);
+      setLoadedTab(tab);
+      setStaleAt(isStaleBoard(next) ? (next as { __staleSnapshotAt?: string }).__staleSnapshotAt ?? null : null);
       const status = next.refresh?.status ?? "success";
       if (force) {
         setFeedback(
@@ -415,21 +420,21 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
   }, []);
 
   useEffect(() => {
-    if (initial) return;
-    const start = setTimeout(() => void refresh(false), 0);
+    if (loadedTab === active) return;
+    const start = setTimeout(() => void refresh(false, active), 0);
     return () => clearTimeout(start);
-  }, [initial, refresh]);
+  }, [active, loadedTab, refresh]);
 
   useEffect(() => {
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
-      void refresh(false);
-    }, 20_000);
+      void refresh(false, active);
+    }, 60_000);
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [active, refresh]);
 
   if (!data) {
-    return <BoardPending loading={loading} error={error} onRetry={() => void refresh(false)} />;
+    return <BoardPending loading={loading} error={error} onRetry={() => void refresh(false, active)} />;
   }
 
   function onTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, idx: number) {
@@ -465,6 +470,11 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
 
   return (
     <div id="best-bets" className="scroll-mt-24">
+      {loadedTab === active && staleAt ? (
+        <div className="mb-4">
+          <StaleBanner snapshotAt={staleAt} />
+        </div>
+      ) : null}
       <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="label flex items-center gap-2.5 text-[var(--gold)]">
@@ -481,7 +491,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
         <div className="flex flex-col items-start gap-2 sm:items-end">
           <button
             type="button"
-            onClick={() => void refresh(true)}
+            onClick={() => void refresh(true, active)}
             disabled={refreshing}
             aria-busy={refreshing}
             className="btn !min-h-10 !px-4 !py-2 text-[12.5px]"
@@ -563,11 +573,16 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
       )}
       <div aria-live="polite" className="sr-only">{announcement}</div>
 
+      {loadedTab !== active && (
+        <BoardPending loading={refreshing || loading} error={error} onRetry={() => void refresh(false, active)} />
+      )}
+
       <div
         id={`${baseId}-panel-${active}`}
         role="tabpanel"
         aria-labelledby={`${baseId}-tab-${active}`}
-        className="min-w-0"
+        hidden={loadedTab !== active}
+        className={loadedTab !== active ? "hidden" : "min-w-0"}
       >
         {active === "finished" && (
           <FinishedPanel sport="all" fixtures={data.finished} now={data.now} />

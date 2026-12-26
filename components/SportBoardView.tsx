@@ -6,7 +6,9 @@ import { ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
 import type { LeagueKey, PickRecommendation, SportsBoard, SportsGame } from "@/lib/sports/types";
 import BoardPending from "@/components/BoardPending";
 import SportDisabled from "@/components/SportDisabled";
+import StaleBanner from "@/components/StaleBanner";
 import { SectionHead } from "@/components/ui";
+import { isStaleBoard } from "@/lib/fetch-board";
 import { splitDashboardWindow } from "@/lib/tab-window";
 
 const SPORT_COPY: Record<LeagueKey, { league: string; label: string; path: string; blurb: string }> = {
@@ -219,6 +221,7 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
   const [tab, setTab] = useState<Tab>(isWindowed ? "today" : "upcoming");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [staleAt, setStaleAt] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
   const [clock, setClock] = useState(() => Date.now());
   const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ upcoming: null, live: null, finished: null, today: null, all: null });
@@ -240,6 +243,7 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
         if (Array.isArray(json?.games)) {
           const next = json as SportsBoard;
           setBoard(next);
+          setStaleAt(isStaleBoard(next) ? (next as unknown as { __staleSnapshotAt?: string }).__staleSnapshotAt ?? null : null);
           if (force) {
             setFeedback(
               next.refresh?.status === "success"
@@ -406,6 +410,12 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
   return (
     <div>
       {header}
+
+      {staleAt ? (
+        <div className="mt-4">
+          <StaleBanner snapshotAt={staleAt} />
+        </div>
+      ) : null}
 
       {feedback ? (
         <div

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { fetchBoard } from "./fetch-board";
+import { fetchBoard, formatAge, isStaleBoard, redactStaleBoard } from "./fetch-board";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -32,6 +32,74 @@ describe("fetchBoard", () => {
     vi.stubGlobal("fetch", fetchMock);
     await expect(fetchBoard("/api/overview", [1, 1])).rejects.toThrow("overview failed");
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("annotates a stale snapshot response with __staleSnapshotAt", async () => {
+    const at = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ games: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json", "x-gl-stale": "1", "x-gl-snapshot-at": at },
+          }),
+      ),
+    );
+    const board = await fetchBoard<{ games: unknown[]; __staleSnapshotAt?: string }>("/api/basketball");
+    expect(board.__staleSnapshotAt).toBe(at);
+    expect(isStaleBoard(board)).toBe(true);
+  });
+
+  it("does not annotate a fresh snapshot response", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ games: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json", "x-gl-stale": "0", "x-gl-snapshot-at": new Date().toISOString() },
+          }),
+      ),
+    );
+    const board = await fetchBoard<{ games: unknown[] }>("/api/basketball");
+    expect(isStaleBoard(board)).toBe(false);
+  });
+
+  it("redacts picks and odds from a stale board but keeps fixtures", () => {
+    const board = {
+      games: [
+        {
+          id: "g1",
+          status: "scheduled",
+          kickoff: "2026-12-26T20:00:00Z",
+          market: { odds: [1.85], bookmakers: ["b"], moneyline: { home: 2.1 } },
+          picks: [{ pick: "home" }],
+          topMarket: { edge: 0.2 },
+          players: [{ name: "A", market: { odds: [1.9] }, picks: [{ pick: "over" }] }],
+        },
+      ],
+      picks: [{ pick: "x" }],
+      topMarket: { edge: 0.1 },
+      fixtures: [{ id: "f1" }],
+    };
+    const out = redactStaleBoard(structuredClone(board)) as typeof board;
+    expect(out.picks).toEqual([]);
+    expect(out.topMarket).toBeNull();
+    const g = out.games[0] as Record<string, unknown>;
+    expect(g.picks).toEqual([]);
+    expect(g.topMarket).toBeNull();
+    expect(g.market).toMatchObject({ odds: null, bookmakers: null, moneyline: null });
+    expect(g.players).toEqual([{ name: "A", market: { odds: null }, picks: [] }]);
+    expect(out.fixtures).toEqual([{ id: "f1" }]);
+    expect(isStaleBoard(out)).toBe(false);
+  });
+
+  it("formats snapshot ages", () => {
+    const now = Date.now();
+    expect(formatAge(new Date(now - 5 * 60_000).toISOString(), now)).toBe("5 min ago");
+    expect(formatAge(new Date(now - 90 * 60_000).toISOString(), now)).toBe("1 h 30 min ago");
+    expect(formatAge(new Date(now - 2 * 24 * 60 * 60_000).toISOString(), now)).toBe("2 d ago");
   });
 
   it("uses unique cache-busting keys for forced updates and a shared window bucket for polls", async () => {

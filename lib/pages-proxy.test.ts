@@ -164,8 +164,10 @@ describe("pages proxy caching", () => {
     expect(res.status).toBe(503);
     expect(res.headers.get("content-type")).toContain("text/html");
     const html = await res.text();
-    expect(html).toContain("The feed is retrying in the background");
+    expect(html).toContain("GreenLight is temporarily unavailable");
     expect(html).toContain("location.reload");
+    expect(html).toContain("MAX=5");
+    expect(html).toContain("Math.pow(2,n)");
     expect(calls.length).toBe(3);
   });
 

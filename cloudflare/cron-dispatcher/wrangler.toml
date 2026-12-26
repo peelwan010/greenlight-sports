@@ -1,0 +1,22 @@
+name = "greenlight-cron-dispatcher"
+main = "worker.js"
+compatibility_date = "2026-12-16"
+workers_dev = false
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[observability]
+enabled = true
+
+[vars]
+REPO = "peelwan010/greenlight-sports"
+REF = "main"
+SNAPSHOT_WORKFLOW = "snapshots.yml"
+HEALTH_WORKFLOW = "snapshot-health.yml"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "greenlight-ledger"
+database_id = "68817ad9-07b0-4b7f-87d2-421c459fa2b2"
+migrations_dir = "../../migrations"

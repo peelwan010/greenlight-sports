@@ -145,23 +145,40 @@ const load = (p) => server.ssrLoadModule(p);
 const { getOverviewWithBoards, getSportDashboard } = await load("/lib/dashboard-window.ts");
 const { getFootballBoard } = await load("/lib/football.ts");
 const { getSportBoard } = await load("/lib/sports/index.ts");
-const { slimOverview, slimFootballBoard } = await load("/lib/client-board.ts");
+const { getLiveBoard } = await load("/lib/live.ts");
+const { recordLivePredictions, snapshotsFromBoard } = await load("/lib/live-validation.ts");
+const { slimOverview, slimFootballBoard, slimBasketballBoard } = await load("/lib/client-board.ts");
 const { recordFootballBoard, recordBasketballBoard, recordSportsBoard } = await load("/lib/ledger-hook.ts");
 const { syncOverviewPicks } = await load("/lib/overview-picks.ts");
 const { boardSnapshotKey } = await load("/lib/board-snapshots.ts");
+const { sliceOverviewTab, sliceSportDashboardTab, BOARD_TABS } = await load("/lib/board-slices.ts");
 const { isSportEnabled } = await load("/lib/sport-settings.ts");
+const { decideRefresh } = await import("./refresh-gate.mjs");
+const { nextSnapshotSchedule, overdueAfterFailure, validateSnapshotCandidate } = await import("./snapshot-policy.mjs");
 
+const pending = [];
 const written = [];
-async function putSnapshot(path, payload) {
+const unchanged = [];
+let overviewPayload = null;
+let sawOverview = false;
+
+async function stageSnapshot(path, payload) {
   const key = boardSnapshotKey(path);
   const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-  await db
-    .prepare(
-      "INSERT INTO feed_snapshots (url, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(url) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at",
-    )
-    .bind(key, body, new Date().toISOString())
-    .run();
-  written.push(`${path} (${(body.length / 1024).toFixed(0)} KB)`);
+  const existing = await db
+    .prepare("SELECT payload, fetched_at FROM feed_snapshots WHERE url = ?")
+    .bind(key)
+    .first();
+  const check = validateSnapshotCandidate({ path, body, previousBody: existing?.payload ?? null });
+  if (!check.ok) throw new Error(`snapshot rejected (${check.reason}); previous snapshot kept`);
+  const at = new Date().toISOString();
+  if (check.unchanged) {
+    pending.push({ kind: "touch", key, body, at, description: `${path} (${(body.length / 1024).toFixed(0)} KB, unchanged)` });
+    unchanged.push(path);
+  } else {
+    pending.push({ kind: "replace", key, body, at, description: `${path} (${(body.length / 1024).toFixed(0)} KB)` });
+    written.push(`${path} (${(body.length / 1024).toFixed(0)} KB)`);
+  }
 }
 
 const log = (task, result) => console.log(`[snapshot] ${task}: ${result}`);
@@ -185,42 +202,116 @@ await task("overview", async () => {
   if (basketballBoard) await recordBasketballBoard(basketballBoard).catch((e) => console.error("ledger basketball", e));
   for (const board of sportsBoards) await recordSportsBoard(board).catch((e) => console.error("ledger", board.sport, e));
   await syncOverviewPicks({ overview, football: footballBoard, basketball: basketballBoard, sports: sportsBoards, now }).catch((e) => console.error("overview picks", e));
-  await putSnapshot("/api/overview", slimOverview(overview));
-  return "stored";
+  const slim = slimOverview(overview);
+  overviewPayload = slim;
+  sawOverview = true;
+  for (const tab of BOARD_TABS) {
+    await stageSnapshot(`/api/overview?tab=${tab}`, { ...sliceOverviewTab(slim, tab), ok: true });
+  }
+  return "staged";
 });
 
 await task("football dashboard", async () => {
   const dash = await getSportDashboard("football", { force: true, now });
   await recordFootballBoard(dash.board).catch((e) => console.error("ledger football", e));
-  await putSnapshot("/api/dashboard?sport=football", dash);
-  return "stored";
+  for (const tab of BOARD_TABS) {
+    await stageSnapshot(`/api/dashboard?sport=football&tab=${tab}`, { ...sliceSportDashboardTab(dash, tab), ok: true });
+  }
+  return "staged";
 });
 
 await task("basketball dashboard", async () => {
-  if (!(await isSportEnabled("nba"))) return "skipped (disabled)";
+  if (!(await isSportEnabled("nba"))) {
+    const disabled = { disabled: true, sport: "nba", league: "NBA", message: "Basketball collection is turned off in Sports settings.", ok: true };
+    await stageSnapshot("/api/basketball", disabled);
+    for (const tab of BOARD_TABS) {
+      await stageSnapshot(`/api/dashboard?sport=basketball&tab=${tab}`, disabled);
+    }
+    return "skipped (disabled)";
+  }
   const dash = await getSportDashboard("basketball", { force: true, now });
   await recordBasketballBoard(dash.board).catch((e) => console.error("ledger basketball", e));
-  await putSnapshot("/api/dashboard?sport=basketball", dash);
-  await putSnapshot("/api/basketball", dash.board);
-  return "stored";
+  for (const tab of BOARD_TABS) {
+    await stageSnapshot(`/api/dashboard?sport=basketball&tab=${tab}`, { ...sliceSportDashboardTab(dash, tab), ok: true });
+  }
+  await stageSnapshot("/api/basketball", slimBasketballBoard(dash.board));
+  return "staged";
 });
 
 await task("football board (days=3)", async () => {
   const board = await getFootballBoard({ league: "all", days: 3, force: true, now });
   await recordFootballBoard(board).catch((e) => console.error("ledger football", e));
-  await putSnapshot("/api/football?league=all&days=3", slimFootballBoard(board));
-  return "stored";
+  await stageSnapshot("/api/football?league=all&days=3", slimFootballBoard(board));
+  return "staged";
 });
 
 for (const sport of ["tennis", "mlb"]) {
   await task(`${sport} board`, async () => {
     const board = await getSportBoard(sport, { force: true, now });
     if (!board.disabled) await recordSportsBoard(board).catch((e) => console.error("ledger", sport, e));
-    await putSnapshot(`/api/sports/${sport}`, board);
-    return board.disabled ? "stored (disabled)" : "stored";
+    await stageSnapshot(`/api/sports/${sport}`, board);
+    return board.disabled ? "staged (disabled)" : "staged";
   });
 }
 
+await task("live board", async () => {
+  const board = await getLiveBoard({ force: true, now });
+  try {
+    const snapshots = snapshotsFromBoard(board);
+    if (snapshots.length) await recordLivePredictions(snapshots, db);
+  } catch (e) {
+    console.error("live validation record", e);
+  }
+  await stageSnapshot("/api/live", board);
+  return board.ok ? "staged" : "staged (degraded provider report)";
+});
+
+const completedAt = new Date();
+const schedule = failures
+  ? overdueAfterFailure(completedAt.getTime())
+  : nextSnapshotSchedule(sawOverview ? decideRefresh(overviewPayload, completedAt.getTime()) : null, completedAt.getTime());
+const metaKey = "gl-schedule:board-snapshots";
+const meta = {
+  generatedAt: completedAt.toISOString(),
+  snapshotAt: completedAt.toISOString(),
+  mode: schedule.mode,
+  intervalMs: schedule.intervalMs,
+  nextDueAt: schedule.nextDueAt,
+  overdueAt: schedule.overdueAt,
+  live: schedule.live ?? 0,
+  near: schedule.near ?? 0,
+  recent: schedule.recent ?? 0,
+  failures,
+  written: written.length,
+  unchanged: unchanged.length,
+};
+
+const batch = [];
+const replaceStmt = "INSERT INTO feed_snapshots (url, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(url) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at";
+for (const item of pending) {
+  if (item.kind === "touch") {
+    batch.push({ sql: "UPDATE feed_snapshots SET fetched_at = ? WHERE url = ?", params: [item.at, item.key] });
+  } else {
+    batch.push({ sql: replaceStmt, params: [item.key, item.body, item.at] });
+  }
+}
+batch.push({ sql: replaceStmt, params: [metaKey, JSON.stringify(meta), completedAt.toISOString()] });
+
+if (pending.length) {
+  try {
+    await db.batch(batch.map((entry) => new RestStmt(db, entry.sql, entry.params)));
+  } catch (e) {
+    failures += 1;
+    console.error("[snapshot] atomic batch failed; previous snapshots kept:", e instanceof Error ? e.message : e);
+  }
+} else {
+  failures += 1;
+  console.error("[snapshot] no usable snapshots; previous snapshots kept");
+}
+
 await server.close();
-console.log(`[snapshot] wrote ${written.length} snapshots: ${written.join(", ")}`);
-if (!written.length || failures) process.exit(1);
+console.log(
+  `[snapshot] ${written.length} replaced, ${unchanged.length} unchanged, ${failures} failures; schedule=${meta.mode} next=${meta.nextDueAt} overdue=${meta.overdueAt}`,
+);
+if (written.length) console.log(`[snapshot] replaced: ${written.join(", ")}`);
+if (!(written.length + unchanged.length) || failures) process.exit(1);

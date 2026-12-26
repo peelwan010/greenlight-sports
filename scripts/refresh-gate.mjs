@@ -12,6 +12,9 @@
 const DEFAULT_URL = process.env.REFRESH_GATE_URL || "https://greenlight-sports.pages.dev/api/overview";
 const AHEAD_MS = 2 * 60 * 60 * 1000;
 const BEHIND_MS = 3 * 60 * 60 * 1000;
+// Snapshots never grow older than this without a refresh: stale boards lose
+// picks and odds, so even a quiet day refreshes now and then.
+const MAX_QUIET_MS = 60 * 60 * 1000;
 
 function statusStateOf(item) {
   const raw = item?.statusState ?? item?.status?.state ?? item?.status ?? "";

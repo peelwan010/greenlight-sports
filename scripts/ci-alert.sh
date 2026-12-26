@@ -3,9 +3,9 @@
 # configured, and always opens (or comments on) a GitHub issue so failures are
 # visible to the repo owner without a new public page.
 set -uo pipefail
-title="GreenLight workflow failed: ${GITHUB_WORKFLOW:-workflow}"
+title="${ALERT_TITLE:-GreenLight workflow failed: ${GITHUB_WORKFLOW:-workflow}}"
 run_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}"
-body="Run: ${run_url}"
+body="${ALERT_BODY:-Run: ${run_url}}"
 if [ -n "${ALERT_WEBHOOK_URL:-}" ]; then
   payload=$(jq -n --arg text "$title ($body)" '{text: $text, content: $text}')
   curl -fsS -X POST -H 'Content-Type: application/json' -d "$payload" "$ALERT_WEBHOOK_URL" || echo "Webhook alert failed"
