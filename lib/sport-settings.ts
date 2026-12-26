@@ -1,6 +1,6 @@
 import type { D1Like } from "./ledger-store";
 import { resolveLedgerDb } from "./ledger-store";
-import { reserveD1WritesBudget } from "./d1-budget";
+import { reconcileD1WritesBudget, reserveD1WritesBudget, rowsWrittenOf } from "./d1-budget";
 
 export type SwitchableSport = "nba" | "mlb" | "tennis";
 export type SportSettingMode = "auto" | "on" | "off";
@@ -246,7 +246,8 @@ export async function saveSportSetting(
         .bind(sport, mode, new Date().toISOString())
         .run();
     try {
-      await upsert();
+      const res = await upsert();
+      await reconcileD1WritesBudget(handle, { reserved: 1, actual: rowsWrittenOf(res, 1), live: false });
     } catch (e) {
       // Older deployments may not have run migration 0010 yet; create the table once and retry.
       if (!/no such table/i.test(e instanceof Error ? e.message : String(e))) throw e;

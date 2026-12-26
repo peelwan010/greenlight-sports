@@ -1,5 +1,5 @@
 import type { D1Like } from "./ledger-store";
-import { refundD1WritesBudget, reserveD1WritesBudget } from "./d1-budget";
+import { LIVE_PREDICTION_WRITE_ESTIMATE, reconcileD1WritesBudget, reserveD1WritesBudget, rowsWrittenOf } from "./d1-budget";
 import { mlbResult, tennisResult } from "./ledger-settle";
 import type { LiveBoard } from "./live";
 
@@ -88,8 +88,10 @@ export async function recordLivePredictions(entries: LiveSnapshot[], db: D1Like 
   let inserted = 0;
   const fresh = entries.filter((e) => !recorded.has(liveSnapshotFingerprint(e)));
   if (!fresh.length) return 0;
-  const budget = await reserveD1WritesBudget(db, fresh.length, { live: true });
+  const estimated = fresh.length * LIVE_PREDICTION_WRITE_ESTIMATE;
+  const budget = await reserveD1WritesBudget(db, estimated, { live: true });
   if (!budget.allowed) return 0;
+  let actual = 0;
   for (const e of fresh) {
     const fp = liveSnapshotFingerprint(e);
     try {
@@ -98,6 +100,7 @@ export async function recordLivePredictions(entries: LiveSnapshot[], db: D1Like 
         .bind(fp, e.sport, e.matchId, e.gameDate, e.homeTeam, e.awayTeam, e.firstSeenAt, e.clock, e.homeProb, e.awayProb, e.preHomeProb, e.homeScore, e.awayScore)
         .run();
       if (res?.success !== false) {
+        actual += rowsWrittenOf(res, 1);
         recorded.add(fp);
         inserted += 1;
       }
@@ -105,7 +108,7 @@ export async function recordLivePredictions(entries: LiveSnapshot[], db: D1Like 
       // A missing table or transient D1 error must not break the live page.
     }
   }
-  await refundD1WritesBudget(db, fresh.length - inserted, { live: true });
+  await reconcileD1WritesBudget(db, { reserved: estimated, actual, live: true });
   return inserted;
 }
 

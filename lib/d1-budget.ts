@@ -1,5 +1,24 @@
-import type { D1Like } from "./ledger-store";
-import { allocateDailyBudget, catchUpRegularCap, refundDailyBudget, reserveDailyBudget, type DailyBudgetPolicy } from "./daily-budget";
+import type { D1Like, D1Result } from "./ledger-store";
+import { allocateDailyBudget, catchUpRegularCap, reconcileDailyBudget, refundDailyBudget, reserveDailyBudget, type BudgetBucket, type DailyBudgetPolicy } from "./daily-budget";
+
+/** Rows written by one statement as reported by D1; falls back to changes for older runtimes. */
+export function rowsWrittenOf(result: Partial<D1Result> | null | undefined, fallback = 0): number {
+  const meta = result?.meta as { rows_written?: unknown; changes?: unknown } | undefined;
+  const written = meta?.rows_written;
+  if (typeof written === "number" && Number.isFinite(written)) return Math.max(0, Math.floor(written));
+  const changes = meta?.changes;
+  if (typeof changes === "number" && Number.isFinite(changes)) return Math.max(0, Math.floor(changes));
+  return fallback;
+}
+
+export function rowsWrittenSum(results: Array<Partial<D1Result> | null | undefined> | null | undefined): number {
+  return (results ?? []).reduce((acc, r) => acc + rowsWrittenOf(r), 0);
+}
+
+/** Conservative D1 row-write estimate per prediction insert/update before actuals are known. */
+export const PREDICTION_WRITE_ESTIMATE = 9;
+export const OVERVIEW_PICK_WRITE_ESTIMATE = 5;
+export const LIVE_PREDICTION_WRITE_ESTIMATE = 4;
 
 /** Default matches the Cloudflare D1 free daily row-write allowance. */
 export const D1_DEFAULT_DAILY_WRITE_LIMIT = 100_000;
@@ -69,10 +88,15 @@ export interface D1BudgetReservation {
  * Reserve rows (plus one row for the budget update itself) before writing.
  * Call refundD1WritesBudget with the rows the write did not actually change.
  */
+export function d1WriteBucket(opts: { live: boolean; reserve?: boolean }): BudgetBucket {
+  if (opts.reserve) return "reserve";
+  return opts.live ? "live" : "regular";
+}
+
 export async function reserveD1WritesBudget(
   db: D1Like | null,
   rows: number,
-  opts: { live: boolean; catchUp?: boolean; nowMs?: number },
+  opts: { live: boolean; reserve?: boolean; catchUp?: boolean; nowMs?: number },
 ): Promise<D1BudgetReservation> {
   if (!db || rows <= 0) {
     const policyAllocation = allocateDailyBudget(d1DailyWriteLimit(), D1_REGULAR_SHARE, D1_DAILY_UTILIZATION);
@@ -83,13 +107,13 @@ export async function reserveD1WritesBudget(
     };
   }
   const nowMs = opts.nowMs ?? Date.now();
-  const borrowLive = !opts.live && d1LiveReserveReleased(nowMs);
+  const borrowLive = !opts.live && !opts.reserve && d1LiveReserveReleased(nowMs);
   const policy = await resolveD1WriteBudgetPolicy(db, nowMs);
   const reservation = await reserveDailyBudget(db, policy, {
-    bucket: opts.live ? "live" : "regular",
+    bucket: d1WriteBucket(opts),
     liveActive: opts.live,
     borrowLive,
-    catchUp: !opts.live && opts.catchUp === true,
+    catchUp: !opts.live && !opts.reserve && opts.catchUp === true,
     cost: Math.floor(rows) + 1,
     nowMs,
   });
@@ -115,12 +139,30 @@ export async function reserveD1WritesBudget(
 export async function refundD1WritesBudget(
   db: D1Like | null,
   rows: number,
-  opts: { live: boolean; nowMs?: number },
+  opts: { live: boolean; reserve?: boolean; nowMs?: number },
 ): Promise<void> {
   if (!db || rows <= 0) return;
   await refundDailyBudget(db, d1WriteBudgetPolicy(), {
-    bucket: opts.live ? "live" : "regular",
+    bucket: d1WriteBucket(opts),
     cost: Math.floor(rows),
+    nowMs: opts.nowMs,
+  });
+}
+
+/**
+ * Replace a conservative reservation with the real rows D1 reported writing
+ * (`meta.rows_written`). Shortfalls are refunded and overruns are charged.
+ */
+export async function reconcileD1WritesBudget(
+  db: D1Like | null,
+  opts: { reserved: number; actual: number; live: boolean; reserve?: boolean; nowMs?: number },
+): Promise<void> {
+  if (!db || (opts.reserved <= 0 && opts.actual <= 0)) return;
+  const policy = await resolveD1WriteBudgetPolicy(db, opts.nowMs ?? Date.now());
+  await reconcileDailyBudget(db, policy, {
+    bucket: d1WriteBucket(opts),
+    reserved: opts.reserved,
+    actual: opts.actual,
     nowMs: opts.nowMs,
   });
 }

@@ -1,11 +1,17 @@
 import type { NewPrediction, Prediction } from "./ledger";
-import { refundD1WritesBudget, reserveD1WritesBudget } from "./d1-budget";
+import {
+  isMaterialPredictionChange, MAX_PREDICTION_ROWS_PER_SELECTION_PER_DAY, predictionSelectionKey,
+} from "./ledger";
+import {
+  PREDICTION_WRITE_ESTIMATE, reconcileD1WritesBudget, refundD1WritesBudget, reserveD1WritesBudget,
+  rowsWrittenOf, rowsWrittenSum,
+} from "./d1-budget";
 import { invalidReasonFor } from "./prediction-flags";
 
 export interface D1Result<T = any> {
   results?: T[];
   success?: boolean;
-  meta?: { changes?: number };
+  meta?: { changes?: number; rows_written?: number; rows_read?: number };
 }
 
 export interface D1Stmt {
@@ -83,6 +89,48 @@ export interface LedgerWriteOutcome {
  * board is a no-op and a stored prediction is never overwritten. Rows for matches
  * that have already kicked off are skipped so only prospective calls are stored.
  */
+interface SelectionDayStat {
+  count: number;
+  latest: Pick<Prediction, "verdict" | "rawProb" | "predictedAt"> | null;
+}
+
+function selectionDayKey(day: string, p: Pick<NewPrediction, "sport" | "matchId" | "selectionKey" | "line" | "modelVersion" | "ruleVersion">): string {
+  return `${day}|${predictionSelectionKey(p)}`;
+}
+
+function noteSelectionDay(map: Map<string, SelectionDayStat>, p: Pick<Prediction, "sport" | "matchId" | "selectionKey" | "line" | "modelVersion" | "ruleVersion" | "verdict" | "rawProb" | "predictedAt">): void {
+  const key = selectionDayKey(String(p.predictedAt).slice(0, 10), p);
+  const cur = map.get(key) ?? { count: 0, latest: null };
+  cur.count += 1;
+  if (!cur.latest || String(p.predictedAt) >= String(cur.latest.predictedAt)) {
+    cur.latest = { verdict: p.verdict, rawProb: p.rawProb, predictedAt: p.predictedAt };
+  }
+  map.set(key, cur);
+}
+
+/**
+ * Drop rows that are not a material change (same verdict and under 3 points of
+ * probability movement) or would exceed the small per-selection daily cap.
+ */
+function filterMaterialChanges(
+  candidates: Prediction[],
+  stats: Map<string, SelectionDayStat>,
+): Prediction[] {
+  const accepted: Prediction[] = [];
+  for (const p of candidates) {
+    const day = String(p.predictedAt).slice(0, 10);
+    const key = selectionDayKey(day, p);
+    const stat = stats.get(key);
+    if (stat) {
+      if (stat.latest && !isMaterialPredictionChange(stat.latest, p)) continue;
+      if (stat.count >= MAX_PREDICTION_ROWS_PER_SELECTION_PER_DAY) continue;
+    }
+    accepted.push(p);
+    noteSelectionDay(stats, p);
+  }
+  return accepted;
+}
+
 export async function recordPredictionsDetailed(db: D1Like | null, rows: NewPrediction[]): Promise<LedgerWriteOutcome> {
   if (!rows.length) return { changed: 0, requested: 0, limited: false };
   const now = new Date().toISOString();
@@ -93,12 +141,20 @@ export async function recordPredictionsDetailed(db: D1Like | null, rows: NewPred
   }));
   if (!db) {
     const store = memory();
+    const stats = new Map<string, SelectionDayStat>();
+    for (const p of store.rows.values()) noteSelectionDay(stats, p);
     let inserted = 0;
     for (const p of full) {
       if (store.rows.has(p.fingerprint)) continue;
       // A match that has already kicked off cannot be a prospective prediction.
       if (new Date(p.matchDate).getTime() <= new Date(now).getTime()) continue;
+      const stat = stats.get(selectionDayKey(String(p.predictedAt).slice(0, 10), p));
+      if (stat) {
+        if (stat.latest && !isMaterialPredictionChange(stat.latest, p)) continue;
+        if (stat.count >= MAX_PREDICTION_ROWS_PER_SELECTION_PER_DAY) continue;
+      }
       store.rows.set(p.fingerprint, p);
+      noteSelectionDay(stats, p);
       inserted++;
     }
     return { changed: inserted, requested: full.length, limited: false };
@@ -121,11 +177,45 @@ export async function recordPredictionsDetailed(db: D1Like | null, rows: NewPred
       // If the lookup fails, fall through to the INSERT OR IGNORE path.
     }
   }
-  const future = candidates.filter((p) => !existing.has(p.fingerprint));
+  const fresh = candidates.filter((p) => !existing.has(p.fingerprint));
+  if (!fresh.length) return { changed: 0, requested: 0, limited: false };
+  // Enforce the material-change rule and per-selection daily cap against stored rows.
+  const stats = new Map<string, SelectionDayStat>();
+  const days = [...new Set(fresh.map((p) => String(p.predictedAt).slice(0, 10)))].sort();
+  const matchIds = [...new Set(fresh.map((p) => String(p.matchId)))];
+  if (days.length && matchIds.length) {
+    const startIso = `${days[0]}T00:00:00.000Z`;
+    const endIso = new Date(new Date(`${days[days.length - 1]}T00:00:00.000Z`).getTime() + 86_400_000).toISOString();
+    for (let i = 0; i < matchIds.length; i += 50) {
+      const chunk = matchIds.slice(i, i + 50);
+      try {
+        const res = await db
+          .prepare(
+            `SELECT sport, match_id, selection_key, line, model_version, rule_version, verdict, raw_prob, predicted_at
+               FROM predictions
+              WHERE predicted_at >= ? AND predicted_at < ?
+                AND match_id IN (${chunk.map(() => "?").join(", ")})`,
+          )
+          .bind(startIso, endIso, ...chunk)
+          .all();
+        for (const r of (res.results ?? []) as any[]) {
+          noteSelectionDay(stats, {
+            sport: r.sport, matchId: r.match_id, selectionKey: r.selection_key, line: r.line ?? null,
+            modelVersion: r.model_version, ruleVersion: r.rule_version, verdict: r.verdict,
+            rawProb: Number(r.raw_prob), predictedAt: r.predicted_at,
+          });
+        }
+      } catch {
+        // If the lookup fails, rely on the fingerprint + INSERT OR IGNORE dedupe.
+      }
+    }
+  }
+  const future = filterMaterialChanges(fresh, stats);
   if (!future.length) return { changed: 0, requested: 0, limited: false };
   for (let i = 0; i < future.length; i += 40) {
     const chunk = future.slice(i, i + 40);
-    const budget = await reserveD1WritesBudget(db, chunk.length, { live: false });
+    const estimated = chunk.length * PREDICTION_WRITE_ESTIMATE;
+    const budget = await reserveD1WritesBudget(db, estimated, { live: false });
     if (!budget.allowed) {
       limited = true;
       console.warn(`prediction writes paused by daily D1 budget after ${inserted} of ${future.length} rows`);
@@ -135,7 +225,7 @@ export async function recordPredictionsDetailed(db: D1Like | null, rows: NewPred
     const results = await db.batch(stmts);
     const changed = results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
     inserted += changed;
-    await refundD1WritesBudget(db, chunk.length - changed, { live: false });
+    await reconcileD1WritesBudget(db, { reserved: estimated, actual: rowsWrittenSum(results), live: false });
   }
   return { changed: inserted, requested: future.length, limited };
 }
@@ -280,16 +370,18 @@ export async function expireStalePredictionsDetailed(
   }
   const stale = await countPendingPredictions(db, beforeIso);
   if (stale <= 0) return { changed: 0, requested: 0, limited: false };
-  let budget = await reserveD1WritesBudget(db, stale, { live: false, catchUp: opts.catchUp === true });
   let targets = stale;
+  let estimated = targets * PREDICTION_WRITE_ESTIMATE;
+  let budget = await reserveD1WritesBudget(db, estimated, { live: false, reserve: true });
   if (!budget.allowed) {
     const room = budget.available;
     if (room <= 0) {
       console.warn(`stale prediction expiry paused by daily D1 budget with ${stale} rows waiting`);
       return { changed: 0, requested: stale, limited: true };
     }
-    targets = Math.min(stale, room);
-    budget = await reserveD1WritesBudget(db, targets, { live: false, catchUp: opts.catchUp === true });
+    targets = Math.min(stale, Math.max(1, Math.floor(room / PREDICTION_WRITE_ESTIMATE)));
+    estimated = targets * PREDICTION_WRITE_ESTIMATE;
+    budget = await reserveD1WritesBudget(db, estimated, { live: false, reserve: true });
     if (!budget.allowed) {
       console.warn(`stale prediction expiry paused by daily D1 budget with ${stale} rows waiting`);
       return { changed: 0, requested: stale, limited: true };
@@ -303,7 +395,7 @@ export async function expireStalePredictionsDetailed(
      )`,
   ).bind(nowIso, "expired: no result found within 3 days", beforeIso, targets).run();
   const changed = res?.meta?.changes ?? 0;
-  if (changed < targets) await refundD1WritesBudget(db, targets - changed, { live: false });
+  await reconcileD1WritesBudget(db, { reserved: estimated, actual: rowsWrittenOf(res), live: false, reserve: true });
   const limited = targets < stale;
   if (limited) console.warn(`stale prediction expiry paused by daily D1 budget after ${changed} of ${stale} rows`);
   return { changed, requested: stale, limited };
@@ -383,7 +475,8 @@ export async function markSettledDetailed(
   let limited = false;
   for (let i = 0; i < updated.length; i += 100) {
     const chunk = updated.slice(i, i + 100);
-    const budget = await reserveD1WritesBudget(db, chunk.length, { live: false, catchUp: opts.catchUp === true });
+    const estimated = chunk.length * PREDICTION_WRITE_ESTIMATE;
+    const budget = await reserveD1WritesBudget(db, estimated, { live: false, reserve: true });
     if (!budget.allowed) {
       limited = true;
       console.warn(`settlement writes paused by daily D1 budget after ${n} of ${updated.length} rows`);
@@ -396,7 +489,7 @@ export async function markSettledDetailed(
     const results = await db.batch(stmts);
     const changed = results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
     n += changed;
-    if (changed < chunk.length) await refundD1WritesBudget(db, chunk.length - changed, { live: false });
+    await reconcileD1WritesBudget(db, { reserved: estimated, actual: rowsWrittenSum(results), live: false, reserve: true });
   }
   return { changed: n, requested: updated.length, limited };
 }

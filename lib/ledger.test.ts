@@ -110,14 +110,145 @@ describe("ledger recording", () => {
     expect(stored.every((p) => p.settledAt === null && p.outcome === null)).toBe(true);
   });
 
-  it("treats a changed probability or price as a new prediction row", async () => {
+  it("treats odds moves and sub-3-point probability moves as the same prediction row, and material changes as new", async () => {
     const first = await footballLedgerRows(footballBoard(), "2026-12-18T17:24:12Z");
-    const changed = footballBoard();
-    changed.fixtures[0].markets[0] = sel("home", 0.64, "green", { odds: 1.9, implied: 0.526 });
-    changed.fixtures[0].topPicks = [changed.fixtures[0].markets[0]];
-    const second = await footballLedgerRows(changed, "2026-12-18T17:24:12Z");
-    expect(second.find((r) => r.selectionKey === "home")!.fingerprint).not.toBe(first.find((r) => r.selectionKey === "home")!.fingerprint);
+    const firstHome = first.find((r) => r.selectionKey === "home")!;
+    const tiny = footballBoard();
+    tiny.fixtures[0].markets[0] = sel("home", 0.64, "green", { odds: 2.1, implied: 0.476 });
+    tiny.fixtures[0].topPicks = [tiny.fixtures[0].markets[0]];
+    const second = await footballLedgerRows(tiny, "2026-12-18T17:27:12Z");
+    expect(second.find((r) => r.selectionKey === "home")!.fingerprint).toBe(firstHome.fingerprint);
+    const material = footballBoard();
+    material.fixtures[0].markets[0] = sel("home", 0.66, "green", { odds: 1.9, implied: 0.526 });
+    material.fixtures[0].topPicks = [material.fixtures[0].markets[0]];
+    const third = await footballLedgerRows(material, "2026-12-18T17:30:12Z");
+    expect(third.find((r) => r.selectionKey === "home")!.fingerprint).not.toBe(firstHome.fingerprint);
+    const verdict = footballBoard();
+    verdict.fixtures[0].markets[0] = sel("home", 0.62, "lean", { odds: 1.9, implied: 0.526 });
+    verdict.fixtures[0].topPicks = [verdict.fixtures[0].markets[0]];
+    const fourth = await footballLedgerRows(verdict, "2026-12-18T17:33:12Z");
+    expect(fourth.find((r) => r.selectionKey === "home")!.fingerprint).not.toBe(firstHome.fingerprint);
   });
+
+  it("rebuilding twice with tiny changes writes nothing, caps revisions, and still records a material change", async () => {
+    const db = fakePredictionDb();
+    const firstRows = await footballLedgerRows(footballBoard(), "2026-12-18T17:24:12Z");
+    expect(await recordPredictions(db, firstRows)).toBe(3);
+    expect(db.inserts).toBe(3);
+    expect(db.rowsWritten).toBe(18);
+
+    // A 1.5-point move that crosses the 3-point bucket boundary plus an odds move:
+    // the latest stored row blocks it before any INSERT batch is sent.
+    const tiny = footballBoard();
+    tiny.fixtures[0].markets[0] = sel("home", 0.605, "green", { odds: 2.15, implied: 0.465 });
+    tiny.fixtures[0].topPicks = [tiny.fixtures[0].markets[0]];
+    const tinyRows = await footballLedgerRows(tiny, "2026-12-18T17:27:12Z");
+    expect(await recordPredictions(db, tinyRows)).toBe(0);
+
+    // Replaying the same tiny board again also writes nothing.
+    const tinyRowsAgain = await footballLedgerRows(tiny, "2026-12-18T17:30:12Z");
+    expect(await recordPredictions(db, tinyRowsAgain)).toBe(0);
+    expect(db.inserts).toBe(3);
+    expect(db.batches).toBe(1);
+
+    // Material change (4 points) inserts one revision.
+    const material = footballBoard();
+    material.fixtures[0].markets[0] = sel("home", 0.66, "green", { odds: 1.9, implied: 0.526 });
+    material.fixtures[0].topPicks = [material.fixtures[0].markets[0]];
+    expect(await recordPredictions(db, await footballLedgerRows(material, "2026-12-18T17:33:12Z"))).toBe(1);
+    expect(db.inserts).toBe(4);
+    // Daily cap: original + 2 revisions per selection per day.
+    const big = footballBoard();
+    big.fixtures[0].markets[0] = sel("home", 0.72, "green", { odds: 1.8, implied: 0.556 });
+    big.fixtures[0].topPicks = [big.fixtures[0].markets[0]];
+    expect(await recordPredictions(db, await footballLedgerRows(big, "2026-12-18T17:36:12Z"))).toBe(1);
+    const bigger = footballBoard();
+    bigger.fixtures[0].markets[0] = sel("home", 0.8, "green", { odds: 1.7, implied: 0.588 });
+    bigger.fixtures[0].topPicks = [bigger.fixtures[0].markets[0]];
+    expect(await recordPredictions(db, await footballLedgerRows(bigger, "2026-12-18T17:39:12Z"))).toBe(0);
+    expect(db.inserts).toBe(5);
+  });
+
+  function fakePredictionDb() {
+    type Stored = Record<string, any>;
+    const stored: Stored[] = [];
+    const state = {
+      inserts: 0,
+      batches: 0,
+      rowsWritten: 0,
+      quota: { used: 0 },
+    };
+    const toStored = (args: any[]): Stored => ({
+      prediction_id: args[0], fingerprint: args[1], predicted_at: args[2], sport: args[3], league: args[4],
+      match_id: args[5], match_date: args[6], home_team: args[7], away_team: args[8], market_group: args[9],
+      selection_key: args[10], selection_label: args[11], line: args[12] ?? null, player_id: args[13] ?? null,
+      stat: args[14] ?? null, side: args[15] ?? null, verdict: args[16], raw_prob: args[17],
+      model_version: args[19], rule_version: args[20],
+    });
+    const stmt = (sql: string, args: any[] = []) => ({
+      _sql: sql,
+      _args: args,
+      bind(...next: any[]) { return stmt(sql, next); },
+      async first() {
+        if (/SELECT COALESCE\(MAX\(live_used\)/.test(sql)) return { peak: 0 };
+        return null;
+      },
+      async all() {
+        if (/INSERT INTO provider_quota/.test(sql)) {
+          state.quota.used += Number(args[2] ?? 0);
+          return { results: [{ used: state.quota.used, regular_used: 0, live_used: 0 }], success: true, meta: { changes: 1, rows_written: 1 } };
+        }
+        if (/SELECT fingerprint FROM predictions/.test(sql)) {
+          const wanted = new Set(args);
+          return { results: stored.filter((r) => wanted.has(r.fingerprint)).map((r) => ({ fingerprint: r.fingerprint })), success: true, meta: { changes: 0 } };
+        }
+        if (/SELECT sport, match_id, selection_key/.test(sql)) {
+          const start = String(args[0]);
+          const end = String(args[1]);
+          const ids = new Set(args.slice(2).map(String));
+          return {
+            results: stored.filter((r) => r.predicted_at >= start && r.predicted_at < end && ids.has(String(r.match_id))),
+            success: true,
+            meta: { changes: 0 },
+          };
+        }
+        return { results: [], success: true, meta: { changes: 0 } };
+      },
+      async run() {
+        if (/UPDATE provider_quota/.test(sql)) {
+          state.quota.used = Math.max(0, state.quota.used + Number(args[0] ?? 0));
+          return { success: true, meta: { changes: 1, rows_written: 1 } };
+        }
+        return { success: true, meta: { changes: 0, rows_written: 0 } };
+      },
+    });
+    return {
+      get inserts() { return state.inserts; },
+      get batches() { return state.batches; },
+      get rowsWritten() { return state.rowsWritten; },
+      prepare(sql: string) { return stmt(sql); },
+      async batch(stmts: ReturnType<typeof stmt>[]) {
+        state.batches += 1;
+        const out = [];
+        for (const s of stmts) {
+          if (/INSERT OR IGNORE INTO predictions/.test(s._sql)) {
+            const fp = s._args[1];
+            if (stored.some((r) => r.fingerprint === fp)) {
+              out.push({ success: true, meta: { changes: 0, rows_written: 0 } });
+              continue;
+            }
+            stored.push(toStored(s._args));
+            state.inserts += 1;
+            state.rowsWritten += 6;
+            out.push({ success: true, meta: { changes: 1, rows_written: 6 } });
+            continue;
+          }
+          out.push({ success: true, meta: { changes: 0, rows_written: 0 } });
+        }
+        return out;
+      },
+    } as unknown as D1Like & { inserts: number; batches: number; rowsWritten: number };
+  }
 });
 
 describe("ledger grading", () => {

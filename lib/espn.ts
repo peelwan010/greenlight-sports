@@ -1,6 +1,7 @@
 import { americanToDecimal, oddsToDecimal } from "./format";
 import { powerNoVig } from "./odds";
 import type { D1Like } from "./ledger-store";
+import { reconcileD1WritesBudget, reserveD1WritesBudget, rowsWrittenOf } from "./d1-budget";
 
 export const ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports";
 
@@ -123,13 +124,16 @@ async function writeSnapshot(url: string, payload: any, at: string): Promise<voi
   try {
     const db = await snapshotDb();
     if (!db) return;
-    await db
+    const budget = await reserveD1WritesBudget(db, 2, { live: false, reserve: true });
+    if (!budget.allowed) return;
+    const res = await db
       .prepare(
         `INSERT INTO feed_snapshots (url, payload, fetched_at) VALUES (?, ?, ?)
          ON CONFLICT(url) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at`,
       )
       .bind(url, body, at)
       .run();
+    await reconcileD1WritesBudget(db, { reserved: 2, actual: rowsWrittenOf(res, 1), live: false, reserve: true });
   } catch {
     // Snapshotting is best effort; the in-memory copy still covers this instance.
   }

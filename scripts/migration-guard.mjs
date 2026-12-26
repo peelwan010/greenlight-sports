@@ -171,6 +171,19 @@ export function estimateMigrationWrites(sql, tableRows = {}, tableIndexes = {}, 
       continue;
     }
 
+    match = statement.match(/^DROP\s+INDEX\s+(?:IF\s+EXISTS\s+)?([^\s;]+)/i);
+    if (match) {
+      const index = tableName(match[1]);
+      add({
+        kind: "drop-index",
+        index,
+        rows: 0,
+        writes: 1,
+        detail: "index metadata only",
+      });
+      continue;
+    }
+
     match = statement.match(/^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([^\s;]+)/i);
     if (match) {
       const table = tableName(match[1]);

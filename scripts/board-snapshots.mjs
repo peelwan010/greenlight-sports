@@ -299,9 +299,51 @@ for (const item of pending) {
 }
 batch.push({ sql: replaceStmt, params: [metaKey, JSON.stringify(meta), completedAt.toISOString()] });
 
+const D1_PLAN_LIMIT = 100_000;
+const SNAPSHOT_WRITE_ESTIMATE = 4;
+async function reserveSnapshotWrites(cost) {
+  const nowIso = new Date().toISOString();
+  const day = nowIso.slice(0, 10);
+  const out = await db.request({
+    sql: `INSERT INTO provider_quota (provider, day, used, regular_used, live_used, live_until, updated_at)
+          VALUES ('d1_writes', ?, ?, 0, 0, 0, ?)
+          ON CONFLICT(provider, day) DO UPDATE SET
+            used = provider_quota.used + excluded.used,
+            updated_at = excluded.updated_at
+          WHERE provider_quota.used + excluded.used <= ?
+          RETURNING used`,
+    params: [day, cost, nowIso, D1_PLAN_LIMIT],
+  });
+  return (out[0]?.results ?? []).length > 0;
+}
+async function reconcileSnapshotWrites(reserved, actual) {
+  const delta = actual - reserved;
+  if (!delta) return;
+  const nowIso = new Date().toISOString();
+  const day = nowIso.slice(0, 10);
+  await db.request({
+    sql: `UPDATE provider_quota SET used = MAX(0, used + ?), updated_at = ?
+           WHERE provider = 'd1_writes' AND day = ?`,
+    params: [delta, nowIso, day],
+  });
+}
+
 if (pending.length) {
+  const estimated = batch.length * SNAPSHOT_WRITE_ESTIMATE;
   try {
-    await db.batch(batch.map((entry) => new RestStmt(db, entry.sql, entry.params)));
+    const allowed = await reserveSnapshotWrites(estimated);
+    if (!allowed) {
+      failures += 1;
+      console.error("[snapshot] daily D1 write budget reached; previous snapshots kept");
+    } else {
+      const results = await db.batch(batch.map((entry) => new RestStmt(db, entry.sql, entry.params)));
+      const actual = (results ?? []).reduce((acc, r) => {
+        const meta = r?.meta ?? {};
+        const w = typeof meta.rows_written === "number" ? meta.rows_written : (typeof meta.changes === "number" ? meta.changes : 0);
+        return acc + Math.max(0, w);
+      }, 0);
+      await reconcileSnapshotWrites(estimated, actual);
+    }
   } catch (e) {
     failures += 1;
     console.error("[snapshot] atomic batch failed; previous snapshots kept:", e instanceof Error ? e.message : e);

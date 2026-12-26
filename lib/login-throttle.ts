@@ -1,5 +1,5 @@
 import type { D1Like } from "./ledger-store";
-import { refundD1WritesBudget, reserveD1WritesBudget } from "./d1-budget";
+import { reconcileD1WritesBudget, refundD1WritesBudget, reserveD1WritesBudget, rowsWrittenOf, rowsWrittenSum } from "./d1-budget";
 import {
   LOGIN_DAILY_CAP,
   LOGIN_FALLBACK_DAILY_CAP,
@@ -275,6 +275,9 @@ export async function reserveLoginAttempt(
   const dayRow = results?.[0]?.results?.[0] as { failures?: number } | undefined;
   const clientRow = results?.[1]?.results?.[0] as { failures?: number; locked_until?: number } | undefined;
   const counted = statementChanged(results?.[0]) && statementChanged(results?.[1]);
+  if (counted) {
+    await reconcileD1WritesBudget(db, { reserved: 2, actual: rowsWrittenSum(results), live: false, nowMs }).catch(() => {});
+  }
   if (!counted || !dayRow || !clientRow) {
     await refundD1WritesBudget(db, 2, { live: false, nowMs }).catch(() => {});
     let after: LoginThrottleState;
@@ -315,8 +318,9 @@ export async function clearClientFailures(db: D1Like | null, clientKey: string, 
   }
   const budget = await reserveD1WritesBudget(db, 1, { live: false, nowMs });
   if (!budget.allowed) return;
-  await db
+  const res = await db
     .prepare("UPDATE login_attempts SET failures = 0, locked_until = 0, updated_at = ? WHERE key = ?")
     .bind(nowMs, clientKey)
     .run();
+  await reconcileD1WritesBudget(db, { reserved: 1, actual: rowsWrittenOf(res, 1), live: false, nowMs }).catch(() => {});
 }

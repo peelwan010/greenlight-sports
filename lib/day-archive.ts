@@ -4,6 +4,7 @@ import { footballLine, gradePrediction, outcomeLabel, teamLine, type Grade, type
 import { basketballResult, footballResult } from "./ledger-settle";
 import { statmuseMatchScore, statmusePlayerLine, statmusePlayerNameFromLabel } from "./statmuse";
 import { resolveLedgerDb, type D1Like } from "./ledger-store";
+import { reconcileD1WritesBudget, reserveD1WritesBudget, rowsWrittenOf, rowsWrittenSum } from "./d1-budget";
 import { completionMsOf, matchDurationMs } from "./tab-window";
 
 export const IST_TZ = "Asia/Kolkata";
@@ -361,14 +362,21 @@ async function upsertRows(db: D1Like | null, rows: ArchivedRow[]): Promise<void>
   }
   const changed = await onlyChangedRows(db, rows);
   if (!changed.length) return;
-  const stmts = changed.map((r) =>
-    db.prepare(UPSERT_SQL).bind(
-      r.sport, r.match_id, r.day_ist, r.league, r.league_short, r.kickoff, r.home_team, r.away_team,
-      r.status_state, r.home_score, r.away_score, r.home_ht_score, r.away_ht_score, r.completed_at,
-      r.tips_json, r.tips_captured_at, r.updated_at,
-    ),
-  );
-  await db.batch(stmts);
+  for (let i = 0; i < changed.length; i += 50) {
+    const chunk = changed.slice(i, i + 50);
+    const estimated = chunk.length * 5;
+    const budget = await reserveD1WritesBudget(db, estimated, { live: false });
+    if (!budget.allowed) break;
+    const stmts = chunk.map((r) =>
+      db.prepare(UPSERT_SQL).bind(
+        r.sport, r.match_id, r.day_ist, r.league, r.league_short, r.kickoff, r.home_team, r.away_team,
+        r.status_state, r.home_score, r.away_score, r.home_ht_score, r.away_ht_score, r.completed_at,
+        r.tips_json, r.tips_captured_at, r.updated_at,
+      ),
+    );
+    const results = await db.batch(stmts);
+    await reconcileD1WritesBudget(db, { reserved: estimated, actual: rowsWrittenSum(results), live: false });
+  }
 }
 
 export async function archiveFootballBoard(board: FootballBoard, db?: D1Like | null): Promise<void> {
@@ -448,13 +456,16 @@ async function updateResult(db: D1Like | null, row: ArchivedRow, r: MatchResult,
     });
     return;
   }
-  await db
+  const budget = await reserveD1WritesBudget(db, 5, { live: false, reserve: true });
+  if (!budget.allowed) return;
+  const res = await db
     .prepare(RESULT_UPDATE_SQL)
     .bind(
       r.homeScore, r.awayScore, r.homeHtScore ?? null, r.awayHtScore ?? null,
       completedAt, r.players ? JSON.stringify(r.players) : null, now, row.sport, row.match_id, row.day_ist,
     )
     .run();
+  await reconcileD1WritesBudget(db, { reserved: 5, actual: rowsWrittenOf(res, 1), live: false, reserve: true });
 }
 
 /**

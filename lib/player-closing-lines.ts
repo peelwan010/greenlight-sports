@@ -1,4 +1,5 @@
 import type { D1Like } from "./ledger-store";
+import { reconcileD1WritesBudget, reserveD1WritesBudget, rowsWrittenSum } from "./d1-budget";
 import type { ClosingLinesMap, PropStat } from "./live-player-projections";
 
 export interface ClosingLineInput {
@@ -141,6 +142,12 @@ export async function recordPlayerClosingLines(
   let n = 0;
   for (let i = 0; i < changedRows.length; i += 40) {
     const chunk = changedRows.slice(i, i + 40);
+    const estimated = chunk.length * 4;
+    const budget = await reserveD1WritesBudget(db, estimated, { live: false });
+    if (!budget.allowed) {
+      console.warn(`closing-line writes paused by daily D1 budget after ${n} of ${changedRows.length} rows`);
+      break;
+    }
     const stmts = chunk.map((r) => db.prepare(sql).bind(
       r.key, r.sport, r.eventDate, normTeam(r.homeTeam), normTeam(r.awayTeam),
       normTeam(r.playerName), r.playerId ?? null, r.stat, r.line,
@@ -149,6 +156,7 @@ export async function recordPlayerClosingLines(
     ));
     const results = await db.batch(stmts);
     n += results.reduce((acc, res) => acc + (res?.meta?.changes ?? 0), 0);
+    await reconcileD1WritesBudget(db, { reserved: estimated, actual: rowsWrittenSum(results), live: false });
   }
   return n;
 }

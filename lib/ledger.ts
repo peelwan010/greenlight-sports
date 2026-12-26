@@ -78,15 +78,38 @@ async function sha256Hex(input: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Minimum probability move (3 percentage points) or verdict change that warrants a new ledger row. */
+export const MATERIAL_PROB_DELTA = 0.03;
+/** Maximum prediction rows per match + selection + line + model version per UTC day (original + 2 revisions). */
+export const MAX_PREDICTION_ROWS_PER_SELECTION_PER_DAY = 3;
+
+export function probabilityBucket(rawProb: number): number {
+  const p = Math.min(1, Math.max(0, Number.isFinite(rawProb) ? rawProb : 0));
+  return Math.round((p * 100) / 3);
+}
+
+export function predictionSelectionKey(p: Pick<NewPrediction, "sport" | "matchId" | "selectionKey" | "line" | "modelVersion" | "ruleVersion">): string {
+  const line = p.line === null || p.line === undefined ? "-" : Number(p.line).toFixed(3);
+  return [p.modelVersion, p.ruleVersion, p.sport, p.matchId, p.selectionKey, line].join("|");
+}
+
+export function isMaterialPredictionChange(
+  prev: Pick<NewPrediction, "verdict" | "rawProb">,
+  next: Pick<NewPrediction, "verdict" | "rawProb">,
+): boolean {
+  return prev.verdict !== next.verdict || Math.abs(next.rawProb - prev.rawProb) >= MATERIAL_PROB_DELTA;
+}
+
 /**
- * Fingerprint = one logical prediction. Re-fetching a board with identical inputs
- * produces the same fingerprint, so the ledger stores it once. Any change to the
- * model version, probability, verdict or price is a new prediction row.
+ * Fingerprint = one material prediction state for match + selection + line + model version.
+ * Odds and sub-3-point probability moves share a fingerprint, so snapshot rebuilds
+ * with tiny changes are ignored and the original pre-match row is never overwritten.
  */
 export async function fingerprintOf(p: Omit<NewPrediction, "fingerprint">): Promise<string> {
   const parts = [
-    p.modelVersion, p.ruleVersion, p.sport, p.league, p.matchId, p.selectionKey,
-    p.verdict, round4(p.rawProb).toFixed(4), p.oddsDecimal === null ? "-" : p.oddsDecimal.toFixed(3),
+    predictionSelectionKey(p),
+    p.verdict,
+    String(probabilityBucket(p.rawProb)),
   ];
   return sha256Hex(parts.join("|"));
 }

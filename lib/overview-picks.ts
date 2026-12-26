@@ -5,7 +5,7 @@ import type { OpportunitySport } from "./decision";
 import type { SportsBoard } from "./sports/types";
 import { gradePrediction, footballLine, outcomeLabel, sportsSelectionKey, stakeReturn, type MatchResult } from "./ledger";
 import { resolveLedgerDb, type D1Like } from "./ledger-store";
-import { refundD1WritesBudget, reserveD1WritesBudget } from "./d1-budget";
+import { OVERVIEW_PICK_WRITE_ESTIMATE, reconcileD1WritesBudget, reserveD1WritesBudget, rowsWrittenSum } from "./d1-budget";
 import { basketballResult, footballResult, mlbResult, tennisResult } from "./ledger-settle";
 import { statmuseMatchScore } from "./statmuse";
 
@@ -252,12 +252,13 @@ export async function recordOverviewPicks(db: D1Like | null, picks: OverviewPick
   let inserted = 0;
   for (let i = 0; i < picks.length; i += 30) {
     const chunk = picks.slice(i, i + 30);
-    const budget = await reserveD1WritesBudget(db, chunk.length, { live: false });
+    const estimated = chunk.length * OVERVIEW_PICK_WRITE_ESTIMATE;
+    const budget = await reserveD1WritesBudget(db, estimated, { live: false });
     if (!budget.allowed) break;
     const results = await db.batch(chunk.map((p) => db.prepare(INSERT_SQL).bind(...rowValues(p))));
     const changed = results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
     inserted += changed;
-    if (changed < chunk.length) await refundD1WritesBudget(db, chunk.length - changed, { live: false });
+    await reconcileD1WritesBudget(db, { reserved: estimated, actual: rowsWrittenSum(results), live: false });
   }
   return inserted;
 }
@@ -325,7 +326,8 @@ async function markOverviewSettled(db: D1Like | null, rows: OverviewPick[], sett
     }
     return n;
   }
-  const budget = await reserveD1WritesBudget(db, rows.length, { live: false });
+  const estimated = rows.length * OVERVIEW_PICK_WRITE_ESTIMATE;
+  const budget = await reserveD1WritesBudget(db, estimated, { live: false, reserve: true });
   if (!budget.allowed) return 0;
   const results = await db.batch(
     rows.map((r) =>
@@ -334,7 +336,7 @@ async function markOverviewSettled(db: D1Like | null, rows: OverviewPick[], sett
     ),
   );
   const changed = results.reduce((acc, r) => acc + (r?.meta?.changes ?? 0), 0);
-  if (changed < rows.length) await refundD1WritesBudget(db, rows.length - changed, { live: false });
+  await reconcileD1WritesBudget(db, { reserved: estimated, actual: rowsWrittenSum(results), live: false, reserve: true });
   return changed;
 }
 

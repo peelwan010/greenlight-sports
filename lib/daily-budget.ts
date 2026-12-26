@@ -1,6 +1,6 @@
 import type { D1Like } from "./ledger-store";
 
-export type BudgetBucket = "regular" | "live";
+export type BudgetBucket = "regular" | "live" | "reserve";
 
 export interface DailyBudgetPolicy {
   /** Counter namespace in provider_quota, e.g. "propline" or "d1_writes". */
@@ -146,20 +146,27 @@ export async function reserveDailyBudget(
   if (bucket === "live" && !opts.liveActive) {
     return resultFrom(false, allocation, 0, 0, 0, false, "live_inactive");
   }
-  const regularCap = bucket === "live"
-    ? allocation.total
+  // The reserve slice (unused utilization margin) is held for board snapshots and
+  // settlement, so regular/live work can never spend it. Reserve spending is capped
+  // only by the full plan limit.
+  const reserveTotal = Math.max(allocation.total, Math.floor(policy.planLimit));
+  const totalCap = bucket === "reserve" ? reserveTotal : allocation.total;
+  const regularCap = bucket === "live" || bucket === "reserve"
+    ? totalCap
     : opts.borrowLive
       ? allocation.total
       : opts.catchUp
         ? catchUpRegularCap(allocation.regular)
         : Math.min(allocation.regular, regularAllowanceAt(allocation.regular, nowMs));
-  const bucketCap = bucket === "live" ? allocation.live : regularCap;
-  if (cost > allocation.total || cost > bucketCap) {
+  const bucketCap = bucket === "live" ? allocation.live : bucket === "reserve" ? reserveTotal : regularCap;
+  if (cost > totalCap || cost > bucketCap) {
     return resultFrom(false, allocation, 0, 0, 0, false, bucket === "live" ? "live_reserve" : "regular_pace");
   }
 
   const regularCost = bucket === "regular" ? cost : 0;
   const liveCost = bucket === "live" ? cost : 0;
+  const dbRegularCap = bucket === "reserve" ? totalCap : regularCap;
+  const dbLiveCap = bucket === "reserve" ? totalCap : allocation.live;
   if (db) {
     try {
       const res = await db
@@ -179,7 +186,7 @@ export async function reserveDailyBudget(
         )
         .bind(
           policy.provider, day, cost, regularCost, liveCost, new Date(nowMs).toISOString(),
-          allocation.total, regularCap, allocation.live,
+          totalCap, dbRegularCap, dbLiveCap,
         )
         .all();
       const row = res.results?.[0] as { used?: number; regular_used?: number; live_used?: number } | undefined;
@@ -214,7 +221,7 @@ export async function reserveDailyBudget(
     processBudgets.set(key, cur);
   }
   const deniedReason =
-    cur.used + cost > allocation.total
+    cur.used + cost > totalCap
       ? "exhausted"
       : bucket === "live" && cur.liveUsed + cost > allocation.live
         ? "live_reserve"
@@ -224,9 +231,55 @@ export async function reserveDailyBudget(
   if (deniedReason) return resultFrom(false, allocation, cur.used, cur.regularUsed, cur.liveUsed, false, deniedReason);
   cur.used += cost;
   if (bucket === "live") cur.liveUsed += cost;
-  else cur.regularUsed += cost;
+  else if (bucket === "regular") cur.regularUsed += cost;
   warnBudgetUse(policy.provider, day, cur.used, allocation.total);
   return resultFrom(true, allocation, cur.used, cur.regularUsed, cur.liveUsed, false);
+}
+
+/**
+ * Reconcile a reservation with the rows actually written (`meta.rows_written`).
+ * A shortfall is refunded; an overrun is charged so the daily counter stays real.
+ */
+export async function reconcileDailyBudget(
+  db: D1Like | null,
+  policy: DailyBudgetPolicy,
+  opts: { bucket: BudgetBucket; reserved: number; actual: number; nowMs?: number },
+): Promise<void> {
+  const reserved = Math.max(0, Math.floor(opts.reserved));
+  const actual = Math.max(0, Math.floor(opts.actual));
+  const delta = actual - reserved;
+  if (!delta) return;
+  if (delta < 0) {
+    await refundDailyBudget(db, policy, { bucket: opts.bucket, cost: -delta, nowMs: opts.nowMs });
+    return;
+  }
+  const nowMs = opts.nowMs ?? Date.now();
+  const { day } = utcDay(nowMs);
+  const regularDelta = opts.bucket === "regular" ? delta : 0;
+  const liveDelta = opts.bucket === "live" ? delta : 0;
+  if (db) {
+    try {
+      const res = await db
+        .prepare(
+          `UPDATE provider_quota SET
+             used = used + ?,
+             regular_used = regular_used + ?,
+             live_used = live_used + ?,
+             updated_at = ?
+           WHERE provider = ? AND day = ?`,
+        )
+        .bind(delta, regularDelta, liveDelta, new Date(nowMs).toISOString(), policy.provider, day)
+        .run();
+      if (res?.success !== false) return;
+    } catch {
+      // In-memory fallback below.
+    }
+  }
+  const cur = processBudgets.get(`${policy.provider}:${day}`);
+  if (!cur) return;
+  cur.used += delta;
+  cur.regularUsed += regularDelta;
+  cur.liveUsed += liveDelta;
 }
 
 /** Return unused reserved units after an operation wrote fewer rows than planned. */
@@ -241,6 +294,7 @@ export async function refundDailyBudget(
   const { day } = utcDay(nowMs);
   const regularCost = opts.bucket === "regular" ? cost : 0;
   const liveCost = opts.bucket === "live" ? cost : 0;
+  // Reserve spending only adjusts the shared total; regular/live counters stay intact.
   if (db) {
     try {
       const res = await db
