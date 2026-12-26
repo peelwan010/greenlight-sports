@@ -36,7 +36,7 @@ export function snapshotContentSignature(body) {
   return crypto.createHash("sha256").update(JSON.stringify(stripVolatile(obj))).digest("hex");
 }
 
-function meaningfulCount(value, depth = 0): number {
+function meaningfulCount(value, depth = 0) {
   if (depth > 6 || value == null) return 0;
   if (Array.isArray(value)) return value.length;
   if (typeof value !== "object") return 0;
