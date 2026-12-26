@@ -1301,7 +1301,11 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
       const fair = sameBook ? marketPairNoVig(sameBook.overOdds, sameBook.underOdds) : null;
       const marketPct = fair ? (x.side === "over" ? fair.over : fair.under) : 1 / dec;
       const edge = pct - marketPct;
-      if (edge < 0.01) continue;
+      const ageSec = quoteAgeSec(x.quoteTimestamp ?? x.quoteRetrievedAt ?? null, nowMs);
+      if (edge < 0.01 || edge > 0.35) continue;
+      if (dec < 1.25 || dec > 4.0) continue;
+      if (marketPct < 0.12 || marketPct > 0.88) continue;
+      if (ageSec == null || ageSec > PREGAME_QUOTE_MAX_AGE_MS / 1000) continue;
       const quoteAt = x.quoteTimestamp ?? x.quoteRetrievedAt ?? null;
       gapCandidates.push({
         id: `${p.id}|${x.stat}|${x.line}|${x.side}|${x.bookmaker ?? "book"}`,
@@ -1335,6 +1339,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     }
     const recByStat = new Map<BballStat, PropPick>();
     for (const r of p.recommended) if (!recByStat.has(r.stat)) recByStat.set(r.stat, r);
+    if (p.min < 10) continue;
     for (const [stat, r] of recByStat) {
       if (verified.some((x) => x.stat === stat)) continue;
       const target = buildBuyTarget({
@@ -1361,6 +1366,14 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
       });
     }
   }
+  const topBuyTargets = buyTargets
+    .filter((t) => t.mu >= 3)
+    .sort(
+      (a, b) =>
+        Math.max(b.over?.conservativePct ?? 0, b.under?.conservativePct ?? 0) -
+        Math.max(a.over?.conservativePct ?? 0, a.under?.conservativePct ?? 0),
+    )
+    .slice(0, 60);
   // Match-level gaps from verified ESPN match odds.
   let gamesWithLines = 0;
   const matchMissReasons: MissReason[] = [];
@@ -1467,7 +1480,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     fetchedAt: refresh.lastSuccessAt ?? now.toISOString(),
     ratingsThrough: data.ratingsThrough,
     games, players, topPicks, lottery, gapEdges, connections,
-    topGaps, experimentalGaps, buyTargets, coverage, oddsSources,
+    topGaps, experimentalGaps, buyTargets: topBuyTargets, coverage, oddsSources,
     live,
     source: `ESPN live NBA slate & DraftKings odds · FanDuel player game logs (through yesterday)${pregameMarkets.length ? ` · ${oddsSources.map((s) => s.source).filter((v, i, a) => a.indexOf(v) === i).join(" + ") || "bookmaker"} NBA player markets` : ""}`,
     league: { avgPoints: data.league.avgPoints, sigmaTotal: data.league.sigmaTotal, sigmaMargin: data.league.sigmaMargin },
