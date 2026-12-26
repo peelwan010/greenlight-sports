@@ -5,6 +5,7 @@ import { recordBasketballBoard, recordFootballBoard, recordSportsBoard } from "@
 import { syncOverviewPicks } from "@/lib/overview-picks";
 import { cachedResponse } from "@/lib/route-cache";
 import { isAuthorized } from "@/lib/auth";
+import { serveBoardSnapshot } from "@/lib/board-snapshots";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,8 @@ export async function GET(request: Request) {
   const force = searchParams.get("force") === "1";
   const canWrite = await isAuthorized(request);
   try {
+    const snapshot = await serveBoardSnapshot("/api/overview");
+    if (snapshot) return snapshot;
     const payload = await cachedResponse("overview", 10_000, force, () => loadOverview(force, canWrite), (task) => after(task));
     return NextResponse.json(payload, {
       headers: force ? { "Cache-Control": "no-store" } : { "Cache-Control": "public, s-maxage=20, stale-while-revalidate=60" },

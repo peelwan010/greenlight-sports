@@ -1,21 +1,42 @@
 const NAME_SUFFIX = /\s+(jr|sr|ii|iii|iv|v)$/i;
+const CACHE_LIMIT = 5000;
+
+function cached<K, V>(map: Map<K, V>, key: K, compute: () => V): V {
+  const hit = map.get(key);
+  if (hit !== undefined) return hit;
+  const value = compute();
+  if (map.size >= CACHE_LIMIT) map.clear();
+  map.set(key, value);
+  return value;
+}
+
+const normTextCache = new Map<string, string>();
 
 export function normText(raw: unknown): string {
-  return String(raw ?? "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const key = String(raw ?? "");
+  return cached(normTextCache, key, () =>
+    key
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim(),
+  );
 }
+
+const personNameCache = new Map<string, string>();
 
 export function normPersonName(raw: unknown): string {
-  return normText(raw).replace(NAME_SUFFIX, "").trim();
+  const base = normText(raw);
+  return cached(personNameCache, base, () => base.replace(NAME_SUFFIX, "").trim());
 }
 
+const tokensCache = new Map<string, string[]>();
+
 export function personTokens(raw: unknown): string[] {
-  return normPersonName(raw).split(" ").filter(Boolean);
+  const name = normPersonName(raw);
+  return cached(tokensCache, name, () => name.split(" ").filter(Boolean));
 }
 
 /** Matches bookmaker player names to our player names without dropping real lines. */
@@ -80,46 +101,76 @@ const TEAM_ABBR_ALIAS: Record<string, string> = {
   CHO: "CHA",
 };
 
+const abbrCache = new Map<string, string>();
+
 export function canonicalAbbr(raw: unknown): string {
-  const up = normText(raw).toUpperCase().replace(/\s+/g, "");
-  return TEAM_ABBR_ALIAS[up] ?? up;
+  const base = normText(raw);
+  return cached(abbrCache, base, () => {
+    const up = base.toUpperCase().replace(/\s+/g, "");
+    return TEAM_ABBR_ALIAS[up] ?? up;
+  });
+}
+
+const aliasesCache = new Map<string, string[]>();
+
+function teamKey(team: { abbr?: string; name?: string; short?: string }): string {
+  return `${team.abbr ?? ""}\u0000${team.name ?? ""}\u0000${team.short ?? ""}`;
 }
 
 export function teamAliases(team: { abbr?: string; name?: string; short?: string }): string[] {
-  const aliases = new Set<string>();
-  const abbr = canonicalAbbr(team.abbr);
-  if (abbr) aliases.add(abbr);
-  if (team.name) aliases.add(normText(team.name));
-  if (team.short) aliases.add(normText(team.short));
-  for (const key of [abbr, canonicalAbbr(team.abbr), String(team.abbr ?? "").toUpperCase()]) {
-    for (const alias of TEAM_ALIASES[key] ?? []) aliases.add(alias);
-  }
-  return [...aliases].filter(Boolean);
+  return cached(aliasesCache, teamKey(team), () => {
+    const aliases = new Set<string>();
+    const abbr = canonicalAbbr(team.abbr);
+    if (abbr) aliases.add(abbr);
+    if (team.name) aliases.add(normText(team.name));
+    if (team.short) aliases.add(normText(team.short));
+    for (const key of [abbr, canonicalAbbr(team.abbr), String(team.abbr ?? "").toUpperCase()]) {
+      for (const alias of TEAM_ALIASES[key] ?? []) aliases.add(alias);
+    }
+    return [...aliases].filter(Boolean);
+  });
 }
 
+const stripCache = new Map<string, string>();
+
 function stripClubWords(norm: string): string {
-  return norm.replace(/\b(fc|cf|afc|sc|club|basketball|nba|the)\b/g, " ").replace(/\s+/g, " ").trim();
+  return cached(stripCache, norm, () =>
+    norm.replace(/\b(fc|cf|afc|sc|club|basketball|nba|the)\b/g, " ").replace(/\s+/g, " ").trim(),
+  );
 }
+
+const strippedAliasesCache = new Map<string, { aliases: string[]; tokens: string[][] }>();
+
+function strippedAliases(team: { abbr?: string; name?: string; short?: string }) {
+  return cached(strippedAliasesCache, teamKey(team), () => {
+    const aliases = teamAliases(team).map(stripClubWords).filter(Boolean);
+    return { aliases, tokens: aliases.map((a) => a.split(" ").filter(Boolean)) };
+  });
+}
+
+const matchCache = new Map<string, boolean>();
 
 /** True when a provider's team text names our team, including city, nickname, abbreviation or "Trail Blazers" spacing. */
 export function teamNamesMatch(candidate: unknown, team: { abbr?: string; name?: string; short?: string }): boolean {
-  const raw = normText(candidate);
-  if (!raw) return false;
-  const cand = stripClubWords(raw);
-  if (!cand) return false;
-  const aliases = teamAliases(team).map(stripClubWords).filter(Boolean);
-  for (const alias of aliases) {
-    if (cand === alias) return true;
-    if (alias.length >= 4 && (cand.includes(alias) || alias.includes(cand))) return true;
-  }
-  const candTokens = cand.split(" ").filter(Boolean);
-  if (candTokens.length === 1) {
+  const key = `${String(candidate ?? "")}\u0000${teamKey(team)}`;
+  return cached(matchCache, key, () => {
+    const raw = normText(candidate);
+    if (!raw) return false;
+    const cand = stripClubWords(raw);
+    if (!cand) return false;
+    const { aliases, tokens } = strippedAliases(team);
     for (const alias of aliases) {
-      const aliasTokens = alias.split(" ").filter(Boolean);
-      if (aliasTokens.includes(candTokens[0])) return true;
+      if (cand === alias) return true;
+      if (alias.length >= 4 && (cand.includes(alias) || alias.includes(cand))) return true;
     }
-  }
-  return false;
+    const candTokens = cand.split(" ").filter(Boolean);
+    if (candTokens.length === 1) {
+      for (const aliasTokens of tokens) {
+        if (aliasTokens.includes(candTokens[0])) return true;
+      }
+    }
+    return false;
+  });
 }
 
 export const NBA_TEAM_NAMES: Record<string, string> = {

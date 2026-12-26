@@ -10,7 +10,7 @@ const lastGood = new Map<string, unknown>();
 const lastGoodAt = new Map<string, string>();
 const staleSince = new Map<string, string>();
 const freshUntil = new Map<string, number>();
-const fallbackSnapshots = new Map<string, { payload: any; at: string }>();
+const fallbackSnapshots = new Map<string, { payload: any; at: string; body?: string }>();
 const lastSnapshotWrite = new Map<string, number>();
 
 type Breaker = { failures: number; openUntil: number };
@@ -101,7 +101,7 @@ async function readSnapshot(url: string): Promise<{ payload: any; at: string } |
         .first<{ payload: string; fetched_at: string }>();
       if (row?.payload) {
         const parsed = JSON.parse(row.payload);
-        fallbackSnapshots.set(url, { payload: parsed, at: row.fetched_at });
+        fallbackSnapshots.set(url, { payload: parsed, at: row.fetched_at, body: row.payload });
         return { payload: parsed, at: row.fetched_at };
       }
     }
@@ -114,8 +114,8 @@ async function readSnapshot(url: string): Promise<{ payload: any; at: string } |
 async function writeSnapshot(url: string, payload: any, at: string): Promise<void> {
   const body = JSON.stringify(payload);
   const prev = fallbackSnapshots.get(url);
-  const unchanged = prev !== undefined && JSON.stringify(prev.payload) === body;
-  fallbackSnapshots.set(url, { payload, at });
+  const unchanged = prev !== undefined && (prev.body ?? JSON.stringify(prev.payload)) === body;
+  fallbackSnapshots.set(url, { payload, at, body });
   if (unchanged) return;
   const now = Date.now();
   if (now - (lastSnapshotWrite.get(url) ?? 0) < SNAPSHOT_WRITE_EVERY_MS) return;

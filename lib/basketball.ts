@@ -452,7 +452,11 @@ export function basketballCorrelatedPairs(players: BballPlayer[]): CorrelatedPai
 }
 
 /** Attach genuine bookmaker prices to model projections by exact player, stat, side and line. */
-export function attachPlayerMarkets(picks: PropPick[], markets: PlayerMarket[], nowMs: number = Date.now()): PropPick[] {
+const marketIndexCache = new WeakMap<PlayerMarket[], Map<string, PlayerMarket[]>>();
+
+function marketIndexFor(markets: PlayerMarket[]): Map<string, PlayerMarket[]> {
+  const existing = marketIndexCache.get(markets);
+  if (existing) return existing;
   const index = new Map<string, PlayerMarket[]>();
   const addKey = (key: string, m: PlayerMarket) => {
     const list = index.get(key);
@@ -460,7 +464,6 @@ export function attachPlayerMarkets(picks: PropPick[], markets: PlayerMarket[], 
     else index.set(key, [m]);
   };
   for (const m of markets) {
-    if (!isFreshPlayerMarket(m, nowMs)) continue;
     const lineKey = `${m.stat}|${Math.round(m.line * 100)}`;
     const id = normalizeMarketId(m.playerId);
     const tokens = normPersonName(m.playerName).split(" ").filter(Boolean);
@@ -468,6 +471,12 @@ export function attachPlayerMarkets(picks: PropPick[], markets: PlayerMarket[], 
     if (id) addKey(`id:${id}|${lineKey}`, m);
     if (last) addKey(`last:${last}|${lineKey}`, m);
   }
+  marketIndexCache.set(markets, index);
+  return index;
+}
+
+export function attachPlayerMarkets(picks: PropPick[], markets: PlayerMarket[], nowMs: number = Date.now()): PropPick[] {
+  const index = marketIndexFor(markets);
   for (const pick of picks) {
     let best: { match: PlayerMarket; price: number } | null = null;
     let worstPrice: number | null = null;
@@ -483,6 +492,7 @@ export function attachPlayerMarkets(picks: PropPick[], markets: PlayerMarket[], 
       if (!list) continue;
       for (const m of list) {
         if (seen.has(m)) continue;
+        if (!isFreshPlayerMarket(m, nowMs)) continue;
         const idMatch = Boolean(pid) && normalizeMarketId(m.playerId) === pid;
         if (!idMatch && !playerNamesMatch(m.playerName, pick.playerName)) continue;
         seen.add(m);
@@ -1120,10 +1130,12 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
   const propline = await proplinePromise;
   // Snapshot the latest pregame bookmaker lines: whatever is captured last before tip becomes the closing line.
   const pregameMarkets = propline.markets.filter((m) => !m.isLive);
+  const gameMarketsByGame = new Map<BballGame, PlayerMarket[]>();
+  for (const game of games) gameMarketsByGame.set(game, pregameMarkets.filter(buildMarketMatcher(game)));
   if (pregameMarkets.length) {
     const closingInputs: ClosingLineInput[] = [];
     for (const game of games) {
-      const gm = pregameMarkets.filter(buildMarketMatcher(game));
+      const gm = gameMarketsByGame.get(game) ?? [];
       for (const m of gm) {
         if (m.stat !== "pts" && m.stat !== "reb" && m.stat !== "ast" && m.stat !== "pra") continue;
         closingInputs.push({
@@ -1152,7 +1164,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     if (!teamMaxDate[p.team] || p.lastDate > teamMaxDate[p.team]) teamMaxDate[p.team] = p.lastDate;
   }
   for (const game of games) {
-    const gameMarkets = pregameMarkets.filter(buildMarketMatcher(game));
+    const gameMarkets = gameMarketsByGame.get(game) ?? [];
     for (const side of [game.home, game.away]) {
       const roster = (Object.values(data.players ?? {}) as any[])
         .filter((p) => p.team === side.abbr && p.games >= 5 && p.min >= 12)

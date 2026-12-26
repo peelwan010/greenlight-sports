@@ -3,6 +3,7 @@ import { getSportBoard, isNewSportKey } from "@/lib/sports";
 import { recordSportsBoard } from "@/lib/ledger-hook";
 import { cachedResponse } from "@/lib/route-cache";
 import { isAuthorized } from "@/lib/auth";
+import { serveBoardSnapshot } from "@/lib/board-snapshots";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ sport: string }
   const force = url.searchParams.get("force") === "1";
   const canWrite = await isAuthorized(req);
   try {
+    const snapshot = await serveBoardSnapshot(`/api/sports/${sport}`);
+    if (snapshot) return snapshot;
     const board = await cachedResponse(
       `sports:${sport}`,
       15_000,

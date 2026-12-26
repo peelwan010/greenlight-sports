@@ -5,6 +5,7 @@ import { slimBasketballBoard } from "@/lib/client-board";
 import { cachedResponse } from "@/lib/route-cache";
 import { isSportEnabled, SPORT_DISABLED_MESSAGE } from "@/lib/sport-settings";
 import { isAuthorized } from "@/lib/auth";
+import { serveBoardSnapshot } from "@/lib/board-snapshots";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,8 @@ export async function GET(req: Request) {
         { status: 423, headers: { "Cache-Control": "no-store" } },
       );
     }
+    const snapshot = await serveBoardSnapshot("/api/basketball");
+    if (snapshot) return snapshot;
     const board = await cachedResponse(
       "basketball",
       10_000,

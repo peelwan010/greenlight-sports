@@ -5,6 +5,7 @@ import { cachedResponse } from "@/lib/route-cache";
 import type { SportKey } from "@/lib/tab-window";
 import { isSportEnabled, SPORT_DISABLED_MESSAGE } from "@/lib/sport-settings";
 import { isAuthorized } from "@/lib/auth";
+import { serveBoardSnapshot } from "@/lib/board-snapshots";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,8 @@ export async function GET(request: Request) {
         { status: 423, headers: { "Cache-Control": "no-store" } },
       );
     }
+    const snapshot = await serveBoardSnapshot(`/api/dashboard?sport=${sport}`);
+    if (snapshot) return snapshot;
     const dashboard = await cachedResponse(
       `dashboard:${sport}`,
       10_000,

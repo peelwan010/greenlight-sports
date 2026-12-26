@@ -1,0 +1,226 @@
+#!/usr/bin/env node
+/**
+ * Precompute the sport board responses and store them in D1 (feed_snapshots).
+ * The free-plan Worker has a 10 ms CPU cap and cannot build these boards per
+ * request, so the API routes serve these snapshots raw until the next run.
+ * Keyed odds providers are fetched through /api/provider-raw (keys stay in Worker env).
+ */
+import fs from "node:fs";
+import { createServer } from "vite";
+
+const SITE = (process.env.SNAPSHOT_SITE_URL || "https://greenlight-sports.pages.dev").replace(/\/$/, "");
+const ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID || "";
+const API_TOKEN = process.env.CLOUDFLARE_API_TOKEN || "";
+const API_SECRET = process.env.API_SECRET || "";
+if (!ACCOUNT_ID || !API_TOKEN || !API_SECRET) {
+  console.error("CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN and API_SECRET are required");
+  process.exit(1);
+}
+
+const wrangler = JSON.parse(fs.readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+const DB_ID = wrangler?.d1_databases?.[0]?.database_id;
+if (!DB_ID) {
+  console.error("No D1 database_id in wrangler.jsonc");
+  process.exit(1);
+}
+const D1_URL = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/d1/database/${DB_ID}/query`;
+
+function normalizeParam(v) {
+  if (v === undefined || v === null) return null;
+  if (typeof v === "boolean") return v ? "1" : "0";
+  return typeof v === "string" ? v : String(v);
+}
+
+class RestStmt {
+  constructor(db, sql, params = []) {
+    this.db = db;
+    this.sql = sql;
+    this.params = params;
+  }
+  bind(...values) {
+    return new RestStmt(this.db, this.sql, values.map(normalizeParam));
+  }
+  async first() {
+    const out = await this.db.request({ sql: this.sql, params: this.params });
+    return (out[0]?.results ?? [])[0] ?? null;
+  }
+  async all() {
+    const out = await this.db.request({ sql: this.sql, params: this.params });
+    return { results: out[0]?.results ?? [], success: out[0]?.success !== false, meta: out[0]?.meta };
+  }
+  async run() {
+    return this.all();
+  }
+}
+
+class RestDb {
+  prepare(sql) {
+    return new RestStmt(this, sql);
+  }
+  async batch(stmts) {
+    const results = [];
+    for (let i = 0; i < stmts.length; i += 100) {
+      const chunk = stmts.slice(i, i + 100);
+      const out = await this.request({ batch: chunk.map((s) => ({ sql: s.sql, params: s.params })) });
+      results.push(...out);
+    }
+    return results;
+  }
+  async request(payload) {
+    let lastError;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const res = await fetch(D1_URL, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${API_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(30_000),
+        });
+        const json = await res.json();
+        if (!res.ok || !json?.success) {
+          const msg = (json?.errors ?? []).map((e) => e.message).join("; ") || `HTTP ${res.status}`;
+          const retryable = res.status === 429 || res.status >= 500;
+          if (retryable && attempt < 3) { await new Promise((r) => setTimeout(r, 1000 * (attempt + 1))); continue; }
+          throw new Error(`D1 ${msg}`);
+        }
+        return json.result;
+      } catch (e) {
+        lastError = e;
+        if (attempt >= 3) break;
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+      }
+    }
+    throw lastError;
+  }
+}
+
+const db = new RestDb();
+
+// Expose the REST D1 adapter as the Worker binding so existing lib code persists to D1.
+globalThis[Symbol.for("__cloudflare-context__")] = {
+  env: { LEDGER: db },
+  cf: {},
+  ctx: { waitUntil() {}, passThroughOnException() {} },
+};
+
+// Provider keys stay in the Worker; rewrite keyed provider calls through /api/provider-raw.
+const KEYED_HOSTS = new Set(["api.prop-line.com", "evqbet.com", "data.unabated.com"]);
+process.env.PROPLINE_API_KEY ||= "via-worker";
+process.env.EVQBET_API_KEY ||= "via-worker";
+process.env.UNABATED_API_KEY ||= "via-worker";
+const realFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = async (input, init) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return realFetch(input, init);
+  }
+  const host = parsed.hostname;
+  const keyed = [...KEYED_HOSTS].some((h) => host === h || host.endsWith(`.${h}`));
+  if (!keyed) return realFetch(input, init);
+  const res = await realFetch(`${SITE}/api/provider-raw`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-secret": API_SECRET },
+    body: JSON.stringify({ url: parsed.toString() }),
+    signal: init?.signal,
+  });
+  if (!res.ok && res.headers.get("content-type")?.includes("json")) {
+    const text = await res.text();
+    let message = `provider-raw HTTP ${res.status}`;
+    try { message += `: ${JSON.parse(text).error ?? ""}`; } catch {}
+    throw new Error(message);
+  }
+  return res;
+};
+
+const server = await createServer({
+  root: new URL("..", import.meta.url).pathname,
+  server: { middlewareMode: true },
+  appType: "custom",
+  logLevel: "error",
+});
+const load = (p) => server.ssrLoadModule(p);
+const { getOverviewWithBoards, getSportDashboard } = await load("/lib/dashboard-window.ts");
+const { getFootballBoard } = await load("/lib/football.ts");
+const { getSportBoard } = await load("/lib/sports/index.ts");
+const { slimOverview, slimFootballBoard } = await load("/lib/client-board.ts");
+const { recordFootballBoard, recordBasketballBoard, recordSportsBoard } = await load("/lib/ledger-hook.ts");
+const { syncOverviewPicks } = await load("/lib/overview-picks.ts");
+const { boardSnapshotKey } = await load("/lib/board-snapshots.ts");
+const { isSportEnabled } = await load("/lib/sport-settings.ts");
+
+const written = [];
+async function putSnapshot(path, payload) {
+  const key = boardSnapshotKey(path);
+  const body = typeof payload === "string" ? payload : JSON.stringify(payload);
+  await db
+    .prepare(
+      "INSERT INTO feed_snapshots (url, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(url) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at",
+    )
+    .bind(key, body, new Date().toISOString())
+    .run();
+  written.push(`${path} (${(body.length / 1024).toFixed(0)} KB)`);
+}
+
+const log = (task, result) => console.log(`[snapshot] ${task}: ${result}`);
+const now = new Date();
+let failures = 0;
+
+async function task(name, fn) {
+  const started = Date.now();
+  try {
+    const result = await fn();
+    log(name, `${result ?? "ok"} (${((Date.now() - started) / 1000).toFixed(1)}s)`);
+  } catch (e) {
+    failures += 1;
+    console.error(`[snapshot] ${name} FAILED:`, e instanceof Error ? e.stack || e.message : e);
+  }
+}
+
+await task("overview", async () => {
+  const { overview, footballBoard, basketballBoard, sportsBoards } = await getOverviewWithBoards({ force: true, now });
+  if (footballBoard) await recordFootballBoard(footballBoard).catch((e) => console.error("ledger football", e));
+  if (basketballBoard) await recordBasketballBoard(basketballBoard).catch((e) => console.error("ledger basketball", e));
+  for (const board of sportsBoards) await recordSportsBoard(board).catch((e) => console.error("ledger", board.sport, e));
+  await syncOverviewPicks({ overview, football: footballBoard, basketball: basketballBoard, sports: sportsBoards, now }).catch((e) => console.error("overview picks", e));
+  await putSnapshot("/api/overview", slimOverview(overview));
+  return "stored";
+});
+
+await task("football dashboard", async () => {
+  const dash = await getSportDashboard("football", { force: true, now });
+  await recordFootballBoard(dash.board).catch((e) => console.error("ledger football", e));
+  await putSnapshot("/api/dashboard?sport=football", dash);
+  return "stored";
+});
+
+await task("basketball dashboard", async () => {
+  if (!(await isSportEnabled("nba"))) return "skipped (disabled)";
+  const dash = await getSportDashboard("basketball", { force: true, now });
+  await recordBasketballBoard(dash.board).catch((e) => console.error("ledger basketball", e));
+  await putSnapshot("/api/dashboard?sport=basketball", dash);
+  await putSnapshot("/api/basketball", dash.board);
+  return "stored";
+});
+
+await task("football board (days=3)", async () => {
+  const board = await getFootballBoard({ league: "all", days: 3, force: true, now });
+  await recordFootballBoard(board).catch((e) => console.error("ledger football", e));
+  await putSnapshot("/api/football?league=all&days=3", slimFootballBoard(board));
+  return "stored";
+});
+
+for (const sport of ["tennis", "mlb"]) {
+  await task(`${sport} board`, async () => {
+    const board = await getSportBoard(sport, { force: true, now });
+    if (!board.disabled) await recordSportsBoard(board).catch((e) => console.error("ledger", sport, e));
+    await putSnapshot(`/api/sports/${sport}`, board);
+    return board.disabled ? "stored (disabled)" : "stored";
+  });
+}
+
+await server.close();
+console.log(`[snapshot] wrote ${written.length} snapshots: ${written.join(", ")}`);
+if (!written.length || failures) process.exit(1);
