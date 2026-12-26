@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Clock3 } from "lucide-react";
 import { formatAge } from "@/lib/fetch-board";
+import { formatTimeIST } from "@/lib/format";
 
 /**
  * Always-visible age of the saved snapshot behind a board. When the snapshot is
@@ -40,7 +41,8 @@ export default function StaleBanner({ snapshotAt, stale = false }: { snapshotAt:
     >
       <AlertTriangle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
       <span>
-        Last updated <strong className="font-semibold">{formatAge(snapshotAt, now)}</strong> — saved data is older than
+        Last updated <strong className="font-semibold">{formatAge(snapshotAt, now)}</strong> (
+        {formatTimeIST(snapshotAt)} IST) — saved data is older than
         the freshness window, so live data, picks and odds are hidden because they may be out of date. Fixtures and
         results are still shown while the next snapshot is prepared.
       </span>
