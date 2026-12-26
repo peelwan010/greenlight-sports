@@ -109,22 +109,24 @@ process.env.PROPLINE_API_KEY ||= "via-worker";
 process.env.EVQBET_API_KEY ||= "via-worker";
 process.env.UNABATED_API_KEY ||= "via-worker";
 const realFetch = globalThis.fetch.bind(globalThis);
+const boundedInit = (init) => (init?.signal ? init : { ...(init ?? {}), signal: AbortSignal.timeout(20_000) });
 globalThis.fetch = async (input, init) => {
+  const safeInit = boundedInit(init);
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url;
   let parsed;
   try {
     parsed = new URL(url);
   } catch {
-    return realFetch(input, init);
+    return realFetch(input, safeInit);
   }
   const host = parsed.hostname;
   const keyed = [...KEYED_HOSTS].some((h) => host === h || host.endsWith(`.${h}`));
-  if (!keyed) return realFetch(input, init);
+  if (!keyed) return realFetch(input, safeInit);
   const res = await realFetch(`${SITE}/api/provider-raw`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-api-secret": API_SECRET },
     body: JSON.stringify({ url: parsed.toString() }),
-    signal: init?.signal,
+    signal: safeInit?.signal,
   });
   if (!res.ok && res.headers.get("content-type")?.includes("json")) {
     const text = await res.text();
@@ -314,4 +316,4 @@ console.log(
   `[snapshot] ${written.length} replaced, ${unchanged.length} unchanged, ${failures} failures; schedule=${meta.mode} next=${meta.nextDueAt} overdue=${meta.overdueAt}`,
 );
 if (written.length) console.log(`[snapshot] replaced: ${written.join(", ")}`);
-if (!(written.length + unchanged.length) || failures) process.exit(1);
+process.exit(!(written.length + unchanged.length) || failures ? 1 : 0);
