@@ -42,9 +42,9 @@ Acceptance: all checks pass on the branch; verification output shows verified pr
 
 ## Phase 2: After 5:30 AM IST release gate
 Goal: release safely once D1's daily write limit resets.
-- [ ] Confirm D1 write reset and healthy deploy/board status.
-- [ ] Merge the feature branch to main and apply migration `0018` safely.
-- [ ] Deploy Worker and Pages, verify live site, real board load, and a small real D1 write.
-- [ ] If any step fails, stop and roll back to the previous deployed commit.
+- [x] Confirm D1 write reset and healthy deploy/board status.
+- [x] Merge the feature branch to main and apply migration `0018` safely.
+- [x] Deploy Worker and Pages, verify live site, real board load, and a small real D1 write.
+- [x] If any step fails, stop and roll back to the previous deployed commit.
 
 Acceptance: live site loads current boards, real predictions write within budget, and closing/odds fields are stored without errors.
