@@ -93,7 +93,7 @@ function SelectionRow({ s }: { s: Selection }) {
             </div>
           </div>
         ) : (
-          <div className="w-[72px] text-right text-[11px] text-[var(--faint)]">no price</div>
+          <div className="w-[72px]" />
         )}
         {hasOdds ? <EdgePill edge={s.edge} /> : <span className="w-[72px]" />}
       </div>

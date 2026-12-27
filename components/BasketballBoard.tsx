@@ -104,6 +104,7 @@ function PropRow({ p }: { p: PropPick }) {
 
 function PlayerCard({ player, open, onToggle }: { player: BballPlayer; open: boolean; onToggle: () => void }) {
   const top = player.recommended[0];
+  const topEdge = top ? pickEdge(top.calibratedProb ?? top.prob, top.decimalOdds) : null;
   const recent = [player.ppg, player.rpg, player.apg];
   return (
     <article className="card overflow-hidden">
@@ -125,17 +126,23 @@ function PlayerCard({ player, open, onToggle }: { player: BballPlayer; open: boo
           {top ? (
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:hidden">
               {top.marketVerified ? <VerdictPill verdict={top.verdict} small /> : <span className="pill pill-neutral" style={{ fontSize: 10, padding: "2px 7px" }}>Projection only</span>}
+              {top.marketVerified && top.verdict === "green" && <TierBadge tier={tierForEdge(topEdge)} small />}
               <span className="mono text-[11.5px] font-semibold text-[var(--ink)]">
                 {top.side === "over" ? "O" : "U"}{top.line} {top.statLabel} · {pct(top.prob)}
+                {topEdge != null ? ` · edge ${topEdge >= 0 ? "+" : ""}${(topEdge * 100).toFixed(1)}%` : ""}
               </span>
             </div>
           ) : null}
         </div>
         {top ? (
           <div className="hidden text-right sm:block">
-            {top.marketVerified ? <VerdictPill verdict={top.verdict} small /> : <span className="pill pill-neutral" style={{ fontSize: 10, padding: "2px 7px" }}>Projection only</span>}
+            <div className="flex items-center justify-end gap-1.5">
+              {top.marketVerified ? <VerdictPill verdict={top.verdict} small /> : <span className="pill pill-neutral" style={{ fontSize: 10, padding: "2px 7px" }}>Projection only</span>}
+              {top.marketVerified && top.verdict === "green" && <TierBadge tier={tierForEdge(topEdge)} small />}
+            </div>
             <div className="mono mt-1 text-[13px] font-semibold text-[var(--ink)]">
               {top.side === "over" ? "O" : "U"}{top.line} {top.statLabel} · {pct(top.prob)}
+              {topEdge != null ? ` · edge ${topEdge >= 0 ? "+" : ""}${(topEdge * 100).toFixed(1)}%` : ""}
             </div>
           </div>
         ) : null}
@@ -318,9 +325,7 @@ export function GameCard({ game, open, onToggle, updatedAt, players = [] }: { ga
                           <span className="ml-1 text-[var(--faint)]">{s.bestProvider}</span>
                         ) : null}
                       </span>
-                    ) : (
-                      <span className="text-[11px] text-[var(--faint)]">no price</span>
-                    )}
+                    ) : null}
                     <p className="basis-full text-[11.5px] leading-relaxed text-[var(--muted)]">
                       {plainSelectionReason({ label: s.label, prob: s.prob, odds: s.odds, implied: s.implied, edge: s.edge })}
                       {s.hist?.seasons?.length ? (
@@ -492,8 +497,11 @@ export default function BasketballBoard({
     return [...m.values()].map((stub) => board.players.find((p) => p.id === stub.id) ?? stub);
   };
   const richPlayers = toPlayers(greenProps);
+  const topPlayers = richPlayers.slice(0, 5);
+  const extraGreenPlayers = toPlayers(greenProps.slice(5));
   const morePlayers = toPlayers(otherProps);
-  const strongCount = greenProps.length;
+  const moreCount = otherProps.length + Math.max(0, greenProps.length - 5);
+  const visibleGapEdges = (board.gapEdges ?? []).filter((e) => tabMode === "all" || visibleGameIds.has(e.gameId));
   const istDay = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(iso));
   const todayKey = istDay(new Date(clock).toISOString());
   const todayCount = windowedGames.filter((g) => istDay(g.kickoff) === todayKey).length;
@@ -535,39 +543,75 @@ export default function BasketballBoard({
       {tab === "props" ? (
         <>
           <SectionHead
-            eyebrow="Player picks"
-            title={props.length ? `${props.length} player picks worth a look` : "No player picks ready yet"}
+            eyebrow="Tonight's picks"
+            title={
+              props.length
+                ? richPlayers.length
+                  ? `${richPlayers.length} strong pick${richPlayers.length === 1 ? "" : "s"} with a fresh price`
+                  : "No strong pick right now"
+                : "No player picks yet"
+            }
             sub={
               props.length
-                ? `${strongCount} strong picks where the simulation and the player's real hit rates agree. Teammates-out picks show where a missing player changes who gets the shots. Open any player for every line and the reasoning.`
-                : "The NBA feed returned no player picks for today. Hit refresh, or check back closer to tip-off."
+                ? richPlayers.length
+                  ? "Ranked by edge over the bookmaker price. Tap a player for the reasoning and every line."
+                  : "Nothing meets the strong bar yet. Less certain picks are under More picks."
+                : `Board updated ${formatTimeIST(board.refresh?.lastSuccessAt ?? board.fetchedAt)}. Picks usually appear a few hours before tip-off.`
             }
           />
-          {((board.topGaps?.length ?? 0) + (board.experimentalGaps?.length ?? 0)) > 0 && (
-            <div className="mb-7 rounded-[4px] border border-white/[0.08] bg-white/[0.02] p-4 sm:p-5">
-              <div className="mono mb-1.5 text-[11px] uppercase tracking-wider text-[var(--accent)]">Today&apos;s top gaps · ranked by edge</div>
-              <p className="mb-3 text-[12px] leading-relaxed text-[var(--muted)]">
-                Real bookmaker lines only, ranked by model % minus no-vig market %, with the age of the quote. Experimental teammate-out gaps are labelled and tracked separately — not recommended bets.
-              </p>
-              <ul className="space-y-1.5">
-                {[...(board.topGaps ?? []), ...(board.experimentalGaps ?? [])].slice(0, 25).map((g) => (
-                  <li key={g.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-[4px] border border-white/[0.06] bg-black/20 px-2.5 py-1.5 text-[11.5px]">
-                    {g.experimental && <span className="rounded-[3px] border border-[var(--amber)]/40 px-1 text-[9.5px] uppercase tracking-wide text-[var(--amber)]">Experimental</span>}
-                    <span className="font-semibold text-[var(--heading)]">{g.label}</span>
-                    <span className="text-[var(--faint)]">{g.bookmaker ?? g.source}</span>
-                    <span className="mono text-[var(--ink)]">{g.odds != null ? g.odds.toFixed(2) : "no price"}</span>
-                    <span className="mono text-[var(--muted)]">model {pct(g.modelPct)}</span>
-                    <span className="mono text-[var(--muted)]">market {g.marketPct != null ? pct(g.marketPct) : "—"}</span>
-                    <span className={`mono font-semibold ${g.edge != null && g.edge >= 0 ? "text-[var(--accent)]" : "text-[var(--red)]"}`}>
-                      edge {g.edge != null ? `${g.edge >= 0 ? "+" : ""}${(g.edge * 100).toFixed(1)}pp` : "—"}
-                    </span>
-                    <span className="mono text-[var(--faint)]">
-                      {g.quoteAgeSec != null ? `${Math.round(g.quoteAgeSec)}s old` : "quote age unknown"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+          {topPlayers.length > 0 && (
+            <div className="mb-4 space-y-3">
+              {topPlayers.map((pl) => (
+                <PlayerCard
+                  key={pl.id}
+                  player={pl}
+                  open={openId === pl.id}
+                  onToggle={() => setOpenId(openId === pl.id ? null : pl.id)}
+                />
+              ))}
             </div>
+          )}
+          <MorePicks count={moreCount}>
+            <div className="space-y-3">
+              {[...extraGreenPlayers, ...morePlayers].map((pl) => (
+                <PlayerCard
+                  key={pl.id}
+                  player={pl}
+                  open={openId === pl.id}
+                  onToggle={() => setOpenId(openId === pl.id ? null : pl.id)}
+                />
+              ))}
+            </div>
+          </MorePicks>
+          {((board.topGaps?.length ?? 0) + (board.experimentalGaps?.length ?? 0)) > 0 && (
+            <details className="mb-4 rounded-[4px] border border-white/[0.08] bg-white/[0.02] px-4 py-3 sm:px-5">
+              <summary className="mono cursor-pointer list-none py-1 text-[11px] uppercase tracking-wider text-[var(--muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+                Today&apos;s top gaps ({Math.min(25, (board.topGaps?.length ?? 0) + (board.experimentalGaps?.length ?? 0))}) · select to view
+              </summary>
+              <ul className="mt-3 space-y-1.5 border-t border-white/[0.07] pt-3">
+                {[...(board.topGaps ?? []), ...(board.experimentalGaps ?? [])].slice(0, 25).map((g) => {
+                  const priced = g.odds != null && g.odds > 1;
+                  return (
+                    <li key={g.id} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-[4px] border border-white/[0.06] bg-black/20 px-2.5 py-1.5 text-[11.5px]">
+                      {g.experimental && <span className="rounded-[3px] border border-[var(--amber)]/40 px-1 text-[9.5px] uppercase tracking-wide text-[var(--amber)]">Experimental</span>}
+                      <span className="font-semibold text-[var(--heading)]">{g.label}</span>
+                      {priced && <span className="text-[var(--faint)]">{g.bookmaker ?? g.source}</span>}
+                      {priced && <span className="mono text-[var(--ink)]">{g.odds!.toFixed(2)}</span>}
+                      <span className="mono text-[var(--muted)]">model {pct(g.modelPct)}</span>
+                      {priced && g.marketPct != null && <span className="mono text-[var(--muted)]">market {pct(g.marketPct)}</span>}
+                      {priced && g.edge != null && (
+                        <span className={`mono font-semibold ${g.edge >= 0 ? "text-[var(--accent)]" : "text-[var(--red)]"}`}>
+                          edge {g.edge >= 0 ? "+" : ""}{(g.edge * 100).toFixed(1)}pp
+                        </span>
+                      )}
+                      {priced && g.quoteAgeSec != null && (
+                        <span className="mono text-[var(--faint)]">{Math.round(g.quoteAgeSec / 60)}m old</span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </details>
           )}
           {(board.buyTargets?.length ?? 0) > 0 && (
             <details className="mb-7 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.05] px-4 py-3 sm:px-5">
@@ -575,14 +619,21 @@ export default function BasketballBoard({
                 Buy targets · no real line offered ({board.buyTargets.length})
               </summary>
               <p className="mt-1 mb-2 text-[12px] text-[var(--muted)]">
-                Where no bookmaker line exists, these are the lines worth watching — built from the model projection minus its uncertainty (never a line next to the projection).
+                Lines worth watching if a bookmaker offers them — no real line exists yet.
               </p>
               <ul className="space-y-1.5 border-t border-white/[0.07] pt-3">
                 {board.buyTargets.slice(0, 40).map((t) => (
-                  <li key={`${t.playerId}-${t.stat}`} className="text-[12px] leading-snug">
+                  <li key={`${t.playerId}-${t.stat}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[12px] leading-snug">
                     <span className="font-semibold text-[var(--heading)]">{t.playerName}</span>
-                    <span className="text-[var(--faint)]"> · {t.statLabel} · {t.team} vs {t.opp}</span>
-                    <div className="text-[var(--amber)]">{t.text}</div>
+                    <span className="text-[var(--faint)]">{t.statLabel} · {t.team} vs {t.opp}</span>
+                    <span className="mono text-[var(--amber)]">
+                      {[
+                        t.over ? `Over ${t.over.line} at ${t.over.minOdds.toFixed(2)}+` : null,
+                        t.under ? `Under ${t.under.line} at ${t.under.minOdds.toFixed(2)}+` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -616,31 +667,35 @@ export default function BasketballBoard({
               </div>
             </details>
           )}
-          {board.gapEdges?.filter((e) => tabMode === "all" || visibleGameIds.has(e.gameId)).length > 0 && (
-            <div className="mb-7 rounded-[4px] border border-[var(--accent)]/30 bg-[var(--accent)]/[0.06] p-5">
-              <div className="mono mb-1.5 text-[11px] uppercase tracking-wider text-[var(--accent)]">Teammates out · best picks when a key player sits</div>
-              <p className="mb-4 text-[12px] leading-relaxed text-[var(--muted)]">
-                The model checks who is out, then measures how each teammate actually played in the games that player missed. These are the picks boosted most by those splits — not just a flat minutes bump.
-              </p>
-              <div className="space-y-3">
-                {board.gapEdges.filter((e) => tabMode === "all" || visibleGameIds.has(e.gameId)).map((e) => (
-                  <div key={`${e.playerId}-${e.stat}-${e.line}`} className="rounded-[4px] border border-white/[0.07] bg-black/20 px-3.5 py-3">
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                      <span className="text-[13.5px] font-semibold text-[var(--heading)]">{e.playerName}</span>
-                      <span className="mono text-[12px] text-[var(--accent)]">
-                        {e.side === "over" ? "Over" : "Under"} {e.line} {e.statLabel}
+          {visibleGapEdges.length > 0 && (
+            <details className="mb-4 rounded-[4px] border border-[var(--accent)]/30 bg-[var(--accent)]/[0.06] px-4 py-3 sm:px-5">
+              <summary className="mono cursor-pointer list-none py-1 text-[11px] uppercase tracking-wider text-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+                Teammates out · boosted picks ({visibleGapEdges.length}) · select to view
+              </summary>
+              <div className="mt-3 space-y-2 border-t border-white/[0.07] pt-3">
+                {visibleGapEdges.map((e) => (
+                  <details key={`${e.playerId}-${e.stat}-${e.line}`} className="rounded-[4px] border border-white/[0.07] bg-black/20 px-3 py-2">
+                    <summary className="cursor-pointer list-none text-[12.5px] leading-snug">
+                      <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        <span className="text-[var(--faint)]">{e.missing.slice(0, 2).join(", ")} out →</span>
+                        <span className="font-semibold text-[var(--heading)]">{e.playerName}</span>
+                        <span className="mono text-[var(--accent)]">
+                          {e.side === "over" ? "Over" : "Under"} {e.line} {e.statLabel}
+                        </span>
                       </span>
-                      <span className="mono ml-auto text-[12px] text-[var(--heading)]">{pct(e.prob)} <span className="text-[var(--faint)]">chance</span></span>
+                      <span className="mono mt-0.5 block text-[11px] text-[var(--muted)]">
+                        {e.baselineMu.toFixed(1)} → {e.mu.toFixed(1)}
+                        {e.hitWithout ? ` · hit ${e.hitWithout.hits}/${e.hitWithout.n}` : ""}
+                      </span>
+                    </summary>
+                    <div className="mono mt-2 border-t border-white/[0.07] pt-2 text-[11px] leading-relaxed text-[var(--faint)]">
+                      {e.team} vs {e.opp} · chance {pct(e.prob)} (was {pct(e.baselineProb)})
                     </div>
-                    <div className="mono mt-1.5 text-[11px] leading-relaxed text-[var(--faint)]">
-                      {e.team} vs {e.opp} · projection {e.mu.toFixed(1)} (was {e.baselineMu.toFixed(1)} before the gap) · chance before the boost {pct(e.baselineProb)}
-                      {e.hitWithout ? ` · hit ${e.hitWithout.hits}/${e.hitWithout.n} in games the teammate sat` : ""}
-                    </div>
-                    <div className="mt-2 break-words text-[12.5px] leading-relaxed text-[var(--muted)]">{e.reason}</div>
-                  </div>
+                    <div className="mt-1 break-words text-[12.5px] leading-relaxed text-[var(--muted)]">{e.reason}</div>
+                  </details>
                 ))}
               </div>
-            </div>
+            </details>
           )}
           {board.connections?.filter((c) => tabMode === "all" || visibleGameIds.has(c.gameId)).length > 0 && (
             <details className="mb-7 rounded-[4px] border border-white/[0.08] bg-white/[0.02] px-4 py-3 sm:px-5">
@@ -657,29 +712,6 @@ export default function BasketballBoard({
                 ))}
               </div>
             </details>
-          )}
-          <div className="space-y-3">
-            {richPlayers.map((pl) => (
-              <PlayerCard key={pl.id} player={pl} open={openId === pl.id} onToggle={() => setOpenId(openId === pl.id ? null : pl.id)} />
-            ))}
-          </div>
-          {!richPlayers.length && props.length > 0 && (
-            <p className="empty-note mt-3">No strong player picks right now. Less certain picks are under More picks.</p>
-          )}
-          <MorePicks count={otherProps.length}>
-            <div className="space-y-3">
-              {morePlayers.map((pl) => (
-                <PlayerCard key={pl.id} player={pl} open={openId === pl.id} onToggle={() => setOpenId(openId === pl.id ? null : pl.id)} />
-              ))}
-            </div>
-          </MorePicks>
-          {!props.length && (
-            <div className="card p-8 text-center">
-              <p className="text-[15px] font-semibold text-[var(--heading)]">No player picks ready right now</p>
-              <p className="mx-auto mt-2 max-w-md text-[13px] leading-relaxed text-[var(--muted)]">
-                Player picks usually appear a few hours before tip-off. Try refresh, or switch to the Games tab for game predictions.
-              </p>
-            </div>
           )}
         </>
       ) : (
