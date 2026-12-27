@@ -718,12 +718,13 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
 }
 
 const SPORT_PATHS: Record<SportsBoard["sport"], string> = {
-  mlb: "/baseball",
+  mlb: "/",
   tennis: "/tennis",
 };
 
 function OtherSports({ boards, tab, now }: { boards: SportsBoard[]; tab: TabKey; now: string }) {
-  if (boards.length === 0) return null;
+  const activeBoards = boards.filter((b) => b.sport !== "mlb");
+  if (activeBoards.length === 0) return null;
   const nowMs = Date.parse(now);
   return (
     <section className="mt-14">
@@ -739,7 +740,7 @@ function OtherSports({ boards, tab, now }: { boards: SportsBoard[]; tab: TabKey;
         sub="Each enabled sport is listed separately with its own model. Disabled sports are not fetched and never appear here."
       />
       <div className="grid gap-5">
-        {boards.map((board) => {
+        {activeBoards.map((board) => {
           const games = board.games
             .filter((g) => {
               const t = Date.parse(g.date);

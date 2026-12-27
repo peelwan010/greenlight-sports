@@ -15,7 +15,7 @@ async function payload(now = new Date()) {
   const sports = await getResolvedSportSettings({ now, db });
   return {
     now: now.toISOString(),
-    sports,
+    sports: sports.filter((s) => s.key !== "mlb"),
     fixed: FIXED_SPORTS.map((s) => ({ ...s, enabled: true, source: "Always available year-round" })),
   };
 }
