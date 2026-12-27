@@ -3,12 +3,11 @@
  * Precompute the sport board responses and store them in D1 (feed_snapshots).
  * The free-plan Worker has a 10 ms CPU cap and cannot build these boards per
  * request, so the API routes serve these snapshots raw until the next run.
- * Keyed odds providers are fetched through /api/provider-raw (keys stay in Worker env).
+ * Keyed odds providers are fetched directly from GitHub Actions using repo secrets.
  */
 import fs from "node:fs";
 import { createServer } from "vite";
 
-const SITE = (process.env.SNAPSHOT_SITE_URL || "https://greenlight-sports.pages.dev").replace(/\/$/, "");
 const ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID || "";
 const API_TOKEN = process.env.CLOUDFLARE_API_TOKEN || "";
 const API_SECRET = process.env.API_SECRET || "";
@@ -103,39 +102,10 @@ globalThis[Symbol.for("__cloudflare-context__")] = {
   ctx: { waitUntil() {}, passThroughOnException() {} },
 };
 
-// Provider keys stay in the Worker; rewrite keyed provider calls through /api/provider-raw.
-const KEYED_HOSTS = new Set(["api.prop-line.com", "evqbet.com", "data.unabated.com"]);
-process.env.PROPLINE_API_KEY ||= "via-worker";
-process.env.EVQBET_API_KEY ||= "via-worker";
-process.env.UNABATED_API_KEY ||= "via-worker";
+// Keyed odds providers use repo secrets passed into this job; add request timeouts.
 const realFetch = globalThis.fetch.bind(globalThis);
-const boundedInit = (init) => (init?.signal ? init : { ...(init ?? {}), signal: AbortSignal.timeout(20_000) });
-globalThis.fetch = async (input, init) => {
-  const safeInit = boundedInit(init);
-  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url;
-  let parsed;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return realFetch(input, safeInit);
-  }
-  const host = parsed.hostname;
-  const keyed = [...KEYED_HOSTS].some((h) => host === h || host.endsWith(`.${h}`));
-  if (!keyed) return realFetch(input, safeInit);
-  const res = await realFetch(`${SITE}/api/provider-raw`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-api-secret": API_SECRET },
-    body: JSON.stringify({ url: parsed.toString() }),
-    signal: safeInit?.signal,
-  });
-  if (!res.ok && res.headers.get("content-type")?.includes("json")) {
-    const text = await res.text();
-    let message = `provider-raw HTTP ${res.status}`;
-    try { message += `: ${JSON.parse(text).error ?? ""}`; } catch {}
-    throw new Error(message);
-  }
-  return res;
-};
+globalThis.fetch = (input, init) =>
+  realFetch(input, init?.signal ? init : { ...(init ?? {}), signal: AbortSignal.timeout(20_000) });
 
 const server = await createServer({
   root: new URL("..", import.meta.url).pathname,

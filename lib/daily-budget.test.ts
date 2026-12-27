@@ -120,13 +120,13 @@ describe("D1 write budget", () => {
   it("reserves and refunds live D1 rows through the shared counter", async () => {
     const db = sqliteDb();
     const reserved = await reserveD1WritesBudget(db, 40, { live: true, nowMs: NOW });
-    expect(reserved).toMatchObject({ allowed: true, used: 41, totalLimit: 90_000, regularLimit: 27_000, liveLimit: 63_000 });
+    expect(reserved).toMatchObject({ allowed: true, used: 41, totalLimit: 85_000, regularLimit: 25_500, liveLimit: 59_500 });
     await refundD1WritesBudget(db, 25, { live: true, nowMs: NOW });
     const next = await reserveD1WritesBudget(db, 1, { live: true, nowMs: NOW });
     expect(next).toMatchObject({ allowed: true, used: 18 });
   });
 
-  it("keeps a 70% live reserve of the 90% daily pool even with lower historical peaks", async () => {
+  it("keeps a 70% live reserve of the 85% daily pool even with lower historical peaks", async () => {
     const db = sqliteDb();
     const insert = (day: string, liveUsed: number) => db.prepare(
       `INSERT INTO provider_quota (provider, day, used, regular_used, live_used, live_until, updated_at)
@@ -137,16 +137,29 @@ describe("D1 write budget", () => {
     await insert("2026-12-14", 80_000); // 8 days before NOW: outside the window
     await insert("2026-12-22", 90_000); // today: excluded until the next UTC day
     let policy = await resolveD1WriteBudgetPolicy(db, NOW);
-    expect(policy.utilization).toBe(0.9);
-    expect(policy.liveLimit).toBe(63_000);
+    expect(policy.utilization).toBe(0.85);
+    expect(policy.liveLimit).toBe(59_500);
 
     await insert("2026-12-15", 30_000); // exactly 7 days before NOW: included
     policy = await resolveD1WriteBudgetPolicy(db, NOW);
-    expect(policy.liveLimit).toBe(63_000);
+    expect(policy.liveLimit).toBe(59_500);
 
-    // After UTC midnight, Dec 22 becomes completed but liveLimit stays capped at 70% of 90,000.
+    // After UTC midnight, Dec 22 becomes completed but liveLimit stays capped at 70% of 85,000.
     policy = await resolveD1WriteBudgetPolicy(db, Date.UTC(2026, 11, 23, 0, 1));
-    expect(policy.liveLimit).toBe(63_000);
+    expect(policy.liveLimit).toBe(59_500);
+  });
+
+  it("stops reserve (settlement) writes at 85% and leaves the margin for essential settings", async () => {
+    process.env.D1_DAILY_WRITE_LIMIT = "100";
+    const db = sqliteDb();
+    const settlement = await reserveD1WritesBudget(db, 84, { live: false, reserve: true, nowMs: NOW });
+    expect(settlement).toMatchObject({ allowed: true, used: 85 });
+    const stopped = await reserveD1WritesBudget(db, 1, { live: false, reserve: true, nowMs: NOW });
+    expect(stopped).toMatchObject({ allowed: false, reason: "exhausted" });
+    const setting = await reserveD1WritesBudget(db, 13, { live: false, essential: true, nowMs: NOW });
+    expect(setting).toMatchObject({ allowed: true, used: 99 });
+    const full = await reserveD1WritesBudget(db, 1, { live: false, essential: true, nowMs: NOW });
+    expect(full).toMatchObject({ allowed: false, reason: "exhausted" });
   });
 
   it("records migration 0014 in d1_migrations so a later deploy does not re-apply it", async () => {
@@ -162,7 +175,7 @@ describe("D1 write budget", () => {
   it("blocks regular writes past the daytime pace unless the live reserve is released", async () => {
     process.env.D1_DAILY_WRITE_LIMIT = "100";
     const db = sqliteDb();
-    // 90% of 100 = 90 total; 30% regular = 27. Noon: 50% (14) has accrued, less the tracking row.
+    // 85% of 100 = 85 total; 30% regular = 25. Noon: 50% (13) has accrued, less the tracking row.
     const tooMany = await reserveD1WritesBudget(db, 15, { live: false, nowMs: Date.UTC(2026, 11, 22, 12) });
     expect(tooMany.allowed).toBe(false);
     const small = await reserveD1WritesBudget(db, 5, { live: false, nowMs: Date.UTC(2026, 11, 22, 12) });

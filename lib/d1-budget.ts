@@ -28,7 +28,7 @@ export function d1DailyWriteLimit(): number {
   return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : D1_DEFAULT_DAILY_WRITE_LIMIT;
 }
 
-export const D1_DAILY_UTILIZATION = 0.9;
+export const D1_DAILY_UTILIZATION = 0.85;
 export const D1_LIVE_SHARE = 0.7;
 export const D1_REGULAR_SHARE = 1 - D1_LIVE_SHARE;
 export const D1_HISTORY_DAYS = 7;
@@ -88,7 +88,8 @@ export interface D1BudgetReservation {
  * Reserve rows (plus one row for the budget update itself) before writing.
  * Call refundD1WritesBudget with the rows the write did not actually change.
  */
-export function d1WriteBucket(opts: { live: boolean; reserve?: boolean }): BudgetBucket {
+export function d1WriteBucket(opts: { live: boolean; reserve?: boolean; essential?: boolean }): BudgetBucket {
+  if (opts.essential) return "essential";
   if (opts.reserve) return "reserve";
   return opts.live ? "live" : "regular";
 }
@@ -96,7 +97,7 @@ export function d1WriteBucket(opts: { live: boolean; reserve?: boolean }): Budge
 export async function reserveD1WritesBudget(
   db: D1Like | null,
   rows: number,
-  opts: { live: boolean; reserve?: boolean; catchUp?: boolean; nowMs?: number },
+  opts: { live: boolean; reserve?: boolean; essential?: boolean; catchUp?: boolean; nowMs?: number },
 ): Promise<D1BudgetReservation> {
   if (!db || rows <= 0) {
     const policyAllocation = allocateDailyBudget(d1DailyWriteLimit(), D1_REGULAR_SHARE, D1_DAILY_UTILIZATION);
@@ -107,13 +108,14 @@ export async function reserveD1WritesBudget(
     };
   }
   const nowMs = opts.nowMs ?? Date.now();
-  const borrowLive = !opts.live && !opts.reserve && d1LiveReserveReleased(nowMs);
+  const nonEssential = !opts.essential && !opts.reserve;
+  const borrowLive = !opts.live && nonEssential && d1LiveReserveReleased(nowMs);
   const policy = await resolveD1WriteBudgetPolicy(db, nowMs);
   const reservation = await reserveDailyBudget(db, policy, {
     bucket: d1WriteBucket(opts),
     liveActive: opts.live,
     borrowLive,
-    catchUp: !opts.live && !opts.reserve && opts.catchUp === true,
+    catchUp: !opts.live && nonEssential && opts.catchUp === true,
     cost: Math.floor(rows) + 1,
     nowMs,
   });
@@ -139,7 +141,7 @@ export async function reserveD1WritesBudget(
 export async function refundD1WritesBudget(
   db: D1Like | null,
   rows: number,
-  opts: { live: boolean; reserve?: boolean; nowMs?: number },
+  opts: { live: boolean; reserve?: boolean; essential?: boolean; nowMs?: number },
 ): Promise<void> {
   if (!db || rows <= 0) return;
   await refundDailyBudget(db, d1WriteBudgetPolicy(), {
@@ -155,7 +157,7 @@ export async function refundD1WritesBudget(
  */
 export async function reconcileD1WritesBudget(
   db: D1Like | null,
-  opts: { reserved: number; actual: number; live: boolean; reserve?: boolean; nowMs?: number },
+  opts: { reserved: number; actual: number; live: boolean; reserve?: boolean; essential?: boolean; nowMs?: number },
 ): Promise<void> {
   if (!db || (opts.reserved <= 0 && opts.actual <= 0)) return;
   const policy = await resolveD1WriteBudgetPolicy(db, opts.nowMs ?? Date.now());

@@ -428,15 +428,14 @@ export async function basketballLedgerRows(board: BasketballBoard, dataGenerated
       ratingsThrough: board.ratingsThrough ?? null,
       dataGeneratedAt,
     };
-    const picked = new Set<string>();
-    for (const p of player.recommended) {
-      if (!isVerifiedPropPick(p)) continue;
-      picked.add(p.key);
-      rows.push(propLedgerBase(player, p, ctx));
-    }
-    for (const p of player.allProps) {
-      if (picked.has(p.key)) continue;
-      if (!isTrackedVerdict(p.verdict) || !isVerifiedPropPick(p)) continue;
+    // One main real bookmaker line per player and stat, including skipped
+    // (neutral/avoid) verdicts; alternate lines are never stored. The pick's
+    // original prediction and odds are copied unchanged.
+    const storedStats = new Set<string>();
+    for (const p of [...player.recommended, ...player.allProps]) {
+      if (storedStats.has(p.stat)) continue;
+      if (p.isMainLine !== true || !isVerifiedPropPick(p)) continue;
+      storedStats.add(p.stat);
       rows.push(propLedgerBase(player, p, ctx));
     }
   }

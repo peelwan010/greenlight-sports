@@ -5,6 +5,7 @@ import { LIVE_QUOTE_MAX_AGE_MS, playerNamesMatch, quoteAgeSec } from "./market-m
 import { buildBuyTarget, marketPairNoVig } from "./value-gaps";
 
 export type PropStat = "pts" | "reb" | "ast" | "pra";
+export type ClosingStat = PropStat | "tpm";
 
 export interface ClosingPropLine {
   line: number;
@@ -15,7 +16,7 @@ export interface ClosingPropLine {
 }
 
 /** Keyed by normalized player name (and player id when known) -> stat -> real closing book line. */
-export type ClosingLinesMap = Record<string, Partial<Record<PropStat, ClosingPropLine>>>;
+export type ClosingLinesMap = Record<string, Partial<Record<ClosingStat, ClosingPropLine>>>;
 
 export interface PropLine {
   line: number;

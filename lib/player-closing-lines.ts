@@ -1,6 +1,6 @@
 import type { D1Like } from "./ledger-store";
 import { reconcileD1WritesBudget, reserveD1WritesBudget, rowsWrittenSum } from "./d1-budget";
-import type { ClosingLinesMap, PropStat } from "./live-player-projections";
+import type { ClosingLinesMap, ClosingStat } from "./live-player-projections";
 
 export interface ClosingLineInput {
   sport: string;
@@ -9,7 +9,7 @@ export interface ClosingLineInput {
   awayTeam: string;
   playerName: string;
   playerId?: string | null;
-  stat: PropStat;
+  stat: ClosingStat;
   line: number;
   overOdds?: number | null;
   underOdds?: number | null;
@@ -33,7 +33,7 @@ export function normTeam(raw: string): string {
     .trim();
 }
 
-const PROP_STATS = new Set<PropStat>(["pts", "reb", "ast", "pra"]);
+const PROP_STATS = new Set<ClosingStat>(["pts", "reb", "ast", "tpm", "pra"]);
 
 function median(values: number[]): number | null {
   const nums = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
@@ -226,7 +226,7 @@ export async function loadClosingLines(
   const out: ClosingLinesMap = {};
   const push = (r: any) => {
     const player = String(r.player_name ?? "");
-    const stat = String(r.stat ?? "") as PropStat;
+    const stat = String(r.stat ?? "") as ClosingStat;
     if (!PROP_STATS.has(stat)) return;
     const entry = {
       line: Number(r.line),

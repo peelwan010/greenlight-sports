@@ -491,6 +491,7 @@ export function parseProplineOdds(payload: unknown, retrievedAt: string = new Da
           eventAwayTeam: String(event?.away_team ?? ""),
           commenceTime: String(event?.commence_time ?? ""),
           isLive,
+          ...(lineType === "main" ? { isMain: true } : lineType === "alternate" ? { isMain: false } : {}),
         });
       }
     }

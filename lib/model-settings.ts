@@ -204,13 +204,13 @@ export async function loadSettings(db: D1Like | null | undefined): Promise<Model
 }
 
 export async function saveSettings(db: D1Like, settings: ModelSettings, updatedAt: string): Promise<ModelSettings> {
-  const budget = await reserveD1WritesBudget(db, 1, { live: false });
+  const budget = await reserveD1WritesBudget(db, 1, { live: false, essential: true });
   if (!budget.allowed) throw new Error(`D1 write budget unavailable: ${budget.reason ?? "exhausted"}`);
   const next = normalizeSettings({ ...settings, updatedAt });
   const res = await db.prepare(
     "INSERT INTO model_settings (key, value, version, updated_at) VALUES ('active', ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, version = excluded.version, updated_at = excluded.updated_at",
   ).bind(JSON.stringify(next), next.version, updatedAt).run();
-  await reconcileD1WritesBudget(db, { reserved: 1, actual: rowsWrittenOf(res, 1), live: false });
+  await reconcileD1WritesBudget(db, { reserved: 1, actual: rowsWrittenOf(res, 1), live: false, essential: true });
   cache = { db, value: next, at: Date.now() };
   return next;
 }
@@ -225,13 +225,13 @@ export interface ExperimentRow {
 }
 
 export async function saveExperiment(db: D1Like, row: Omit<ExperimentRow, "createdAt"> & { createdAt?: string }): Promise<void> {
-  const budget = await reserveD1WritesBudget(db, 1, { live: false });
+  const budget = await reserveD1WritesBudget(db, 1, { live: false, essential: true });
   if (!budget.allowed) throw new Error(`D1 write budget unavailable: ${budget.reason ?? "exhausted"}`);
   const createdAt = row.createdAt ?? new Date().toISOString();
   const res = await db.prepare(
     "INSERT OR REPLACE INTO model_experiments (id, created_at, settings_version, accepted, summary, detail) VALUES (?, ?, ?, ?, ?, ?)",
   ).bind(row.id, createdAt, row.settingsVersion, row.accepted ? 1 : 0, row.summary, row.detail).run();
-  await reconcileD1WritesBudget(db, { reserved: 1, actual: rowsWrittenOf(res, 1), live: false });
+  await reconcileD1WritesBudget(db, { reserved: 1, actual: rowsWrittenOf(res, 1), live: false, essential: true });
 }
 
 export async function recentExperiments(db: D1Like, limit = 20): Promise<ExperimentRow[]> {

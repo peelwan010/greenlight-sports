@@ -56,7 +56,7 @@ describe("operations snapshot", () => {
     expect(result.migrationReady).toBe(true);
     expect(result.budget).toMatchObject({ day: "2026-12-24", proplineUsed: 20, d1Used: 1000 });
     expect(result.budget?.proplineLimit).toBe(900);
-    expect(result.budget?.d1RegularLimit).toBe(27_000);
+    expect(result.budget?.d1RegularLimit).toBe(25_500);
     expect(result.budget?.d1NewWritesPaused).toBe(false);
   });
 

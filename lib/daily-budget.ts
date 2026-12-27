@@ -1,6 +1,6 @@
 import type { D1Like } from "./ledger-store";
 
-export type BudgetBucket = "regular" | "live" | "reserve";
+export type BudgetBucket = "regular" | "live" | "reserve" | "essential";
 
 export interface DailyBudgetPolicy {
   /** Counter namespace in provider_quota, e.g. "propline" or "d1_writes". */
@@ -146,27 +146,28 @@ export async function reserveDailyBudget(
   if (bucket === "live" && !opts.liveActive) {
     return resultFrom(false, allocation, 0, 0, 0, false, "live_inactive");
   }
-  // The reserve slice (unused utilization margin) is held for board snapshots and
-  // settlement, so regular/live work can never spend it. Reserve spending is capped
-  // only by the full plan limit.
-  const reserveTotal = Math.max(allocation.total, Math.floor(policy.planLimit));
-  const totalCap = bucket === "reserve" ? reserveTotal : allocation.total;
-  const regularCap = bucket === "live" || bucket === "reserve"
+  // Regular, live and reserve (settlement/archive) work share the non-essential cap.
+  // Only essential writes (settings and login) may use the margin held for them and
+  // board snapshots, up to the full plan limit.
+  const planCap = Math.floor(policy.planLimit);
+  const totalCap = bucket === "essential" ? planCap : allocation.total;
+  const regularCap = bucket === "live" || bucket === "reserve" || bucket === "essential"
     ? totalCap
     : opts.borrowLive
       ? allocation.total
       : opts.catchUp
         ? catchUpRegularCap(allocation.regular)
         : Math.min(allocation.regular, regularAllowanceAt(allocation.regular, nowMs));
-  const bucketCap = bucket === "live" ? allocation.live : bucket === "reserve" ? reserveTotal : regularCap;
+  const bucketCap = bucket === "live" ? allocation.live : bucket === "regular" ? regularCap : totalCap;
   if (cost > totalCap || cost > bucketCap) {
-    return resultFrom(false, allocation, 0, 0, 0, false, bucket === "live" ? "live_reserve" : "regular_pace");
+    const reason = bucket === "live" ? "live_reserve" : bucket === "regular" ? "regular_pace" : "exhausted";
+    return resultFrom(false, allocation, 0, 0, 0, false, reason);
   }
 
   const regularCost = bucket === "regular" ? cost : 0;
   const liveCost = bucket === "live" ? cost : 0;
-  const dbRegularCap = bucket === "reserve" ? totalCap : regularCap;
-  const dbLiveCap = bucket === "reserve" ? totalCap : allocation.live;
+  const dbRegularCap = bucket === "regular" ? regularCap : totalCap;
+  const dbLiveCap = bucket === "live" ? allocation.live : totalCap;
   if (db) {
     try {
       const res = await db
@@ -203,7 +204,13 @@ export async function reserveDailyBudget(
         const regularUsed = Number(cur.regular_used ?? 0);
         const liveUsed = Number(cur.live_used ?? 0);
         const reason =
-          used + cost > allocation.total ? "exhausted" : bucket === "live" ? "live_reserve" : "regular_pace";
+          used + cost > totalCap
+            ? "exhausted"
+            : bucket === "live"
+              ? "live_reserve"
+              : bucket === "regular"
+                ? "regular_pace"
+                : "exhausted";
         return resultFrom(false, allocation, used, regularUsed, liveUsed, true, reason);
       }
       // A shared database that cannot confirm the reservation must not silently

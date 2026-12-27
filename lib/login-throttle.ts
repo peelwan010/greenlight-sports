@@ -194,7 +194,7 @@ export async function reserveLoginAttempt(
 
   let budget: { allowed: boolean };
   try {
-    budget = await reserveD1WritesBudget(db, 2, { live: false, nowMs });
+    budget = await reserveD1WritesBudget(db, 2, { live: false, essential: true, nowMs });
   } catch {
     return reserveMemoryAttempt(clientKey, dayKey, nowMs);
   }
@@ -268,7 +268,7 @@ export async function reserveLoginAttempt(
       ),
     ]);
   } catch {
-    await refundD1WritesBudget(db, 2, { live: false, nowMs }).catch(() => {});
+    await refundD1WritesBudget(db, 2, { live: false, essential: true, nowMs }).catch(() => {});
     return reserveMemoryAttempt(clientKey, dayKey, nowMs);
   }
 
@@ -276,10 +276,10 @@ export async function reserveLoginAttempt(
   const clientRow = results?.[1]?.results?.[0] as { failures?: number; locked_until?: number } | undefined;
   const counted = statementChanged(results?.[0]) && statementChanged(results?.[1]);
   if (counted) {
-    await reconcileD1WritesBudget(db, { reserved: 2, actual: rowsWrittenSum(results), live: false, nowMs }).catch(() => {});
+    await reconcileD1WritesBudget(db, { reserved: 2, actual: rowsWrittenSum(results), live: false, essential: true, nowMs }).catch(() => {});
   }
   if (!counted || !dayRow || !clientRow) {
-    await refundD1WritesBudget(db, 2, { live: false, nowMs }).catch(() => {});
+    await refundD1WritesBudget(db, 2, { live: false, essential: true, nowMs }).catch(() => {});
     let after: LoginThrottleState;
     try {
       after = await readLoginThrottle(db, clientKey, dayKey, nowMs);
@@ -316,11 +316,11 @@ export async function clearClientFailures(db: D1Like | null, clientKey: string, 
     memory().delete(clientKey);
     return;
   }
-  const budget = await reserveD1WritesBudget(db, 1, { live: false, nowMs });
+  const budget = await reserveD1WritesBudget(db, 1, { live: false, essential: true, nowMs });
   if (!budget.allowed) return;
   const res = await db
     .prepare("UPDATE login_attempts SET failures = 0, locked_until = 0, updated_at = ? WHERE key = ?")
     .bind(nowMs, clientKey)
     .run();
-  await reconcileD1WritesBudget(db, { reserved: 1, actual: rowsWrittenOf(res, 1), live: false, nowMs }).catch(() => {});
+  await reconcileD1WritesBudget(db, { reserved: 1, actual: rowsWrittenOf(res, 1), live: false, essential: true, nowMs }).catch(() => {});
 }

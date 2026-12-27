@@ -76,6 +76,8 @@ export interface PropPick {
   consistency: number;
   verdict: Verdict;
   kind: "recommended" | "alt" | "milestone";
+  /** True when this exact line is the bookmaker's main real line for the player and stat. */
+  isMainLine?: boolean;
   oppFactor: number;
   blendedHit: number;
   baselineMu?: number;
@@ -132,6 +134,8 @@ export interface PlayerMarket {
   eventAwayTeam?: string;
   commenceTime?: string;
   isLive?: boolean;
+  /** Provider's own main/alternate classification, when it supplies one. */
+  isMain?: boolean;
 }
 
 export interface BballPlayer {
@@ -375,6 +379,16 @@ const MAX_QUOTE_AGE_MS = PREGAME_QUOTE_MAX_AGE_MS;
 
 const normalizeMarketId = (raw: unknown) => String(raw ?? "").replace(/^nba:/i, "").trim();
 
+export const CLOSING_LINE_WINDOW_MS = 60 * 60_000;
+export const CLOSING_LINE_GRACE_MS = 5 * 60_000;
+
+/** True in the window just before tip-off where the pregame quote is the closing line. */
+export function isNearTipOff(kickoff: string, nowMs: number, windowMs: number = CLOSING_LINE_WINDOW_MS): boolean {
+  const start = Date.parse(kickoff);
+  if (!Number.isFinite(start)) return false;
+  return nowMs >= start - windowMs && nowMs <= start + CLOSING_LINE_GRACE_MS;
+}
+
 function isFreshPlayerMarket(m: PlayerMarket, nowMs: number, phase: "pre" | "live" = "pre"): boolean {
   const stamp = Date.parse(m.providerTimestamp || m.retrievedAt || "");
   if (!Number.isFinite(stamp)) return false;
@@ -410,10 +424,61 @@ export function playerMarketLines(
  * Evaluate every bookmaker-offered line for a player and pick the best priced
  * side. Lines come from the bookmaker, never from the model threshold.
  */
+/**
+ * Pick the single main real bookmaker line for a player/stat: the provider's
+ * main line when it marks one (consensus across books, nearest the model line
+ * on ties), otherwise the most-quoted offered line nearest the model line.
+ */
+export function mainPlayerMarketLine(args: {
+  markets: PlayerMarket[];
+  lines: number[];
+  stat: BballStat;
+  playerId?: string;
+  playerName?: string;
+  nowMs: number;
+  preferredLine?: number | null;
+}): number | null {
+  const lines = [...new Set(args.lines)].filter((l) => Number.isFinite(l) && l > 0);
+  if (!lines.length) return null;
+  const pid = args.playerId ? normalizeMarketId(args.playerId) : "";
+  const fresh = args.markets.filter((m) => {
+    if (m.stat !== args.stat || !isFreshPlayerMarket(m, args.nowMs)) return false;
+    const mpid = normalizeMarketId(m.playerId);
+    if (pid && mpid && mpid === pid) return true;
+    return Boolean(args.playerName) && playerNamesMatch(m.playerName, args.playerName);
+  });
+  const counts = (markets: PlayerMarket[]) => {
+    const map = new Map<number, number>();
+    for (const m of markets) {
+      const offered = lines.find((l) => Math.abs(l - m.line) < 0.01);
+      if (offered === undefined) continue;
+      map.set(offered, (map.get(offered) ?? 0) + 1);
+    }
+    return map;
+  };
+  const choose = (map: Map<number, number>): number | null => {
+    if (!map.size) return null;
+    const pref = args.preferredLine ?? null;
+    return [...map.entries()].sort((a, b) =>
+      b[1] - a[1]
+      || (pref !== null ? Math.abs(a[0] - pref) - Math.abs(b[0] - pref) : 0)
+      || a[0] - b[0],
+    )[0][0];
+  };
+  const main = choose(counts(fresh.filter((m) => m.isMain === true)));
+  if (main !== null) return main;
+  const all = choose(counts(fresh));
+  if (all !== null) return all;
+  if (args.preferredLine != null) {
+    return lines.reduce((best, l) => (Math.abs(l - args.preferredLine!) < Math.abs(best - args.preferredLine!) ? l : best), lines[0]);
+  }
+  return null;
+}
+
 export function evaluateAvailableLines(args: {
   stat: BballStat; lines: number[]; mu: number; sd: number; series: number[]; prevSeries: number[];
   oppFactor: number; baselineMu?: number; withoutSeries?: number[]; settings?: ModelSettings;
-  playerId?: string; playerName?: string; markets: PlayerMarket[]; nowMs?: number;
+  playerId?: string; playerName?: string; markets: PlayerMarket[]; nowMs?: number; preferredLine?: number;
 }): { rec: PropPick | null; all: PropPick[] } {
   const nowMs = args.nowMs ?? Date.now();
   const lines = [...new Set(args.lines)].filter((line) => Number.isFinite(line) && line > 0).sort((a, b) => a - b);
@@ -428,6 +493,11 @@ export function evaluateAvailableLines(args: {
     return pick;
   });
   attachPlayerMarkets(evaluated, args.markets, nowMs);
+  const mainLine = mainPlayerMarketLine({
+    markets: args.markets, lines, stat: args.stat, playerId: args.playerId, playerName: args.playerName,
+    nowMs, preferredLine: args.preferredLine ?? null,
+  });
+  for (const pick of evaluated) pick.isMainLine = mainLine !== null && Math.abs(pick.line - mainLine) < 0.01;
   const verified = evaluated.filter((p) => p.marketVerified === true && p.decimalOdds != null);
   if (!verified.length) return { rec: null, all: evaluated };
   const valueScore = (p: PropPick) => {
@@ -670,7 +740,7 @@ function buildPlayerProps(args: {
     const marketEvaluation = offeredLines.length
       ? evaluateAvailableLines({
           stat, lines: offeredLines, mu, sd, series, prevSeries, oppFactor: factor, baselineMu, withoutSeries, settings,
-          playerId: player.id, playerName: player.name, markets: args.playerMarkets ?? [], nowMs,
+          playerId: player.id, playerName: player.name, markets: args.playerMarkets ?? [], nowMs, preferredLine: mainLine,
         })
       : null;
 
@@ -1141,32 +1211,6 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
   const pregameMarkets = propline.markets.filter((m) => !m.isLive);
   const gameMarketsByGame = new Map<BballGame, PlayerMarket[]>();
   for (const game of games) gameMarketsByGame.set(game, pregameMarkets.filter(buildMarketMatcher(game)));
-  if (pregameMarkets.length) {
-    const closingInputs: ClosingLineInput[] = [];
-    for (const game of games) {
-      const gm = gameMarketsByGame.get(game) ?? [];
-      for (const m of gm) {
-        if (m.stat !== "pts" && m.stat !== "reb" && m.stat !== "ast" && m.stat !== "pra") continue;
-        closingInputs.push({
-          sport: "basketball",
-          eventDate: game.kickoff.slice(0, 10),
-          homeTeam: game.home.name,
-          awayTeam: game.away.name,
-          playerName: m.playerName,
-          playerId: m.playerId || null,
-          stat: m.stat,
-          line: m.line,
-          overOdds: m.overOdds,
-          underOdds: m.underOdds,
-          bookmaker: m.bookmaker,
-          commenceTime: m.commenceTime ?? game.kickoff,
-        });
-      }
-    }
-    if (closingInputs.length) {
-      await recordPlayerClosingLines(closingInputs, opts.now ?? new Date()).catch((e) => console.error("closing lines", e));
-    }
-  }
   const players: BballPlayer[] = [];
   const teamMaxDate: Record<string, string> = {};
   for (const p of Object.values(data.players ?? {}) as any[]) {
@@ -1196,6 +1240,57 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
           nowMs,
         }));
       }
+    }
+  }
+
+  // Capture closing lines only for the stored main real lines, near tip-off.
+  if (pregameMarkets.length) {
+    const closingInputs: ClosingLineInput[] = [];
+    const storedStatsByPlayer = new Map<string, Set<string>>();
+    for (const player of players) {
+      const stats = new Set<string>();
+      for (const pick of [...player.recommended, ...player.allProps]) {
+        if (stats.has(pick.stat) || pick.isMainLine !== true || pick.marketVerified !== true) continue;
+        stats.add(pick.stat);
+      }
+      storedStatsByPlayer.set(player.id, stats);
+    }
+    for (const game of games) {
+      if (!isNearTipOff(game.kickoff, nowMs)) continue;
+      const gm = gameMarketsByGame.get(game) ?? [];
+      for (const player of players) {
+        if (player.gameId !== game.id) continue;
+        const stats = storedStatsByPlayer.get(player.id);
+        if (!stats?.size) continue;
+        const storedPicks = [...player.recommended, ...player.allProps].filter((pick) =>
+          pick.isMainLine === true && pick.marketVerified === true && stats.has(pick.stat));
+        const seen = new Set<string>();
+        for (const pick of storedPicks) {
+          if (seen.has(pick.stat)) continue;
+          seen.add(pick.stat);
+          for (const m of gm) {
+            if (m.stat !== pick.stat || !isFreshPlayerMarket(m, nowMs)) continue;
+            if (Math.abs(m.line - pick.line) > 0.01 || !marketMatchesPlayer(m, player.id, player.name)) continue;
+            closingInputs.push({
+              sport: "basketball",
+              eventDate: game.kickoff.slice(0, 10),
+              homeTeam: game.home.name,
+              awayTeam: game.away.name,
+              playerName: m.playerName,
+              playerId: m.playerId || null,
+              stat: m.stat,
+              line: m.line,
+              overOdds: m.overOdds,
+              underOdds: m.underOdds,
+              bookmaker: m.bookmaker,
+              commenceTime: m.commenceTime ?? game.kickoff,
+            });
+          }
+        }
+      }
+    }
+    if (closingInputs.length) {
+      await recordPlayerClosingLines(closingInputs, now).catch((e) => console.error("closing lines", e));
     }
   }
 

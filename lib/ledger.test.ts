@@ -66,10 +66,11 @@ function basketballBoard() {
   });
   const quote = { marketVerified: true, lineSource: "bookmaker", decimalOdds: 1.91, bookmaker: "DraftKings", noVigProb: 0.55 };
   const recommended = [
-    pick("pts", "over", 24.5, "green", "recommended", quote),
-    pick("tpm", "under", 3.5, "lean", "recommended", { ...quote, decimalOdds: 2.05, bookmaker: "FanDuel", noVigProb: 0.52 }),
+    pick("pts", "over", 24.5, "green", "recommended", { ...quote, isMainLine: true }),
+    pick("tpm", "under", 3.5, "lean", "recommended", { ...quote, decimalOdds: 2.05, bookmaker: "FanDuel", noVigProb: 0.52, isMainLine: true }),
+    pick("reb", "over", 9.5, "neutral", "recommended", { ...quote, decimalOdds: 1.87, bookmaker: "DraftKings", noVigProb: 0.51, isMainLine: true }),
   ];
-  const allProps = [...recommended, pick("pts", "over", 27.5, "green", "milestone", quote), pick("reb", "over", 9.5, "neutral", "alt")];
+  const allProps = [...recommended, pick("pts", "over", 27.5, "green", "milestone", { ...quote, isMainLine: false }), pick("ast", "over", 7.5, "green", "alt", { ...quote, isMainLine: false })];
   const player = { id: "p1", name: "LeBron James", team: "LAL", gameId: "nba1", recommended, allProps };
   return { fetchedAt: new Date().toISOString(), ratingsThrough: "2026-12-17", games: [game], players: [player] } as any;
 }
@@ -90,17 +91,23 @@ describe("ledger recording", () => {
     expect(home.ruleVersion).toBe("verdict-rules-v1");
   });
 
-  it("records basketball team picks and recommended + green alt props with their lines", async () => {
+  it("records one verified main real line per player/stat including skips, never alternate lines", async () => {
     const rows = await basketballLedgerRows(basketballBoard(), "2026-12-18T00:00:00Z");
     const keys = rows.map((r) => r.selectionKey).sort();
-    expect(keys).toEqual(["ml_home", "player:p1:pts:over:24.5", "player:p1:pts:over:27.5", "player:p1:tpm:under:3.5", "spread_home"]);
+    expect(keys).toEqual([
+      "ml_home", "player:p1:pts:over:24.5", "player:p1:reb:over:9.5", "player:p1:tpm:under:3.5", "spread_home",
+    ]);
     const spread = rows.find((r) => r.selectionKey === "spread_home")!;
     expect(spread.line).toBe(-3.5);
     const prop = rows.find((r) => r.selectionKey === "player:p1:pts:over:24.5")!;
     expect(prop).toMatchObject({
       playerId: "p1", stat: "pts", side: "over", line: 24.5, homeTeam: "Lakers", awayTeam: "Celtics",
       oddsDecimal: 1.91, oddsProvider: "DraftKings", marketNoVigProb: 0.55,
+      rawProb: 0.68, verdict: "green",
     });
+    const skipped = rows.find((r) => r.selectionKey === "player:p1:reb:over:9.5")!;
+    expect(skipped).toMatchObject({ verdict: "neutral", rawProb: 0.68, oddsDecimal: 1.87 });
+    expect(keys.some((key) => key.endsWith(":27.5") || key.endsWith(":7.5"))).toBe(false);
   });
 
   it("never records model-only player-prop thresholds as picks", async () => {

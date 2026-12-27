@@ -230,7 +230,7 @@ export async function saveSportSetting(
   if (mode !== "auto" && mode !== "on" && mode !== "off") throw new Error("mode must be auto, on or off");
   const handle = await resolveDb(db);
   if (handle) {
-    const budget = await reserveD1WritesBudget(handle, 1, { live: false });
+    const budget = await reserveD1WritesBudget(handle, 1, { live: false, essential: true });
     if (!budget.allowed && budget.reason !== "migration_missing") {
       throw new Error(`Daily write budget exhausted; try again after 00:00 UTC (${budget.reason ?? "exhausted"})`);
     }
@@ -247,7 +247,7 @@ export async function saveSportSetting(
         .run();
     try {
       const res = await upsert();
-      await reconcileD1WritesBudget(handle, { reserved: 1, actual: rowsWrittenOf(res, 1), live: false });
+      await reconcileD1WritesBudget(handle, { reserved: 1, actual: rowsWrittenOf(res, 1), live: false, essential: true });
     } catch (e) {
       // Older deployments may not have run migration 0010 yet; create the table once and retry.
       if (!/no such table/i.test(e instanceof Error ? e.message : String(e))) throw e;
