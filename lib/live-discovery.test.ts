@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { discoverLiveGames } from "./live-discovery";
-import { resolveLiveView } from "./live-view";
+import { liveCheckFailed, liveStatusLabel, resolveLiveView } from "./live-view";
 
 function event(id: string, state: string, homeScore: number, awayScore: number, home = "Home FC", away = "Away FC") {
   return {
@@ -110,5 +110,19 @@ describe("discoverLiveGames", () => {
     expect(resolveLiveView({ stale: false, boardLive: 0, discoveryLive: 4 })).toEqual({ useDiscovery: true, liveCount: 4 });
     expect(resolveLiveView({ stale: false, boardLive: 0, discoveryLive: 0 })).toEqual({ useDiscovery: false, liveCount: 0 });
     expect(resolveLiveView({ stale: true, boardLive: 5, discoveryLive: 0 })).toEqual({ useDiscovery: true, liveCount: 0 });
+  });
+
+  it("says the live check failed instead of reporting 0 live", () => {
+    const errors = { live: 0, errors: ["football: HTTP 503"] };
+    expect(liveCheckFailed(errors)).toBe(true);
+    expect(liveCheckFailed({ live: 0, errors: [], failed: true })).toBe(true);
+    expect(liveCheckFailed({ live: 0, errors: [] }, true)).toBe(true);
+    expect(liveStatusLabel({ liveCount: 0, checkFailed: true })).toBe("Couldn't check live matches");
+    expect(liveStatusLabel({ liveCount: 0, checkFailed: false })).toBe("0 LIVE");
+    expect(liveStatusLabel({ liveCount: 3, checkFailed: true })).toBe("3 LIVE");
+    // A healthy check with genuinely no games is a real zero.
+    expect(liveCheckFailed({ live: 0, errors: [] })).toBe(false);
+    // Some sources failing while live games were found still reports the live count.
+    expect(liveCheckFailed({ live: 2, errors: ["tennis: timeout"] })).toBe(false);
   });
 });

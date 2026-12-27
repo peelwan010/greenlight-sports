@@ -20,6 +20,6 @@ export async function GET() {
     if (cached) {
       return Response.json(cached.data, { headers: { "Cache-Control": "no-store", "X-Discovery-Cache": "stale" } });
     }
-    return Response.json({ checkedAt: new Date(now).toISOString(), live: 0, counts: { football: 0, basketball: 0, mlb: 0, tennis: 0 }, games: [], errors: [message] }, { status: 502, headers: { "Cache-Control": "no-store" } });
+    return Response.json({ checkedAt: new Date(now).toISOString(), live: 0, counts: { football: 0, basketball: 0, mlb: 0, tennis: 0 }, games: [], errors: [message], failed: true }, { status: 502, headers: { "Cache-Control": "no-store" } });
   }
 }

@@ -151,6 +151,56 @@ describe("pages proxy caching", () => {
     expect(calls.length - before).toBe(4);
   });
 
+  it("marks an old cached copy served after a failed refresh as stale with its age", async () => {
+    const cache = new MemoryCache();
+    vi.stubGlobal("caches", { default: cache });
+    let fail = false;
+    const snapshotAt = new Date(Date.now() - 90 * 60 * 1000).toISOString();
+    const { env } = makeEnv(() => {
+      if (fail) return new Response("origin down", { status: 500 });
+      return new Response(JSON.stringify({ live: [{ id: "old" }] }), {
+        status: 200,
+        headers: { "content-type": "application/json", "x-gl-stale": "0", "x-gl-snapshot-at": snapshotAt },
+      });
+    });
+    const ctx = makeCtx();
+    const url = "https://greenlight-sports.pages.dev/api/live";
+
+    const first = await run(url, env, ctx);
+    await ctx.flush();
+    expect(first.res.headers.get("x-gl-stale")).toBe("0");
+    cache.expire(url, 30_000);
+    fail = true;
+
+    const stale = await run(url, env, ctx);
+    expect(stale.res.headers.get("x-gl-cache")).toBe("STALE");
+    expect(stale.res.headers.get("x-gl-stale")).toBe("1");
+    expect(stale.res.headers.get("x-gl-snapshot-at")).toBe(snapshotAt);
+    expect(Number(stale.res.headers.get("x-gl-age-ms"))).toBeGreaterThanOrEqual(90 * 60 * 1000);
+    expect(Number(stale.res.headers.get("x-gl-cache-age-ms"))).toBeGreaterThanOrEqual(30_000);
+  });
+
+  it("gives a stale fallback an age header even when the origin sent no snapshot time", async () => {
+    const cache = new MemoryCache();
+    vi.stubGlobal("caches", { default: cache });
+    let fail = false;
+    const { env } = makeEnv(() => {
+      if (fail) return new Response("origin down", { status: 500 });
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+    });
+    const ctx = makeCtx();
+    const url = "https://greenlight-sports.pages.dev/api/dashboard?sport=basketball";
+    await run(url, env, ctx);
+    await ctx.flush();
+    cache.expire(url, 45_000);
+    fail = true;
+    const stale = await run(url, env, ctx);
+    expect(stale.res.headers.get("x-gl-cache")).toBe("STALE");
+    expect(stale.res.headers.get("x-gl-stale")).toBe("1");
+    expect(Date.parse(stale.res.headers.get("x-gl-snapshot-at") || "")).toBeGreaterThan(0);
+    expect(Number(stale.res.headers.get("x-gl-age-ms"))).toBeGreaterThanOrEqual(45_000);
+  });
+
   it("returns a self-refreshing HTML page instead of plain text when a page load fails with no cache", async () => {
     const cache = new MemoryCache();
     vi.stubGlobal("caches", { default: cache });

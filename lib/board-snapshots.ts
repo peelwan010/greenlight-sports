@@ -2,6 +2,8 @@ import { resolveLedgerDb, type D1Like } from "./ledger-store";
 
 /** Prefix for precomputed board responses stored in the existing feed_snapshots table. */
 export const BOARD_SNAPSHOT_PREFIX = "gl-board:";
+/** Schedule row the snapshot job rewrites every run; lists keys it verified unchanged. */
+export const BOARD_SNAPSHOT_SCHEDULE_KEY = "gl-schedule:board-snapshots";
 /** Snapshots older than this are still served, but clients hide expired live data and odds. */
 export const BOARD_SNAPSHOT_MAX_AGE_MS = 60 * 60 * 1000;
 
@@ -30,9 +32,38 @@ export async function readBoardSnapshot(key: string, dbOverride?: D1Like | null)
       .bind(key)
       .first<{ payload?: string; fetched_at?: string }>();
     if (!row || typeof row.payload !== "string" || !row.payload) return null;
-    const fetchedAt = String(row.fetched_at ?? "");
+    let fetchedAt = String(row.fetched_at ?? "");
     const at = Date.parse(fetchedAt);
-    return { payload: row.payload, fetchedAt, ageMs: Number.isFinite(at) ? Math.max(0, Date.now() - at) : Infinity };
+    let ageMs = Number.isFinite(at) ? Math.max(0, Date.now() - at) : Infinity;
+    if (ageMs > BOARD_SNAPSHOT_MAX_AGE_MS) {
+      const verifiedAt = await readVerificationAt(db, key);
+      const verifiedMs = Date.parse(verifiedAt ?? "");
+      if (Number.isFinite(verifiedMs)) {
+        const verifiedAge = Math.max(0, Date.now() - verifiedMs);
+        if (verifiedAge < ageMs) {
+          fetchedAt = verifiedAt as string;
+          ageMs = verifiedAge;
+        }
+      }
+    }
+    return { payload: row.payload, fetchedAt, ageMs };
+  } catch {
+    return null;
+  }
+}
+
+/** Time of the latest snapshot run that confirmed `key` was unchanged, if any. */
+async function readVerificationAt(db: D1Like, key: string): Promise<string | null> {
+  try {
+    const row = await db
+      .prepare("SELECT payload FROM feed_snapshots WHERE url = ?")
+      .bind(BOARD_SNAPSHOT_SCHEDULE_KEY)
+      .first<{ payload?: string }>();
+    if (!row || typeof row.payload !== "string") return null;
+    const meta = JSON.parse(row.payload) as { snapshotAt?: unknown; generatedAt?: unknown; verified?: unknown };
+    if (!Array.isArray(meta.verified) || !meta.verified.includes(key)) return null;
+    const at = String(meta.snapshotAt ?? meta.generatedAt ?? "");
+    return Number.isFinite(Date.parse(at)) ? at : null;
   } catch {
     return null;
   }

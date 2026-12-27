@@ -22,6 +22,8 @@ export interface LiveDiscovery {
   counts: { football: number; basketball: number; mlb: number; tennis: number };
   games: DiscoveryGame[];
   errors: string[];
+  /** True when the check itself failed, so live: 0 is not a real "no games" answer. */
+  failed?: boolean;
 }
 
 const TIMEOUT_MS = 8_000;

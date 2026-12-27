@@ -125,12 +125,15 @@ const { syncOverviewPicks } = await load("/lib/overview-picks.ts");
 const { boardSnapshotKey } = await load("/lib/board-snapshots.ts");
 const { sliceOverviewTab, sliceSportDashboardTab, BOARD_TABS } = await load("/lib/board-slices.ts");
 const { isSportEnabled } = await load("/lib/sport-settings.ts");
+const { reserveD1WritesBudget, reconcileD1WritesBudget, rowsWrittenSum } = await load("/lib/d1-budget.ts");
 const { decideRefresh } = await import("./refresh-gate.mjs");
 const { nextSnapshotSchedule, overdueAfterFailure, validateSnapshotCandidate } = await import("./snapshot-policy.mjs");
+const { buildSnapshotBatch, SNAPSHOT_WRITE_ESTIMATE, SNAPSHOT_BUDGET_OPTS } = await import("./snapshot-writes.mjs");
 
 const pending = [];
 const written = [];
 const unchanged = [];
+const verifiedKeys = [];
 let overviewPayload = null;
 let sawOverview = false;
 
@@ -145,7 +148,7 @@ async function stageSnapshot(path, payload) {
   if (!check.ok) throw new Error(`snapshot rejected (${check.reason}); previous snapshot kept`);
   const at = new Date().toISOString();
   if (check.unchanged) {
-    pending.push({ kind: "touch", key, body, at, description: `${path} (${(body.length / 1024).toFixed(0)} KB, unchanged)` });
+    verifiedKeys.push(key);
     unchanged.push(path);
   } else {
     pending.push({ kind: "replace", key, body, at, description: `${path} (${(body.length / 1024).toFixed(0)} KB)` });
@@ -256,63 +259,21 @@ const meta = {
   failures,
   written: written.length,
   unchanged: unchanged.length,
+  verified: verifiedKeys,
 };
 
-const batch = [];
-const replaceStmt = "INSERT INTO feed_snapshots (url, payload, fetched_at) VALUES (?, ?, ?) ON CONFLICT(url) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at";
-for (const item of pending) {
-  if (item.kind === "touch") {
-    batch.push({ sql: "UPDATE feed_snapshots SET fetched_at = ? WHERE url = ?", params: [item.at, item.key] });
-  } else {
-    batch.push({ sql: replaceStmt, params: [item.key, item.body, item.at] });
-  }
-}
-batch.push({ sql: replaceStmt, params: [metaKey, JSON.stringify(meta), completedAt.toISOString()] });
+const batch = buildSnapshotBatch({ pending, meta, metaKey, completedAt });
 
-const D1_PLAN_LIMIT = 100_000;
-const SNAPSHOT_WRITE_ESTIMATE = 4;
-async function reserveSnapshotWrites(cost) {
-  const nowIso = new Date().toISOString();
-  const day = nowIso.slice(0, 10);
-  const out = await db.request({
-    sql: `INSERT INTO provider_quota (provider, day, used, regular_used, live_used, live_until, updated_at)
-          VALUES ('d1_writes', ?, ?, 0, 0, 0, ?)
-          ON CONFLICT(provider, day) DO UPDATE SET
-            used = provider_quota.used + excluded.used,
-            updated_at = excluded.updated_at
-          WHERE provider_quota.used + excluded.used <= ?
-          RETURNING used`,
-    params: [day, cost, nowIso, D1_PLAN_LIMIT],
-  });
-  return (out[0]?.results ?? []).length > 0;
-}
-async function reconcileSnapshotWrites(reserved, actual) {
-  const delta = actual - reserved;
-  if (!delta) return;
-  const nowIso = new Date().toISOString();
-  const day = nowIso.slice(0, 10);
-  await db.request({
-    sql: `UPDATE provider_quota SET used = MAX(0, used + ?), updated_at = ?
-           WHERE provider = 'd1_writes' AND day = ?`,
-    params: [delta, nowIso, day],
-  });
-}
-
-if (pending.length) {
+if (pending.length + unchanged.length > 0) {
   const estimated = batch.length * SNAPSHOT_WRITE_ESTIMATE;
   try {
-    const allowed = await reserveSnapshotWrites(estimated);
-    if (!allowed) {
+    const reservation = await reserveD1WritesBudget(db, estimated, SNAPSHOT_BUDGET_OPTS);
+    if (!reservation.allowed) {
       failures += 1;
-      console.error("[snapshot] daily D1 write budget reached; previous snapshots kept");
+      console.error(`[snapshot] daily D1 write budget reached; previous snapshots kept (${reservation.reason ?? "exhausted"})`);
     } else {
       const results = await db.batch(batch.map((entry) => new RestStmt(db, entry.sql, entry.params)));
-      const actual = (results ?? []).reduce((acc, r) => {
-        const meta = r?.meta ?? {};
-        const w = typeof meta.rows_written === "number" ? meta.rows_written : (typeof meta.changes === "number" ? meta.changes : 0);
-        return acc + Math.max(0, w);
-      }, 0);
-      await reconcileSnapshotWrites(estimated, actual);
+      await reconcileD1WritesBudget(db, { reserved: estimated, actual: rowsWrittenSum(results), ...SNAPSHOT_BUDGET_OPTS });
     }
   } catch (e) {
     failures += 1;

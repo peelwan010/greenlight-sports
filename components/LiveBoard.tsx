@@ -8,7 +8,7 @@ import { formatTimeIST } from "@/lib/format";
 import { fetchBoard, isStaleBoard } from "@/lib/fetch-board";
 import { pollEspnLive } from "@/lib/live-direct";
 import type { LiveDiscovery } from "@/lib/live-discovery";
-import { resolveLiveView } from "@/lib/live-view";
+import { liveCheckFailed, liveStatusLabel, resolveLiveView } from "@/lib/live-view";
 import StaleBanner from "@/components/StaleBanner";
 import BoardPending from "./BoardPending";
 
@@ -920,6 +920,8 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
   const [directAt, setDirectAt] = useState<string | null>(null);
   const [directError, setDirectError] = useState<string | null>(null);
   const [discovery, setDiscovery] = useState<LiveDiscovery | null>(null);
+  const [discoveryFailed, setDiscoveryFailed] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const boardRef = useRef<LiveBoard | null>(initial);
   useEffect(() => {
@@ -1056,9 +1058,14 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
       try {
         const res = await fetch("/api/live-discovery", { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        setDiscovery((await res.json()) as LiveDiscovery);
-      } catch {
-        // keep the last successful discovery
+        const data = (await res.json()) as LiveDiscovery;
+        setDiscovery(data);
+        setDiscoveryFailed(liveCheckFailed(data, res.headers.get("X-Discovery-Cache") === "stale"));
+        setDiscoveryError(data.errors.length ? data.errors[0] : null);
+      } catch (e) {
+        // Mark the latest check as failed instead of reporting 0 live; keep any previous list.
+        setDiscoveryFailed(true);
+        setDiscoveryError(e instanceof Error ? e.message : "live check failed");
       }
     };
     void run();
@@ -1082,6 +1089,9 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
   const liveView = resolveLiveView({ stale: snapshotStale, boardLive, discoveryLive: discoveredLive.length });
   const liveCount = liveView.liveCount;
   const discoveryFallback = liveView.useDiscovery;
+  const checkFailed = discoveryFailed;
+  const liveUnknown = checkFailed && liveCount <= 0;
+  const showDiscoveryPanel = discoveryFallback || liveUnknown;
 
   if (!board) {
     return (
@@ -1118,14 +1128,16 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
             <Radio size={16} className="text-[var(--live)]" aria-hidden="true" />
             <h1 className="text-[30px] leading-[1.05] text-[var(--heading)] sm:text-[40px]">Live matches</h1>
             <Pill tone="live">
-              <span className="live-dot inline-block h-1.5 w-1.5 rounded-full bg-[var(--live)]" aria-hidden="true" />
-              {liveCount} LIVE
+              {!liveUnknown ? <span className="live-dot inline-block h-1.5 w-1.5 rounded-full bg-[var(--live)]" aria-hidden="true" /> : null}
+              {liveStatusLabel({ liveCount, checkFailed })}
             </Pill>
           </div>
           <p className="mt-1 max-w-[680px] text-[12px] leading-relaxed text-[var(--muted)]">
-            {discoveryFallback
-              ? `${discoveredLive.length} live match${discoveredLive.length === 1 ? "" : "es"} found directly from ESPN; the saved board is stuck, so scores below refresh in the browser.`
-              : "Live win chances for football, basketball, MLB and tennis, updated as the score and clock change, plus player projections that adjust while the game is being played."}
+            {liveUnknown
+              ? "Couldn't check live matches right now — ESPN did not answer. Retrying every 15 seconds."
+              : discoveryFallback
+                ? `${discoveredLive.length} live match${discoveredLive.length === 1 ? "" : "es"} found directly from ESPN; the saved board is stuck, so scores below refresh in the browser.`
+                : "Live win chances for football, basketball, MLB and tennis, updated as the score and clock change, plus player projections that adjust while the game is being played."}
           </p>
         </div>
         <div className="flex flex-col items-end gap-1">
@@ -1160,17 +1172,21 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         ) : null}
       </div>
 
-      {discoveryFallback ? (
-        <div className="card-soft mt-3 p-3 text-[12px] leading-relaxed" role="status" data-discovery="live">
+      {showDiscoveryPanel ? (
+        <div className="card-soft mt-3 p-3 text-[12px] leading-relaxed" role="status" data-discovery={liveUnknown ? "failed" : "live"}>
           <p className="text-[var(--amber)]">
-            {snapshotStale
-              ? `Snapshot is stuck at ${staleAt ? formatTimeIST(staleAt) : board.freshness?.providerUpdatedAt ? formatTimeIST(board.freshness.providerUpdatedAt) : "an older time"} IST — its live matches are ignored and games below come straight from ESPN (checked ${discovery ? formatTimeIST(discovery.checkedAt) : "—"} IST), refreshing every 15s. Odds and win chances stay hidden until the snapshot recovers.`
-              : `No live matches in the saved board — games below come straight from ESPN (checked ${discovery ? formatTimeIST(discovery.checkedAt) : "—"} IST), refreshing every 15s.`}
+            {liveUnknown
+              ? `Couldn't check live matches${discoveryError ? ` (${discoveryError})` : ""}. Retrying every 15s.`
+              : snapshotStale
+                ? `Snapshot is stuck at ${staleAt ? formatTimeIST(staleAt) : board.freshness?.providerUpdatedAt ? formatTimeIST(board.freshness.providerUpdatedAt) : "an older time"} IST — its live matches are ignored and games below come straight from ESPN (checked ${discovery ? formatTimeIST(discovery.checkedAt) : "—"} IST), refreshing every 15s. Odds and win chances stay hidden until the snapshot recovers.`
+                : `${checkFailed ? "Couldn't check live matches just now — showing the last list found. " : ""}No live matches in the saved board — games below come straight from ESPN (checked ${discovery ? formatTimeIST(discovery.checkedAt) : "—"} IST), refreshing every 15s.`}
           </p>
           {discoveredShown.length === 0 ? (
-            <p className="mt-2 text-[var(--faint)]">
-              No {filter === "all" ? "" : filter.toUpperCase() + " "}matches live right now.
-            </p>
+            liveUnknown ? null : (
+              <p className="mt-2 text-[var(--faint)]">
+                No {filter === "all" ? "" : filter.toUpperCase() + " "}matches live right now.
+              </p>
+            )
           ) : (
             <ul className="mt-2 grid gap-1 sm:grid-cols-2">
               {discoveredShown.map((g) => (
@@ -1190,11 +1206,11 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
       <div className="mt-4 flex flex-wrap items-center gap-1.5">
         {(
           [
-            { key: "all", label: `All (${totalLive})` },
-            { key: "football", label: `Football (${sportCounts.football})` },
-            { key: "basketball", label: `Basketball (${sportCounts.basketball})` },
-            { key: "mlb", label: `MLB (${sportCounts.mlb})` },
-            { key: "tennis", label: `Tennis (${sportCounts.tennis})` },
+            { key: "all", label: liveUnknown ? "All" : `All (${totalLive})` },
+            { key: "football", label: liveUnknown ? "Football" : `Football (${sportCounts.football})` },
+            { key: "basketball", label: liveUnknown ? "Basketball" : `Basketball (${sportCounts.basketball})` },
+            { key: "mlb", label: liveUnknown ? "MLB" : `MLB (${sportCounts.mlb})` },
+            { key: "tennis", label: liveUnknown ? "Tennis" : `Tennis (${sportCounts.tennis})` },
           ] as { key: SportFilter; label: string }[]
         ).map(({ key, label }) => (
           <button
@@ -1248,7 +1264,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         )}
       </div>
 
-      {!discoveryFallback && (filter === "all" || filter === "football") && (
+      {!discoveryFallback && !liveUnknown && (filter === "all" || filter === "football") && (
         <section className="mt-5" aria-label="Live football">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-[var(--gold)]">Football live</h2>
@@ -1266,7 +1282,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         </section>
       )}
 
-      {!discoveryFallback && (filter === "all" || filter === "basketball") && (
+      {!discoveryFallback && !liveUnknown && (filter === "all" || filter === "basketball") && (
         <section className="mt-6" aria-label="Live basketball">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-[var(--gold)]">Basketball live</h2>
@@ -1284,7 +1300,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         </section>
       )}
 
-      {!discoveryFallback && (filter === "all" || filter === "mlb") && (
+      {!discoveryFallback && !liveUnknown && (filter === "all" || filter === "mlb") && (
         <section className="mt-6" aria-label="Live MLB">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-[var(--gold)]">MLB live</h2>
@@ -1302,7 +1318,7 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
         </section>
       )}
 
-      {!discoveryFallback && (filter === "all" || filter === "tennis") && (
+      {!discoveryFallback && !liveUnknown && (filter === "all" || filter === "tennis") && (
         <section className="mt-6" aria-label="Live tennis">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-sans text-[12px] font-bold uppercase tracking-[0.16em] text-[var(--gold)]">Tennis live</h2>

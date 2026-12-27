@@ -53,6 +53,28 @@ function ttlFor(pathname) {
   return DEFAULT_TTL_S;
 }
 
+function cachedAgeMs(cached) {
+  const at = Number(cached.headers.get("x-gl-cached-at") || 0);
+  return Number.isFinite(at) && at > 0 ? Math.max(0, Date.now() - at) : 0;
+}
+
+// A cached copy served past its fresh window must never look current: mark it
+// stale and carry its age so clients hide old live picks and show how old it is.
+function staleCacheHeaders(cached) {
+  const cachedAt = Number(cached.headers.get("x-gl-cached-at") || 0);
+  const cachedIso = cachedAt > 0 ? new Date(cachedAt).toISOString() : new Date().toISOString();
+  const snapshotHeader = cached.headers.get("x-gl-snapshot-at") || "";
+  const snapshotMs = Date.parse(snapshotHeader);
+  const snapshotAt = Number.isFinite(snapshotMs) ? snapshotHeader : cachedIso;
+  const ageMs = Number.isFinite(snapshotMs) ? Math.max(0, Date.now() - snapshotMs) : cachedAgeMs(cached);
+  return {
+    "x-gl-stale": "1",
+    "x-gl-snapshot-at": snapshotAt,
+    "x-gl-age-ms": String(Math.round(ageMs)),
+    "x-gl-cache-age-ms": String(Math.round(cachedAgeMs(cached))),
+  };
+}
+
 function present(res, extra = {}) {
   const headers = new Headers(res.headers);
   headers.delete("x-gl-cached-at");
@@ -179,11 +201,11 @@ const worker = {
         if (page) {
           if (ctx && ctx.waitUntil) ctx.waitUntil(refresh().catch(() => null));
           else refresh().catch(() => null);
-          return present(cached, { "x-gl-cache": "STALE" });
+          return present(cached, { "x-gl-cache": "STALE", ...staleCacheHeaders(cached) });
         }
         const updated = await refresh();
         if (updated) return present(updated, { "x-gl-cache": "REFRESHED" });
-        return present(cached, { "x-gl-cache": "STALE", ...diagHeaders() });
+        return present(cached, { "x-gl-cache": "STALE", ...staleCacheHeaders(cached), ...diagHeaders() });
       }
     }
 
@@ -201,7 +223,7 @@ const worker = {
       for (const href of fallbacks) {
         try {
           const alt = await cache.match(new Request(href, { method: "GET" }));
-          if (alt && (withinStaleWindow(alt) || page)) return present(alt, { "x-gl-cache": "FALLBACK", ...diagHeaders() });
+          if (alt && (withinStaleWindow(alt) || page)) return present(alt, { "x-gl-cache": "FALLBACK", ...staleCacheHeaders(alt), ...diagHeaders() });
         } catch {
           // Ignore and try the next fallback.
         }

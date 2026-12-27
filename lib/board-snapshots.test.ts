@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { boardSnapshotKey, boardSnapshotResponse, readBoardSnapshot, serveBoardSnapshot } from "./board-snapshots";
+import { BOARD_SNAPSHOT_SCHEDULE_KEY, boardSnapshotKey, boardSnapshotResponse, readBoardSnapshot, serveBoardSnapshot } from "./board-snapshots";
 import type { D1Like } from "./ledger-store";
 
 function fakeDb(row: { payload?: string; fetched_at?: string } | null): D1Like {
@@ -8,6 +8,18 @@ function fakeDb(row: { payload?: string; fetched_at?: string } | null): D1Like {
       ({
         bind: () => ({
           first: async () => row,
+        }),
+      }) as never,
+    batch: async () => [],
+  };
+}
+
+function lookupDb(rows: Record<string, { payload?: string; fetched_at?: string }>): D1Like {
+  return {
+    prepare: () =>
+      ({
+        bind: (key: string) => ({
+          first: async () => rows[key] ?? null,
         }),
       }) as never,
     batch: async () => [],
@@ -30,6 +42,34 @@ describe("board snapshots", () => {
     expect(res!.headers.get("content-type")).toContain("application/json");
     expect(res!.headers.get("x-gl-snapshot-at")).toBe(at);
     expect(await res!.text()).toBe(payload);
+  });
+
+  it("treats an old snapshot as fresh when the schedule row verified it unchanged recently", async () => {
+    const old = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    const verifiedAt = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    const key = boardSnapshotKey("/api/basketball");
+    const db = lookupDb({
+      [key]: { payload: '{"games":[]}', fetched_at: old },
+      [BOARD_SNAPSHOT_SCHEDULE_KEY]: { payload: JSON.stringify({ snapshotAt: verifiedAt, verified: [key] }), fetched_at: verifiedAt },
+    });
+    const res = await serveBoardSnapshot("/api/basketball", { db });
+    expect(res).not.toBeNull();
+    expect(res!.headers.get("x-gl-stale")).toBe("0");
+    expect(res!.headers.get("x-gl-snapshot-at")).toBe(verifiedAt);
+  });
+
+  it("keeps an unverified old snapshot stale", async () => {
+    const old = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    const verifiedAt = new Date().toISOString();
+    const key = boardSnapshotKey("/api/basketball");
+    const db = lookupDb({
+      [key]: { payload: '{"games":[]}', fetched_at: old },
+      [BOARD_SNAPSHOT_SCHEDULE_KEY]: { payload: JSON.stringify({ snapshotAt: verifiedAt, verified: [boardSnapshotKey("/api/football")] }), fetched_at: verifiedAt },
+    });
+    const res = await serveBoardSnapshot("/api/basketball", { db });
+    expect(res).not.toBeNull();
+    expect(res!.headers.get("x-gl-stale")).toBe("1");
+    expect(res!.headers.get("x-gl-snapshot-at")).toBe(old);
   });
 
   it("returns null when the snapshot is missing or empty, whatever its age", async () => {
