@@ -129,7 +129,7 @@ describe("ledger recording", () => {
     expect(stored.every((p) => p.settledAt === null && p.outcome === null)).toBe(true);
   });
 
-  it("treats odds moves and sub-3-point probability moves as the same prediction row, and material changes as new", async () => {
+  it("treats odds moves and sub-10-point probability moves as the same prediction row, and verdict or 10-point moves as new", async () => {
     const first = await footballLedgerRows(footballBoard(), "2026-12-18T17:24:12Z");
     const firstHome = first.find((r) => r.selectionKey === "home")!;
     const tiny = footballBoard();
@@ -137,8 +137,13 @@ describe("ledger recording", () => {
     tiny.fixtures[0].topPicks = [tiny.fixtures[0].markets[0]];
     const second = await footballLedgerRows(tiny, "2026-12-18T17:27:12Z");
     expect(second.find((r) => r.selectionKey === "home")!.fingerprint).toBe(firstHome.fingerprint);
+    const moderate = footballBoard();
+    moderate.fixtures[0].markets[0] = sel("home", 0.66, "green", { odds: 1.9, implied: 0.526 });
+    moderate.fixtures[0].topPicks = [moderate.fixtures[0].markets[0]];
+    const moderateRows = await footballLedgerRows(moderate, "2026-12-18T17:29:12Z");
+    expect(moderateRows.find((r) => r.selectionKey === "home")!.fingerprint).toBe(firstHome.fingerprint);
     const material = footballBoard();
-    material.fixtures[0].markets[0] = sel("home", 0.66, "green", { odds: 1.9, implied: 0.526 });
+    material.fixtures[0].markets[0] = sel("home", 0.73, "green", { odds: 1.9, implied: 0.526 });
     material.fixtures[0].topPicks = [material.fixtures[0].markets[0]];
     const third = await footballLedgerRows(material, "2026-12-18T17:30:12Z");
     expect(third.find((r) => r.selectionKey === "home")!.fingerprint).not.toBe(firstHome.fingerprint);
@@ -156,8 +161,7 @@ describe("ledger recording", () => {
     expect(db.inserts).toBe(3);
     expect(db.rowsWritten).toBe(18);
 
-    // A 1.5-point move that crosses the 3-point bucket boundary plus an odds move:
-    // the latest stored row blocks it before any INSERT batch is sent.
+    // A 1.5-point move plus an odds move: the latest stored row blocks it before any INSERT batch is sent.
     const tiny = footballBoard();
     tiny.fixtures[0].markets[0] = sel("home", 0.605, "green", { odds: 2.15, implied: 0.465 });
     tiny.fixtures[0].topPicks = [tiny.fixtures[0].markets[0]];
@@ -170,19 +174,25 @@ describe("ledger recording", () => {
     expect(db.inserts).toBe(3);
     expect(db.batches).toBe(1);
 
-    // Material change (4 points) inserts one revision.
+    // A 4-point move is below the 10-point threshold, so it writes nothing either.
+    const moderate = footballBoard();
+    moderate.fixtures[0].markets[0] = sel("home", 0.66, "green", { odds: 1.9, implied: 0.526 });
+    moderate.fixtures[0].topPicks = [moderate.fixtures[0].markets[0]];
+    expect(await recordPredictions(db, await footballLedgerRows(moderate, "2026-12-18T17:32:12Z"))).toBe(0);
+
+    // Material change (11 points) inserts one revision.
     const material = footballBoard();
-    material.fixtures[0].markets[0] = sel("home", 0.66, "green", { odds: 1.9, implied: 0.526 });
+    material.fixtures[0].markets[0] = sel("home", 0.73, "green", { odds: 1.9, implied: 0.526 });
     material.fixtures[0].topPicks = [material.fixtures[0].markets[0]];
     expect(await recordPredictions(db, await footballLedgerRows(material, "2026-12-18T17:33:12Z"))).toBe(1);
     expect(db.inserts).toBe(4);
     // Daily cap: original + 2 revisions per selection per day.
     const big = footballBoard();
-    big.fixtures[0].markets[0] = sel("home", 0.72, "green", { odds: 1.8, implied: 0.556 });
+    big.fixtures[0].markets[0] = sel("home", 0.84, "green", { odds: 1.8, implied: 0.556 });
     big.fixtures[0].topPicks = [big.fixtures[0].markets[0]];
     expect(await recordPredictions(db, await footballLedgerRows(big, "2026-12-18T17:36:12Z"))).toBe(1);
     const bigger = footballBoard();
-    bigger.fixtures[0].markets[0] = sel("home", 0.8, "green", { odds: 1.7, implied: 0.588 });
+    bigger.fixtures[0].markets[0] = sel("home", 0.95, "green", { odds: 1.7, implied: 0.588 });
     bigger.fixtures[0].topPicks = [bigger.fixtures[0].markets[0]];
     expect(await recordPredictions(db, await footballLedgerRows(bigger, "2026-12-18T17:39:12Z"))).toBe(0);
     expect(db.inserts).toBe(5);
@@ -1137,5 +1147,32 @@ describe("Rolling IST dashboard windows", () => {
     expect(reliabilityFromRows(settled(1, 49), "mlb").level).toBe("untested");
     expect(reliabilityFromRows(settled(1, 50), "mlb").level).toBe("weak");
     expect(reliabilityFromRows(settled(1, 100), "mlb").level).toBe("validated");
+  });
+
+  it("caps settlement rows per run by whole matches, oldest first", async () => {
+    const { collectPendingWithinCap } = await import("./ledger-settle");
+    const keys = [
+      { sport: "basketball", league: "NBA", matchId: "m1" },
+      { sport: "basketball", league: "NBA", matchId: "m2" },
+      { sport: "basketball", league: "NBA", matchId: "m3" },
+    ];
+    const rows = keys.flatMap((k) =>
+      Array.from({ length: 6 }, (_, i) => ({ sport: k.sport, league: k.league, matchId: k.matchId, predictionId: `${k.matchId}-${i}` }) as Prediction),
+    );
+    const calls: string[][] = [];
+    const fetchKeys = async (chunk: typeof keys) => {
+      calls.push(chunk.map((k) => k.matchId));
+      return rows.filter((r) => chunk.some((k) => k.matchId === r.matchId));
+    };
+    const capped = await collectPendingWithinCap(keys, fetchKeys, 10, 2);
+    expect(capped.map((r) => r.matchId)).toEqual(["m1", "m1", "m1", "m1", "m1", "m1"]);
+    expect(calls).toEqual([["m1", "m2"]]);
+
+    const exact = await collectPendingWithinCap(keys, fetchKeys, 12, 2);
+    expect(exact).toHaveLength(12);
+    expect(new Set(exact.map((r) => r.matchId))).toEqual(new Set(["m1", "m2"]));
+
+    const singleHuge = await collectPendingWithinCap(keys.slice(0, 1), fetchKeys, 4, 2);
+    expect(singleHuge).toHaveLength(6);
   });
 });

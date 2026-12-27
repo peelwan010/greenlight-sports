@@ -112,7 +112,7 @@ function noteSelectionDay(map: Map<string, SelectionDayStat>, p: Pick<Prediction
 }
 
 /**
- * Drop rows that are not a material change (same verdict and under 3 points of
+ * Drop rows that are not a material change (same verdict and under 10 points of
  * probability movement) or would exceed the small per-selection daily cap.
  */
 function filterMaterialChanges(

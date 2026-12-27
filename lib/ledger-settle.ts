@@ -10,6 +10,37 @@ import {
   type D1Like,
 } from "./ledger-store";
 
+/** Cap prediction rows settled per run so a backlog settles in batches instead of one large write burst. */
+export const SETTLE_MAX_ROWS_PER_RUN = 1000;
+
+export async function collectPendingWithinCap<K extends { sport: string; league: string; matchId: string }>(
+  keys: K[],
+  fetchKeys: (chunk: K[]) => Promise<Prediction[]>,
+  maxRows: number,
+  chunkSize = 4,
+): Promise<Prediction[]> {
+  const accepted: Prediction[] = [];
+  for (let i = 0; i < keys.length; i += chunkSize) {
+    const chunk = keys.slice(i, i + chunkSize);
+    const rows = await fetchKeys(chunk);
+    const byMatch = new Map<string, Prediction[]>();
+    for (const p of rows) {
+      const k = `${p.sport}:${p.league}:${p.matchId}`;
+      const g = byMatch.get(k);
+      if (g) g.push(p);
+      else byMatch.set(k, [p]);
+    }
+    for (const key of chunk) {
+      const group = byMatch.get(`${key.sport}:${key.league}:${key.matchId}`);
+      if (!group?.length) continue;
+      if (accepted.length && accepted.length + group.length > maxRows) return accepted;
+      accepted.push(...group);
+      if (accepted.length >= maxRows) return accepted;
+    }
+  }
+  return accepted;
+}
+
 async function getJson(url: string): Promise<any | null> {
   try {
     const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(8000) });
@@ -357,7 +388,11 @@ export async function settleDuePredictions(db: D1Like | null, now = new Date()):
     const remaining = await countPendingPredictions(db, cutoff);
     return { checked: 0, matchesResolved: 0, settled: 0, voided: 0, expired, remaining, budgetLimited: expiry.limited };
   }
-  const pending = await pendingPredictionsForMatches(db, keys, cutoff);
+  const pending = await collectPendingWithinCap(
+    keys,
+    (chunk) => pendingPredictionsForMatches(db, chunk, cutoff),
+    SETTLE_MAX_ROWS_PER_RUN,
+  );
   if (!pending.length) {
     const remaining = await countPendingPredictions(db, cutoff);
     return { checked: 0, matchesResolved: 0, settled: 0, voided: 0, expired, remaining, budgetLimited: expiry.limited };
