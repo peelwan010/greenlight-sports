@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isSportEnabled, SPORT_DISABLED_MESSAGE } from "@/lib/sport-settings";
 import { serveBoardSnapshotOr503 } from "@/lib/board-snapshots";
+import { dashboardSnapshotPath, parseBoardTab } from "@/lib/board-slices";
 
 export const dynamic = "force-dynamic";
 
@@ -19,5 +20,6 @@ export async function GET(req: Request) {
       // Settings lookup failure must not block a saved snapshot.
     }
   }
-  return serveBoardSnapshotOr503(`/api/dashboard?sport=${sport}`);
+  const { input, fallbacks } = dashboardSnapshotPath(sport, parseBoardTab(url.searchParams.get("tab")));
+  return serveBoardSnapshotOr503(input, { fallbacks });
 }

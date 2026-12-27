@@ -55,6 +55,28 @@ describe("board snapshots", () => {
     expect(res!.headers.get("x-gl-stale")).toBe("0");
   });
 
+  it("falls back to an older key when the per-tab snapshot is missing", async () => {
+    const old = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    const rows: Record<string, { payload: string; fetched_at: string }> = {
+      "gl-board:/api/dashboard?sport=football": { payload: '{"legacy":true}', fetched_at: old },
+    };
+    const db: D1Like = {
+      prepare: (sql: string) => ({
+        bind: (key: string) => ({
+          first: async () => (sql.includes("SELECT") ? rows[key] ?? null : null),
+        }),
+      }),
+      batch: async () => [],
+    } as never;
+    const res = await serveBoardSnapshot("/api/dashboard?sport=football&tab=today", {
+      db,
+      fallbacks: ["/api/dashboard?sport=football"],
+    });
+    expect(res).not.toBeNull();
+    expect(res!.headers.get("x-gl-stale")).toBe("1");
+    expect(await res!.text()).toBe('{"legacy":true}');
+  });
+
   it("reports snapshot age", async () => {
     const at = new Date(Date.now() - 5000).toISOString();
     const snap = await readBoardSnapshot("gl-board:/api/basketball", fakeDb({ payload: "{}", fetched_at: at }));

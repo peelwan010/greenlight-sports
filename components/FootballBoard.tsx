@@ -537,7 +537,7 @@ export default function FootballBoardClient({
           {[
             { key: "all", label: "All", count: fixtures.length },
             { key: "in", label: "Live", count: fixtures.filter((f) => f.statusState === "in").length },
-            { key: "pre", label: "Upcoming", count: fixtures.filter((f) => f.statusState === "pre").length },
+            { key: "pre", label: "Pre-match", count: fixtures.filter((f) => f.statusState === "pre").length },
             { key: "post", label: "Finished", count: fixtures.filter((f) => f.statusState === "post").length },
           ].map((s) => (
             <button

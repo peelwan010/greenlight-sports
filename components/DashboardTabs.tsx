@@ -7,6 +7,7 @@ import type { SportDashboard } from "@/lib/dashboard-window";
 import { formatKickoff, formatTimeIST, pct } from "@/lib/format";
 import { isStrongTip } from "@/lib/tip-stats";
 import { fetchBoard, isStaleBoard } from "@/lib/fetch-board";
+import { visibleDashboardCounts } from "@/lib/board-slices";
 import BoardPending from "./BoardPending";
 import StaleBanner from "./StaleBanner";
 import FootballBoardClient from "./FootballBoard";
@@ -388,6 +389,7 @@ export default function DashboardTabs({
   const [staleAt, setStaleAt] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const [clockMs, setClockMs] = useState<number | null>(null);
   const tabRefs = useRef<Record<TabKey, HTMLButtonElement | null>>({ finished: null, today: null, upcoming: null });
 
   const refresh = useCallback(
@@ -411,8 +413,9 @@ export default function DashboardTabs({
                 : { tone: "warn", text: "Refresh failed. Showing the previous data." },
           );
         }
+        const announced = visibleDashboardCounts(next, tab, Date.now());
         setAnnouncement(
-          `Updated. ${next.counts.finished} finished, ${next.counts.today} live or within 12 hours, ${next.counts.upcoming} in 12 to 24 hours.`,
+          `Updated. ${announced.finished} finished, ${announced.today} live or within 12 hours, ${announced.upcoming} in 12 to 24 hours.`,
         );
       } catch {
         if (force) setFeedback({ tone: "warn", text: "Refresh failed. Showing the previous data." });
@@ -439,11 +442,18 @@ export default function DashboardTabs({
     return () => clearInterval(timer);
   }, [active, refresh]);
 
+  useEffect(() => {
+    const update = () => setClockMs(Date.now());
+    update();
+    const timer = setInterval(update, 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
   if (!data) {
     return <BoardPending loading={loading} error={error} onRetry={() => void refresh(false, active)} />;
   }
 
-  const counts = data.counts;
+  const counts = visibleDashboardCounts(data, active, clockMs ?? Date.parse(data.now) ?? 0);
 
   function onTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, idx: number) {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;

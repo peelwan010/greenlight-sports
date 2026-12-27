@@ -1,8 +1,8 @@
 import type { BasketballBoard, PropPick } from "./basketball";
 import type { FootballBoard } from "./football";
-import type { BasketballDashboard, DashboardTabIds, FootballDashboard, OverviewDashboard } from "./dashboard-window";
+import type { BasketballDashboard, DashboardCounts, DashboardTabIds, FootballDashboard, OverviewDashboard } from "./dashboard-window";
 import type { SportsBoard } from "./sports/types";
-import { classifyMatch } from "./tab-window";
+import { classifyMatch, splitDashboardWindow } from "./tab-window";
 
 export type BoardTab = "finished" | "today" | "upcoming";
 export const BOARD_TABS: BoardTab[] = ["finished", "today", "upcoming"];
@@ -97,6 +97,41 @@ function inTab(kickoff: string, tab: BoardTab, nowMs: number): boolean {
   if (tab === "finished") return bucket === "finished";
   if (tab === "today") return bucket === "live" || bucket === "today";
   return bucket === "upcoming";
+}
+
+export function dashboardSnapshotPath(
+  sport: "football" | "basketball",
+  tab: BoardTab,
+): { input: string; fallbacks: string[] } {
+  return {
+    input: `/api/dashboard?sport=${sport}&tab=${tab}`,
+    fallbacks: [`/api/dashboard?sport=${sport}`],
+  };
+}
+
+export function visibleDashboardCounts(
+  dashboard: FootballDashboard | BasketballDashboard,
+  active: BoardTab,
+  nowMs: number,
+): DashboardCounts {
+  const base = dashboard.counts;
+  if (active === "finished") return { ...base, finished: dashboard.finished.length };
+  if (dashboard.sport === "football") {
+    const split = splitDashboardWindow(
+      dashboard.board.fixtures.map((fx) => ({ ...fx, sport: "football" as const, completedAt: fx.completedAt ?? null })),
+      nowMs,
+    );
+    return active === "today"
+      ? { ...base, today: split.live.length + split.today.length }
+      : { ...base, upcoming: split.upcoming.length };
+  }
+  const split = splitDashboardWindow(
+    dashboard.board.games.map((game) => ({ ...game, sport: "basketball" as const, completedAt: game.completedAt ?? null })),
+    nowMs,
+  );
+  return active === "today"
+    ? { ...base, today: split.live.length + split.today.length }
+    : { ...base, upcoming: split.upcoming.length };
 }
 
 export function sliceSportDashboardTab(dashboard: FootballDashboard, tab: BoardTab): FootballDashboard;
