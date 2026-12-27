@@ -44,7 +44,7 @@ jobs:
           fi
       - name: Upload versioned candidate report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nba-props-candidate-${{ github.run_id }}
           path: artifacts/nba-props/
