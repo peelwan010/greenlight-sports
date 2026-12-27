@@ -527,7 +527,7 @@ export default function DashboardTabs({
               id={`${baseId}-tab-${tab.key}`}
               type="button"
               aria-pressed={selected}
-              aria-controls={`${baseId}-panel-${tab.key}`}
+              aria-controls={selected ? `${baseId}-panel-${tab.key}` : undefined}
               tabIndex={selected ? 0 : -1}
               onClick={() => setActive(tab.key)}
               onKeyDown={(e) => onTabKeyDown(e, idx)}
