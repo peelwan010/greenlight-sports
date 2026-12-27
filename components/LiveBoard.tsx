@@ -1209,7 +1209,6 @@ export default function LiveBoardClient({ initial = null }: { initial?: LiveBoar
             { key: "all", label: liveUnknown ? "All" : `All (${totalLive})` },
             { key: "football", label: liveUnknown ? "Football" : `Football (${sportCounts.football})` },
             { key: "basketball", label: liveUnknown ? "Basketball" : `Basketball (${sportCounts.basketball})` },
-            { key: "mlb", label: liveUnknown ? "MLB" : `MLB (${sportCounts.mlb})` },
             { key: "tennis", label: liveUnknown ? "Tennis" : `Tennis (${sportCounts.tennis})` },
           ] as { key: SportFilter; label: string }[]
         ).map(({ key, label }) => (

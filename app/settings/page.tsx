@@ -9,7 +9,7 @@ const OPTIONS = [
     href: "/settings/sports",
     label: "Switches",
     icon: SlidersHorizontal,
-    description: "Turn NBA, MLB and tennis collection and predictions on or off, or let each follow its season calendar.",
+    description: "Turn NBA and tennis collection and predictions on or off, or let each follow its season calendar.",
   },
   {
     href: "/settings/health",

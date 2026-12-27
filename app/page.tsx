@@ -35,7 +35,7 @@ export default function Home() {
           <div>
             <p className="flex flex-wrap items-center gap-2.5 text-[11px] font-bold uppercase tracking-[0.22em] text-[var(--gold)]">
               <span className="inline-block h-1 w-1 rounded-full bg-[var(--gold)]" aria-hidden="true" />
-              Football · Basketball · MLB · Tennis
+              Football · Basketball · Tennis
             </p>
 
             <h1 className="mt-5 max-w-[13ch] text-[40px] font-semibold leading-[0.98] tracking-[-0.045em] text-[var(--heading)] sm:text-[56px] lg:text-[64px]">

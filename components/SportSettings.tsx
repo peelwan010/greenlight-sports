@@ -194,7 +194,7 @@ export default function SportSettings() {
         </div>
       ) : null}
       <div className="grid gap-3">
-        {(data?.sports ?? []).map((s) => (
+        {(data?.sports ?? []).filter((s) => s.key !== "mlb").map((s) => (
           <Switch
             key={s.key}
             setting={s}

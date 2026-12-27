@@ -354,6 +354,7 @@ export type ParsedOdds = {
   closing: OddsSnapshot | null;
   best: BestPrices | null;
   bookCount: number;
+  quotedAt?: string | null;
 };
 
 function snapshotOf(o: any, kind: "open" | "close" | "current"): OddsSnapshot | null {
@@ -602,6 +603,7 @@ export function parseEspnOdds(comp: any): ParsedOdds | null {
   };
   const parsed: ParsedOdds = {
     provider: o?.provider?.name ?? "Sportsbook",
+    quotedAt: new Date().toISOString(),
     home: espnDecimal(homeAm),
     draw: espnDecimal(drawAm),
     away: espnDecimal(awayAm),

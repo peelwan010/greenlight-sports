@@ -13,6 +13,7 @@ import { summariseRefresh, type BoardRefresh } from "./refresh";
 import { loadProplineSoccerOdds, proplineSoccerKey, type ProplineFixtureOdds } from "./propline";
 import { softnessWeight, staleLineSignal, footballCorrelatedPairs } from "./market-edges";
 import { simulateFootball, hashSeed } from "./monte-carlo";
+import { hasFreshRealPrice, requireFreshPriceForGreen } from "./pick-tiers";
 
 // ESPN rate-limits bursts (HTTP 403) and Cloudflare caps subrequests per invocation (50), so
 // each build fetches a capped slice of scoreboards and intel and serves the rest from snapshots.
@@ -515,6 +516,8 @@ function attachOdds(sels: Selection[], odds: ParsedOdds | null) {
     if (h && fairH !== null) { h.implied = fairH; h.edge = h.calibratedProb - h.implied; h.ev = h.odds !== null ? h.calibratedProb * h.odds - 1 : null; }
     if (a && fairA !== null) { a.implied = fairA; a.edge = a.calibratedProb - a.implied; a.ev = a.odds !== null ? a.calibratedProb * a.odds - 1 : null; }
   }
+  const quotedAt = odds.quotedAt ?? new Date().toISOString();
+  for (const s of sels) if (s.marketVerified) s.providerTimestamp = quotedAt;
 }
 
 function fallbackTeam(name: string, short: string, abbr: string): TeamLite {
@@ -737,8 +740,10 @@ export function buildFixture(args: {
   intel?: MatchIntel; settings?: ModelSettings;
   neutralSite?: boolean; knockout?: boolean; leg?: number | null; tieNote?: string | null;
   modelSource?: string; evidenceQuality?: "high" | "medium" | "low";
+  nowMs?: number;
 }): Fixture {
   const settings = args.settings ?? DEFAULT_SETTINGS;
+  const nowMs = args.nowMs ?? Date.now();
   const { home, away, model, profiles } = args;
   const intel = args.intel ?? emptyMatchIntel(home.abbr, away.abbr);
   const homeImp = footballAvailabilityImpact(intel.home);
@@ -781,11 +786,19 @@ export function buildFixture(args: {
   }
 
   // Only selections with a verified bookmaker quote can be recommended; model-only lines stay in the analysis tables.
+  for (const s of sels) {
+    s.verdict = requireFreshPriceForGreen(s.verdict, {
+      odds: s.odds,
+      verified: s.marketVerified === true,
+      quotedAt: s.providerTimestamp ?? null,
+      nowMs,
+    });
+  }
   const pickPool = sels.filter((s) => s.group !== "Correct score" && s.group !== "Half-time / Full-time" && s.odds !== null && s.marketVerified === true);
-  const greens = pickPool.filter((s) => s.verdict === "green").sort((a, b) => pickScore(b) - pickScore(a));
-  const leans = pickPool.filter((s) => s.verdict === "lean").sort((a, b) => pickScore(b) - pickScore(a));
-  const topPicks = [...greens, ...leans].slice(0, 4);
-  if (topPicks.length === 0) topPicks.push(...pickPool.sort((a, b) => pickScore(b) - pickScore(a)).slice(0, 2));
+  const greens = pickPool
+    .filter((s) => s.verdict === "green")
+    .sort((a, b) => (b.edge ?? -Infinity) - (a.edge ?? -Infinity) || pickScore(b) - pickScore(a));
+  const topPicks = greens.slice(0, 4);
   const avoid = sels
     .filter((s) => ["Correct score", "Winning margin", "Half-time / Full-time"].includes(s.group))
     .sort((a, b) => a.prob - b.prob)
@@ -793,7 +806,9 @@ export function buildFixture(args: {
   const bestEdge = sels
     .filter((s) => s.edge !== null && s.group !== "Correct score" && s.group !== "Half-time / Full-time")
     .sort((a, b) => (b.edge ?? 0) * Math.min(1, b.prob * 1.5) - (a.edge ?? 0) * Math.min(1, a.prob * 1.5))[0] ?? null;
-  const marketGap = bestEdge && (bestEdge.edge ?? 0) >= 0.04 && bestEdge.prob >= 0.4 ? bestEdge : null;
+  const marketGap = bestEdge && (bestEdge.edge ?? 0) >= 0.04 && bestEdge.prob >= 0.4
+    && hasFreshRealPrice({ odds: bestEdge.odds, verified: bestEdge.marketVerified === true, quotedAt: bestEdge.providerTimestamp ?? null, nowMs })
+    ? bestEdge : null;
 
   const leagueOverall = allProf;
   const dots: string[] = [];
@@ -855,6 +870,9 @@ export function buildFixture(args: {
   }
   risks.push("Football is low-scoring: a red card, penalty or early goal can flip a narrow probability more than the model's long-run rates suggest.");
 
+  const ALTERNATE_LINE_PATTERN = /^(?:over|under)(?:15|25|35)$|^(?:home|away)_over(?:05|15|25)$|^hcap_|^ht_over/;
+  const visibleMarkets = sels.filter((s) => !ALTERNATE_LINE_PATTERN.test(s.key) || s.odds !== null);
+
   return {
     id: args.id, league: args.league, leagueName: args.leagueName, leagueShort: args.leagueShort,
     kickoff: args.kickoff, status: args.status, statusState: args.statusState, venue: args.venue ?? null,
@@ -862,7 +880,7 @@ export function buildFixture(args: {
     headline: { home: ph, draw: pd, away: pa },
     lambdaHome: lh, lambdaAway: la, eloDiff, bucket,
     bucketLabel: BUCKET_LABELS[bucket] ?? bucket, bucketN: bucketProf?.n ?? 0,
-    markets: sels, topPicks, avoid, dots, risks, odds: args.odds, bestEdge, marketGap, intel, live: args.live,
+    markets: visibleMarkets, topPicks, avoid, dots, risks, odds: args.odds, bestEdge, marketGap, intel, live: args.live,
     predictionSupported: true, evidenceQuality, neutralSite, knockout: Boolean(args.knockout), modelSource: args.modelSource, tieNote: args.tieNote ?? null,
     monteCarlo: simulateFootball(lh, la, model.rho ?? 0, 1200, hashSeed(`${args.id}|${home.short}|${away.short}`)),
   };

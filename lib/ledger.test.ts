@@ -45,7 +45,7 @@ function footballBoard() {
     sel("draw", 0.22, "neutral"),
     sel("over25", 0.58, "lean", { odds: 1.95, implied: 0.513 }),
     sel("cs_1_0", 0.04, "avoid"),
-    sel("hcap_home_-0.5", 0.62, "trap"),
+    sel("hcap_home_-0.5", 0.62, "trap", { odds: 1.9, implied: 0.526, marketVerified: true }),
   ];
   const fx = {
     id: "evt1", league: "eng.1", kickoff: future, home: { name: "Arsenal" }, away: { name: "Chelsea" },

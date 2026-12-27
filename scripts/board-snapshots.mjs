@@ -220,7 +220,7 @@ await task("football board (days=3)", async () => {
   return "staged";
 });
 
-for (const sport of ["tennis", "mlb"]) {
+for (const sport of ["tennis"]) {
   await task(`${sport} board`, async () => {
     const board = await getSportBoard(sport, { force: true, now });
     if (!board.disabled) await recordSportsBoard(board).catch((e) => console.error("ledger", sport, e));

@@ -18,7 +18,7 @@ const sora = Sora({
 
 export const metadata: Metadata = {
   title: "GreenLight — Sports prediction & consistency engine",
-  description: "Football, basketball, MLB and tennis picks ranked by model probability, simulation and long-run consistency. Data-backed, no guarantees.",
+  description: "Football, basketball and tennis picks ranked by model probability, simulation and long-run consistency. Data-backed, no guarantees.",
   applicationName: "GreenLight",
   manifest: "/manifest.webmanifest",
   appleWebApp: {

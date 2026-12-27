@@ -6,7 +6,8 @@ import type { BasketballBoard, BballGame, BballPlayer, PropPick } from "@/lib/ba
 import type { Selection } from "@/lib/football";
 import { formatKickoff, formatSeasonHistory, formatTimeIST, pct, plainPropReason, plainSelectionReason } from "@/lib/format";
 import { splitDashboardWindow } from "@/lib/tab-window";
-import { ConsistencyBar, DotList, ProbBar, SectionHead, Sparkbars, Stat, TeamBadge, TopMarketPanel, VerdictPill } from "@/components/ui";
+import { ConsistencyBar, DotList, MorePicks, ProbBar, SectionHead, Sparkbars, Stat, TeamBadge, TierBadge, TopMarketPanel, VerdictPill } from "@/components/ui";
+import { pickEdge, sortByEdgeDesc, tierForEdge } from "@/lib/pick-tiers";
 
 type Tab = "props" | "games";
 
@@ -53,7 +54,12 @@ function PropRow({ p }: { p: PropPick }) {
             ) : null;
           })()}
           {p.marketVerified ? (
-            <VerdictPill verdict={p.verdict} small />
+            <>
+              {p.verdict === "green" ? (
+                <TierBadge tier={tierForEdge(pickEdge(p.calibratedProb ?? p.prob, p.decimalOdds))} small />
+              ) : null}
+              <VerdictPill verdict={p.verdict} small />
+            </>
           ) : (
             <span className="pill pill-neutral" style={{ fontSize: 10, padding: "2px 7px" }}>Projection only</span>
           )}
@@ -465,9 +471,15 @@ export default function BasketballBoard({
       }),
     [board.topPicks, tabMode, playerGame, visibleGameIds],
   );
-  const byPlayer = useMemo(() => {
+  const propEdge = (p: PropPick) => pickEdge(p.calibratedProb ?? p.prob, p.decimalOdds);
+  const greenProps = useMemo(
+    () => sortByEdgeDesc(props.filter((p) => p.verdict === "green" && p.marketVerified === true), propEdge),
+    [props],
+  );
+  const otherProps = useMemo(() => props.filter((p) => !(p.verdict === "green" && p.marketVerified === true)), [props]);
+  const toPlayers = (list: PropPick[]) => {
     const m = new Map<string, BballPlayer>();
-    for (const p of props) {
+    for (const p of list) {
       const id = p.playerId ?? `${p.playerName}-${p.team}`;
       if (!m.has(id))
         m.set(id, {
@@ -477,13 +489,11 @@ export default function BasketballBoard({
         });
       m.get(id)!.allProps.push(p);
     }
-    return [...m.values()];
-  }, [props]);
-  const richPlayers = useMemo(
-    () => byPlayer.map((stub) => board.players.find((p) => p.id === stub.id) ?? stub),
-    [byPlayer, board.players],
-  );
-  const strongCount = props.filter((p) => p.verdict === "green").length;
+    return [...m.values()].map((stub) => board.players.find((p) => p.id === stub.id) ?? stub);
+  };
+  const richPlayers = toPlayers(greenProps);
+  const morePlayers = toPlayers(otherProps);
+  const strongCount = greenProps.length;
   const istDay = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(iso));
   const todayKey = istDay(new Date(clock).toISOString());
   const todayCount = windowedGames.filter((g) => istDay(g.kickoff) === todayKey).length;
@@ -653,6 +663,16 @@ export default function BasketballBoard({
               <PlayerCard key={pl.id} player={pl} open={openId === pl.id} onToggle={() => setOpenId(openId === pl.id ? null : pl.id)} />
             ))}
           </div>
+          {!richPlayers.length && props.length > 0 && (
+            <p className="empty-note mt-3">No strong player picks right now. Less certain picks are under More picks.</p>
+          )}
+          <MorePicks count={otherProps.length}>
+            <div className="space-y-3">
+              {morePlayers.map((pl) => (
+                <PlayerCard key={pl.id} player={pl} open={openId === pl.id} onToggle={() => setOpenId(openId === pl.id ? null : pl.id)} />
+              ))}
+            </div>
+          </MorePicks>
           {!props.length && (
             <div className="card p-8 text-center">
               <p className="text-[15px] font-semibold text-[var(--heading)]">No player picks ready right now</p>

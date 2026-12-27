@@ -7,7 +7,8 @@ import type { LeagueKey, PickRecommendation, SportsBoard, SportsGame } from "@/l
 import BoardPending from "@/components/BoardPending";
 import SportDisabled from "@/components/SportDisabled";
 import StaleBanner from "@/components/StaleBanner";
-import { SectionHead } from "@/components/ui";
+import { MorePicks, SectionHead, TierBadge } from "@/components/ui";
+import { sortByEdgeDesc, tierForEdge } from "@/lib/pick-tiers";
 import { isStaleBoard } from "@/lib/fetch-board";
 import { splitDashboardWindow } from "@/lib/tab-window";
 
@@ -126,6 +127,7 @@ function PickRow({ pick }: { pick: PickRecommendation }) {
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[4px] border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-[12px]">
       <span className="font-medium text-[var(--heading)]">{pick.selection}</span>
+      {pick.marketBacked ? <TierBadge tier={tierForEdge((pick.edgePct ?? 0) / 100)} small /> : null}
       <span className={`pill ${pick.marketBacked ? "pill-green" : "pill-neutral"}`}>{pick.confidence}% confidence</span>
       {pick.marketBacked ? (
         <span className="text-[var(--muted)]">
@@ -199,11 +201,27 @@ function GameCard({ game }: { game: SportsGame }) {
       </div>
 
       {game.picks.length > 0 ? (
-        <div className="mt-3 grid gap-1.5">
-          {game.picks.slice(0, 3).map((p) => (
-            <PickRow key={p.id} pick={p} />
-          ))}
-        </div>
+        <>
+          {(() => {
+            const backed = sortByEdgeDesc(game.picks.filter((p) => p.marketBacked), (p) => (p.edgePct ?? 0) / 100).slice(0, 3);
+            const others = game.picks.filter((p) => !p.marketBacked);
+            return (
+              <>
+                <div className="mt-3 grid gap-1.5">
+                  {backed.map((p) => (
+                    <PickRow key={p.id} pick={p} />
+                  ))}
+                </div>
+                {!backed.length && <p className="mt-3 text-[11.5px] text-[var(--muted)]">No strong pick with a real price right now. Model leans are under More picks.</p>}
+                <MorePicks count={others.length}>
+                  {others.slice(0, 6).map((p) => (
+                    <PickRow key={p.id} pick={p} />
+                  ))}
+                </MorePicks>
+              </>
+            );
+          })()}
+        </>
       ) : (
         <p className="mt-3 text-[11.5px] text-[var(--faint)]">No priced edge or strong enough model lean on this fixture.</p>
       )}
@@ -330,7 +348,8 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
 
   const topPicks = useMemo(() => {
     const picks = board?.topPicks ?? [];
-    return visibleIds ? picks.filter((p) => visibleIds.has(p.gameId)) : picks;
+    const visible = visibleIds ? picks.filter((p) => visibleIds.has(p.gameId)) : picks;
+    return sortByEdgeDesc(visible.filter((p) => p.marketBacked), (p) => (p.edgePct ?? 0) / 100);
   }, [board, visibleIds]);
 
   if (board?.disabled) {
@@ -447,7 +466,10 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
               <div key={p.id} className="card-soft p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[13px] font-semibold text-[var(--heading)]">{p.selection}</span>
-                  <span className="pill pill-green">{p.confidence}% confidence</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <TierBadge tier={tierForEdge((p.edgePct ?? 0) / 100)} small />
+                    <span className="pill pill-green">{p.confidence}% confidence</span>
+                  </span>
                 </div>
                 <p className="mt-1 text-[11.5px] text-[var(--muted)]">
                   {p.league} · {p.gameName}

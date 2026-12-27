@@ -8,7 +8,8 @@ import type { Fixture, FootballBoard } from "@/lib/football";
 import type { BasketballBoard, BballGame, PropPick } from "@/lib/basketball";
 import type { SportsBoard } from "@/lib/sports/types";
 import { formatKickoff, formatTimeIST, pct, plainPropReason } from "@/lib/format";
-import { ProbBar, SectionHead, VerdictPill } from "@/components/ui";
+import { MorePicks, ProbBar, SectionHead, TierBadge, VerdictPill } from "@/components/ui";
+import { pickEdge, sortByEdgeDesc, tierForEdge } from "@/lib/pick-tiers";
 import { DECISION_LABEL, type Decision, type Opportunity } from "@/lib/decision";
 import { rankTopPicks } from "@/lib/opportunities";
 import { fetchBoard, isStaleBoard } from "@/lib/fetch-board";
@@ -158,49 +159,65 @@ function Dashboard({ opportunities, football, basketball, stale, models }: {
   stale: boolean;
   models: { football: string; basketball: string };
 }) {
-  const topPicks = rankTopPicks(opportunities, 6);
+  const strongPicks = sortByEdgeDesc(opportunities.filter((o) => o.decision === "STRONG"), (o) => o.edge).slice(0, 6);
+  const morePicks = opportunities.filter((o) => o.decision !== "STRONG");
   const [statusOpen, setStatusOpen] = useState(false);
 
   return (
     <>
       <section className="mt-2" aria-label="Best bets">
         <SectionHead
-          eyebrow="The shortlist · ranked by cautious edge"
+          eyebrow="The shortlist · strong picks ranked by edge"
           title="Best bets right now"
-          sub="Ranked by cautious edge, evidence and data quality — strongest calls first, capped at two picks per match so one game cannot fill the list."
+          sub="Strong picks first, ranked by edge over the market price (Best, Mid, Weak) — not by raw chance. Lean and other picks sit under More picks."
         />
         {opportunities.length === 0 ? (
           <p className="empty-note">No selections available yet. Live feeds may still be loading — refresh in a moment.</p>
-        ) : topPicks.length === 0 ? (
-          <div className="card p-6 sm:p-8">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="max-w-2xl">
-                <p className="font-display text-[24px] font-semibold leading-tight tracking-[-0.03em] text-[var(--heading)]">Nothing clears the bar right now.</p>
-                <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--muted)]">
-                  No strong or potential opportunity meets GreenLight&apos;s requirements right now. The available prices do not give enough reward for the risk after accounting for uncertainty.
-                </p>
-              </div>
-              <p className="shrink-0 border-l-2 border-[var(--gold-line)] pl-4 font-display text-[18px] font-medium leading-snug tracking-[-0.02em] text-[var(--gold)]">That is a decision, not a failure.</p>
-            </div>
-          </div>
         ) : (
-          <div className="grid gap-5">
-            {topPicks.map((o, i) => (
-              <div key={o.id}>
-                <div
-                  className={`mb-2.5 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] ${
-                    i === 0
-                      ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--accent)] shadow-[0_10px_26px_-16px_rgba(74,222,128,0.8)]"
-                      : "border-white/[0.09] bg-white/[0.02] text-[var(--faint)]"
-                  }`}
-                >
-                  {i === 0 ? <Award className="h-3.5 w-3.5" aria-hidden="true" /> : null}
-                  Best bet #{i + 1}
+          <>
+            {strongPicks.length === 0 ? (
+              <div className="card p-6 sm:p-8">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="max-w-2xl">
+                    <p className="font-display text-[24px] font-semibold leading-tight tracking-[-0.03em] text-[var(--heading)]">No strong picks right now.</p>
+                    <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--muted)]">
+                      No pick passes the strong-pick checks with a fresh verified bookmaker price. That is a decision, not a failure.
+                    </p>
+                  </div>
+                  <p className="shrink-0 border-l-2 border-[var(--gold-line)] pl-4 font-display text-[18px] font-medium leading-snug tracking-[-0.02em] text-[var(--gold)]">That is a decision, not a failure.</p>
                 </div>
-                <OpportunityCard o={o} rank={i} />
               </div>
-            ))}
-          </div>
+            ) : (
+              <div className="grid gap-5">
+                {strongPicks.map((o, i) => (
+                  <div key={o.id}>
+                    <div
+                      className={`mb-2.5 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] ${
+                        i === 0
+                          ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--accent)] shadow-[0_10px_26px_-16px_rgba(74,222,128,0.8)]"
+                          : "border-white/[0.09] bg-white/[0.02] text-[var(--faint)]"
+                      }`}
+                    >
+                      {i === 0 ? <Award className="h-3.5 w-3.5" aria-hidden="true" /> : null}
+                      Strong pick #{i + 1}
+                    </div>
+                    <div className="mb-2 flex items-center gap-2">
+                      <TierBadge tier={tierForEdge(o.edge)} small />
+                      <span className="mono text-[11px] text-[var(--faint)]">
+                        edge {o.edge !== null ? `${o.edge > 0 ? "+" : ""}${(o.edge * 100).toFixed(1)}%` : "—"}
+                      </span>
+                    </div>
+                    <OpportunityCard o={o} rank={i} />
+                  </div>
+                ))}
+              </div>
+            )}
+            <MorePicks count={morePicks.length}>
+              {morePicks.slice(0, 8).map((o, i) => (
+                <OpportunityCard key={o.id} o={o} rank={i} />
+              ))}
+            </MorePicks>
+          </>
         )}
       </section>
 
@@ -310,7 +327,7 @@ function PropRows({ picks }: { picks: PropPick[] }) {
   }
   return (
     <div className="card overflow-hidden !rounded-[var(--radius-md)] divide-y divide-white/[0.075]">
-      {picks.slice(0, 4).map((p, i) => (
+      {picks.slice(0, 8).map((p, i) => (
         <div key={`${p.key}-${p.playerId ?? i}-${i}`} className="p-5 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
             <div>
@@ -326,7 +343,12 @@ function PropRows({ picks }: { picks: PropPick[] }) {
               </span>
               <span className="mono text-[16px] font-semibold text-[var(--accent)]">{pct(p.prob)}</span>
               {p.marketVerified ? (
-                <VerdictPill verdict={p.verdict} small />
+                <>
+                  {p.verdict === "green" ? (
+                    <TierBadge tier={tierForEdge(pickEdge(p.calibratedProb ?? p.prob, p.decimalOdds))} small />
+                  ) : null}
+                  <VerdictPill verdict={p.verdict} small />
+                </>
               ) : (
                 <span className="pill pill-neutral" style={{ fontSize: 10, padding: "2px 7px" }}>Projection only</span>
               )}
@@ -467,6 +489,11 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
     const gid = p.playerId ? playerGame.get(p.playerId) : undefined;
     return gid ? bTodaySet.has(gid) : false;
   });
+  const greenProps = sortByEdgeDesc(
+    todayProps.filter((p) => p.verdict === "green" && p.marketVerified === true),
+    (p) => pickEdge(p.calibratedProb ?? p.prob, p.decimalOdds),
+  );
+  const otherProps = todayProps.filter((p) => !(p.verdict === "green" && p.marketVerified === true));
 
   return (
     <div id="best-bets" className="scroll-mt-24">
@@ -479,13 +506,13 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
         <div>
           <p className="label flex items-center gap-2.5 text-[var(--gold)]">
             <span className="gold-rule" aria-hidden="true" />
-            Rolling 24-hour board · Football · Basketball · MLB · Tennis
+            Rolling 24-hour board · Football · Basketball · Tennis
           </p>
           <h1 className="mt-2 text-[30px] leading-[1.05] text-[var(--heading)] sm:text-[40px]">
             Finished, live and upcoming
           </h1>
           <p className="mt-2.5 max-w-2xl text-[13.5px] leading-relaxed text-[var(--muted)]">
-            Rolling 24-hour boards on IST across Football, Basketball, MLB and Tennis. Finished shows every original prediction graded against the final result; Today / Live puts live matches first and then the next 12 hours; Upcoming covers 12–24 hours ahead. Status and placement update automatically.
+            Rolling 24-hour boards on IST across Football, Basketball and Tennis. Finished shows every original prediction graded against the final result; Today / Live puts live matches first and then the next 12 hours; Upcoming covers 12–24 hours ahead. Status and placement update automatically.
           </p>
         </div>
         <div className="flex flex-col items-start gap-2 sm:items-end">
@@ -627,7 +654,16 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
                 }
               />
               {basketballBoard ? (
-                <PropRows picks={todayProps} />
+                <>
+                  {greenProps.length > 0 ? (
+                    <PropRows picks={greenProps} />
+                  ) : (
+                    <p className="empty-note">No strong player picks right now. Other picks are under More picks.</p>
+                  )}
+                  <MorePicks count={otherProps.length}>
+                    <PropRows picks={otherProps} />
+                  </MorePicks>
+                </>
               ) : (
                 <p className="card-soft p-5 text-[13px] leading-relaxed text-[var(--amber)]">Live basketball data could not be loaded just now. Refresh this page to try again.</p>
               )}

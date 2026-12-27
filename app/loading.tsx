@@ -6,7 +6,7 @@ export default function Loading() {
       <div className="hero-observatory relative overflow-hidden rounded-[var(--radius-md)] border border-[var(--line)] px-6 py-10 sm:px-10 sm:py-14 lg:px-14 lg:py-16">
         <div className="relative grid items-center gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-14">
           <div>
-            <div className="label text-[var(--accent)]">Football · Basketball · MLB · Tennis</div>
+            <div className="label text-[var(--accent)]">Football · Basketball · Tennis</div>
             <div className="mt-5 h-12 w-80 max-w-full animate-pulse rounded-[var(--radius-sm)] bg-white/[0.06] motion-reduce:animate-none sm:h-16 sm:w-[26rem]" aria-hidden="true" />
             <div className="mt-2 h-12 w-64 max-w-full animate-pulse rounded-[var(--radius-sm)] bg-white/[0.05] motion-reduce:animate-none sm:h-16 sm:w-[20rem]" aria-hidden="true" />
             <div className="mt-6 h-4 w-full max-w-lg animate-pulse rounded-[var(--radius-sm)] bg-white/[0.04] motion-reduce:animate-none" aria-hidden="true" />

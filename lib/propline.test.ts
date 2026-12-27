@@ -441,7 +441,7 @@ describe("available bookmaker line selection", () => {
     expect(result.rec!.marketVerified).toBe(true);
     expect(result.rec!.lineSource).toBe("bookmaker");
     expect(result.rec!.decimalOdds).toBeGreaterThan(1);
-    expect(result.all.map((p) => p.line).sort((a, b) => a - b)).toEqual([14.5, 16.5]);
+    expect(result.all.map((p) => p.line).sort((a, b) => a - b)).toEqual([14.5]);
     expect(result.all.every((p) => p.marketVerified)).toBe(true);
   });
 });

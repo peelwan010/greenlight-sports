@@ -7,10 +7,10 @@ export const dynamic = "force-dynamic";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ sport: string }> }) {
   const { sport } = await ctx.params;
-  if (!isNewSportKey(sport)) {
-    return NextResponse.json({ error: "sport must be one of mlb, tennis" }, { status: 404 });
+  if (!isNewSportKey(sport) || sport !== "tennis") {
+    return NextResponse.json({ error: "sport must be tennis" }, { status: 404 });
   }
-  const settingKey = sport === "mlb" ? "mlb" : "tennis";
+  const settingKey = "tennis";
   try {
     if (!(await isSportEnabled(settingKey))) {
       return NextResponse.json(

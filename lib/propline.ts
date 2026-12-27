@@ -756,6 +756,7 @@ export function parseProplineSoccerOdds(payload: unknown, retrievedAt: string = 
     const spreadBook = spreadBooks.find((b) => b.spreadHome && b.spreadAway) ?? books.find((b) => b.spreadHomeLine !== null);
     const odds: ParsedOdds = {
       provider: "PropLine",
+      quotedAt: retrievedAt,
       home: first.home?.odds ?? null,
       draw: first.draw?.odds ?? null,
       away: first.away?.odds ?? null,

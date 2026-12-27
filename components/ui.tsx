@@ -1,6 +1,8 @@
 import type { Verdict } from "../lib/format";
 import { combinedHitRate, formatSeasonHistory, pct } from "../lib/format";
 import type { TopMarket } from "../lib/decision";
+import { TIER_LABEL, TIER_PILL_CLASS, type PickTier } from "../lib/pick-tiers";
+import type { ReactNode } from "react";
 
 const PALETTE = [
   ["#12291c", "var(--accent)"],
@@ -255,5 +257,23 @@ export function DotList({ items, tone = "lime" }: { items: string[]; tone?: "lim
         </li>
       ))}
     </ul>
+  );
+}
+
+export function TierBadge({ tier, small = false }: { tier: PickTier; small?: boolean }) {
+  return (
+    <span className={TIER_PILL_CLASS[tier]} style={small ? { fontSize: 10, padding: "2px 7px" } : undefined}>
+      {TIER_LABEL[tier]}
+    </span>
+  );
+}
+
+export function MorePicks({ count, children }: { count: number; children: ReactNode }) {
+  if (count === 0) return null;
+  return (
+    <details className="mt-3 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-3.5 py-2.5">
+      <summary className="label cursor-pointer list-none py-1 text-[var(--muted)] selection:bg-transparent">More picks ({count}) · select to view</summary>
+      <div className="mt-2.5 grid gap-2 border-t border-white/[0.07] pt-2.5">{children}</div>
+    </details>
   );
 }

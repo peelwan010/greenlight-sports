@@ -271,6 +271,7 @@ export async function footballLedgerRows(board: FootballBoard, dataGeneratedAt: 
   const rows: Omit<NewPrediction, "fingerprint">[] = [];
   for (const fx of board.fixtures) {
     for (const s of fx.markets) {
+      if (s.odds === null) continue;
       if (!isLedgerFootballPick(fx, s)) continue;
       rows.push({
         predictedAt: board.fetchedAt,

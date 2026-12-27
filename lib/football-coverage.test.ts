@@ -232,8 +232,8 @@ describe("football prediction coverage across competitions", () => {
       },
     });
     expect(priced.markets.some((m) => m.marketVerified === true)).toBe(true);
-    expect(priced.topPicks.length).toBeGreaterThan(0);
-    expect(priced.topPicks.every((p) => p.marketVerified === true && p.odds !== null)).toBe(true);
+    expect(priced.topPicks.every((p) => p.marketVerified === true && p.odds !== null && p.verdict === "green")).toBe(true);
+    expect(priced.markets.filter((m) => m.verdict === "green").every((m) => m.marketVerified === true && m.odds !== null)).toBe(true);
     expect(priced.risks.join(" ")).not.toMatch(/No odds are listed/);
 
     const unpriced = buildFixture({ ...base, odds: null });

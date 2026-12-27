@@ -5,7 +5,8 @@ import { ChevronDown, RefreshCw, Wifi, WifiOff } from "lucide-react";
 import type { Fixture, FootballBoard, Selection } from "@/lib/football";
 import { formatKickoff, formatSeasonHistory, formatTimeIST, pct, plainSelectionReason } from "@/lib/format";
 import { splitDashboardWindow } from "@/lib/tab-window";
-import { ConsistencyBar, DotList, EdgePill, ProbBar, SectionHead, TeamBadge, TopMarketPanel, VerdictPill } from "@/components/ui";
+import { ConsistencyBar, DotList, EdgePill, MorePicks, ProbBar, SectionHead, TeamBadge, TierBadge, TopMarketPanel, VerdictPill } from "@/components/ui";
+import { pickEdge, sortByEdgeDesc, tierForEdge } from "@/lib/pick-tiers";
 
 const KEY_GROUPS = ["Match result", "Double chance", "Draw no bet", "Handicap", "Total goals", "Both teams to score"];
 const GROUP_ORDER = [
@@ -42,7 +43,14 @@ function SelectionRow({ s }: { s: Selection }) {
       <div className="min-w-0 flex-1 basis-[46%] sm:basis-auto">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[13.5px] font-semibold text-[var(--heading)]">{s.label}</span>
-          {hasOdds && s.marketVerified ? <VerdictPill verdict={s.verdict} small /> : <span className="pill pill-neutral" style={{ fontSize: 10, padding: "2px 7px" }}>Model view</span>}
+          {hasOdds && s.marketVerified ? (
+            <>
+              {s.verdict === "green" ? (
+                <TierBadge tier={tierForEdge(s.edge ?? pickEdge(s.prob, s.odds, s.implied))} small />
+              ) : null}
+              <VerdictPill verdict={s.verdict} small />
+            </>
+          ) : <span className="pill pill-neutral" style={{ fontSize: 10, padding: "2px 7px" }}>Model view</span>}
         </div>
         {s.hist ? (
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-[var(--faint)]">
@@ -95,15 +103,27 @@ function SelectionRow({ s }: { s: Selection }) {
 
 function FixtureDetail({ fx }: { fx: Fixture }) {
   const [tab, setTab] = useState<MarketTab>("key");
+  const keyGreens = useMemo(
+    () =>
+      tab === "key"
+        ? sortByEdgeDesc(
+            fx.markets.filter((s) => s.verdict === "green" && s.marketVerified === true && s.odds !== null),
+            (s) => s.edge ?? pickEdge(s.prob, s.odds, s.implied),
+          )
+        : [],
+    [fx.markets, tab],
+  );
+  const greenKeys = useMemo(() => new Set(keyGreens.map((s) => s.key)), [keyGreens]);
   const filtered = useMemo(() => {
     const groups = new Map<string, Selection[]>();
     for (const s of fx.markets) {
       if (!tabGroups(tab, s)) continue;
+      if (tab === "key" && greenKeys.has(s.key)) continue;
       if (!groups.has(s.group)) groups.set(s.group, []);
       groups.get(s.group)!.push(s);
     }
     return [...groups.entries()].sort((a, b) => GROUP_ORDER.indexOf(a[0]) - GROUP_ORDER.indexOf(b[0]));
-  }, [fx, tab]);
+  }, [fx, tab, greenKeys]);
   const tabs: { id: MarketTab; label: string }[] = [
     { id: "key", label: "Top tips" },
     { id: "teams", label: "Teams & margins" },
@@ -111,6 +131,23 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
     { id: "scores", label: "Correct score" },
     { id: "all", label: "Everything" },
   ];
+
+  const renderGroups = (list: [string, Selection[]][]) =>
+    list.map(([group, items]) => (
+      <div key={group}>
+        <div className="mb-1.5 flex items-center gap-2 px-1">
+          <span className="text-[12px] font-bold uppercase tracking-wider text-[var(--faint)]">{group}</span>
+          <span className="h-px flex-1 bg-white/[0.06]" />
+          <span className="text-[11px] text-[var(--faint)]">{items.length}</span>
+        </div>
+        <div className="space-y-0.5">
+          {items
+            .slice()
+            .sort((a, b) => b.prob - a.prob)
+            .map((s) => <SelectionRow key={s.key} s={s} />)}
+        </div>
+      </div>
+    ));
 
   if (fx.predictionSupported === false) {
     return (
@@ -276,21 +313,28 @@ function FixtureDetail({ fx }: { fx: Fixture }) {
       </div>
 
       <div className="mt-3 space-y-4">
-        {filtered.map(([group, items]) => (
-          <div key={group}>
+        {keyGreens.length > 0 && (
+          <div>
             <div className="mb-1.5 flex items-center gap-2 px-1">
-              <span className="text-[12px] font-bold uppercase tracking-wider text-[var(--faint)]">{group}</span>
+              <span className="text-[12px] font-bold uppercase tracking-wider text-[var(--accent)]">Strong picks · ranked by edge</span>
               <span className="h-px flex-1 bg-white/[0.06]" />
-              <span className="text-[11px] text-[var(--faint)]">{items.length}</span>
+              <span className="text-[11px] text-[var(--faint)]">{keyGreens.length}</span>
             </div>
             <div className="space-y-0.5">
-              {items
-                .slice()
-                .sort((a, b) => b.prob - a.prob)
-                .map((s) => <SelectionRow key={s.key} s={s} />)}
+              {keyGreens.map((s) => <SelectionRow key={s.key} s={s} />)}
             </div>
           </div>
-        ))}
+        )}
+        {tab === "key" && keyGreens.length === 0 && (
+          <p className="empty-note">No strong pick for this match right now. Other picks are under More picks.</p>
+        )}
+        {tab === "key" ? (
+          <MorePicks count={filtered.reduce((n, [, items]) => n + items.length, 0)}>
+            {renderGroups(filtered)}
+          </MorePicks>
+        ) : (
+          renderGroups(filtered)
+        )}
         {!filtered.length && <div className="p-4 text-sm text-[var(--faint)]">No predictions in this group for this match.</div>}
       </div>
     </div>

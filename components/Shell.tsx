@@ -8,7 +8,6 @@ import { Menu, SlidersHorizontal, X } from "lucide-react";
 const SPORTS: { href: string; label: string; note: string; shortLabel?: string }[] = [
   { href: "/football", label: "Football", note: "EPL, UCL & more" },
   { href: "/basketball", label: "Basketball", note: "NBA" },
-  { href: "/baseball", label: "Baseball", note: "MLB", shortLabel: "MLB" },
   { href: "/tennis", label: "Tennis", note: "ATP & WTA" },
 ];
 

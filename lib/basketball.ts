@@ -25,6 +25,7 @@ import {
   DEFAULT_PROP_RULES, DEFAULT_SETTINGS, calibrateBasketballTeam, segmentSettings,
   type ModelSettings, type PropRuleSettings,
 } from "./model-settings";
+import { hasFreshRealPrice, requireFreshPriceForGreen } from "./pick-tiers";
 
 const ALIAS: Record<string, string> = { GS: "GSW", NO: "NOP", NY: "NYK", SA: "SAS", UTAH: "UTA", WSH: "WAS" };
 const normAbbr = (a: string) => ALIAS[a] ?? a;
@@ -483,31 +484,24 @@ export function evaluateAvailableLines(args: {
   const nowMs = args.nowMs ?? Date.now();
   const lines = [...new Set(args.lines)].filter((line) => Number.isFinite(line) && line > 0).sort((a, b) => a - b);
   if (!lines.length) return { rec: null, all: [] };
-  const evaluated = lines.map((line) => {
-    const pick = evaluateProp({
-      stat: args.stat, line, mu: args.mu, sd: args.sd, series: args.series, prevSeries: args.prevSeries,
-      oppFactor: args.oppFactor, kind: "alt", baselineMu: args.baselineMu, withoutSeries: args.withoutSeries, settings: args.settings,
-    });
-    pick.playerId = args.playerId;
-    pick.playerName = args.playerName;
-    return pick;
-  });
-  attachPlayerMarkets(evaluated, args.markets, nowMs);
+  // Only the one main bookmaker line per player/stat is evaluated and stored: no alternate lines.
   const mainLine = mainPlayerMarketLine({
     markets: args.markets, lines, stat: args.stat, playerId: args.playerId, playerName: args.playerName,
     nowMs, preferredLine: args.preferredLine ?? null,
   });
-  for (const pick of evaluated) pick.isMainLine = mainLine !== null && Math.abs(pick.line - mainLine) < 0.01;
+  if (mainLine === null) return { rec: null, all: [] };
+  const pick = evaluateProp({
+    stat: args.stat, line: mainLine, mu: args.mu, sd: args.sd, series: args.series, prevSeries: args.prevSeries,
+    oppFactor: args.oppFactor, kind: "recommended", baselineMu: args.baselineMu, withoutSeries: args.withoutSeries, settings: args.settings,
+  });
+  pick.playerId = args.playerId;
+  pick.playerName = args.playerName;
+  pick.isMainLine = true;
+  const evaluated = [pick];
+  attachPlayerMarkets(evaluated, args.markets, nowMs);
   const verified = evaluated.filter((p) => p.marketVerified === true && p.decimalOdds != null);
   if (!verified.length) return { rec: null, all: evaluated };
-  const valueScore = (p: PropPick) => {
-    const implied = 1 / (p.decimalOdds ?? 1);
-    const edge = (p.calibratedProb ?? p.prob) - implied;
-    // Prefer softer markets (assists, rebounds, threes) where bookmaker margins are wider than points.
-    return (edge + p.prob * 0.12 + (p.consistency / 100) * 0.05) * softnessWeight(args.stat);
-  };
-  const best = [...verified].sort((a, b) => valueScore(b) - valueScore(a) || b.prob - a.prob)[0];
-  return { rec: { ...best, kind: "recommended" }, all: evaluated };
+  return { rec: { ...verified[0], kind: "recommended" }, all: evaluated };
 }
 
 /** Same-player correlated prop pairs across the board (books price each leg separately). */
@@ -757,21 +751,6 @@ function buildPlayerProps(args: {
     }
 
     recommended.push(rec);
-
-    // No fresh bookmaker line for this stat: show model thresholds as analysis only.
-    for (let delta = -2; delta <= 2; delta++) {
-      const line = mainLine + delta;
-      if (line < 0.5) continue;
-      const p = evaluateProp({ stat, line, mu, sd, series, prevSeries, oppFactor: factor, kind: "alt", baselineMu, withoutSeries, settings });
-      p.gapNote = rec.gapNote;
-      allProps.push(p);
-    }
-    for (const line of MILESTONES[stat]) {
-      if (line <= mainLine) continue;
-      const p = evaluateProp({ stat, line, mu, sd, series, prevSeries, oppFactor: factor, kind: "milestone", baselineMu, withoutSeries, settings });
-      p.gapNote = rec.gapNote;
-      allProps.push(p);
-    }
   }
 
   if (availability && (availability.status === "questionable" || availability.status === "doubtful")) {
@@ -791,6 +770,14 @@ function buildPlayerProps(args: {
     prop.pos = player.pos;
   }
   attachPlayerMarkets([...recommended, ...allProps], args.playerMarkets ?? [], nowMs);
+  for (const prop of [...recommended, ...allProps]) {
+    prop.verdict = requireFreshPriceForGreen(prop.verdict, {
+      odds: prop.decimalOdds,
+      verified: prop.marketVerified === true,
+      quotedAt: prop.quoteTimestamp ?? prop.quoteRetrievedAt ?? null,
+      nowMs,
+    });
+  }
   for (const prop of [...recommended, ...allProps]) {
     const raw = prop.quoteRetrievedAt ?? prop.quoteTimestamp ?? null;
     const quotedAt = raw ? Date.parse(raw) : NaN;
@@ -1050,7 +1037,7 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
         bestOriginal: original ?? null, bestNoVigProb: noVig ?? impliedNorm ?? null,
         bookCount: books, openingOdds: opening ?? null, closingOdds: closing ?? null, movementDelta: null,
         marketVerified: oddsDec !== null && !!provider,
-        providerTimestamp: null,
+        providerTimestamp: odds?.quotedAt ?? null,
       };
       if (oddsDec && impliedNorm !== null) {
         s.implied = impliedNorm;
@@ -1143,13 +1130,23 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
       markets.push(o, u);
     }
 
+    for (const m of markets) {
+      m.verdict = requireFreshPriceForGreen(m.verdict, {
+        odds: m.odds,
+        verified: m.marketVerified === true,
+        quotedAt: m.providerTimestamp ?? null,
+        nowMs,
+      });
+    }
     const pickPool = markets.filter((m) => m.prob >= 0.4);
     const topPicks = markets
-      .filter((s) => s.odds !== null && s.marketVerified === true)
-      .sort((a, b) => pickScore(b) - pickScore(a))
+      .filter((s) => s.verdict === "green" && s.odds !== null && s.marketVerified === true && s.edge !== null)
+      .sort((a, b) => (b.edge ?? -Infinity) - (a.edge ?? -Infinity) || pickScore(b) - pickScore(a))
       .slice(0, 3);
     const bestEdge = markets.filter((m) => m.edge !== null).sort((a, b) => (b.edge ?? 0) * Math.min(1, b.prob * 1.4) - (a.edge ?? 0) * Math.min(1, a.prob * 1.4))[0] ?? null;
-    const marketGap = bestEdge && (bestEdge.edge ?? 0) >= 0.04 && bestEdge.prob >= 0.4 ? bestEdge : null;
+    const marketGap = bestEdge && (bestEdge.edge ?? 0) >= 0.04 && bestEdge.prob >= 0.4
+      && hasFreshRealPrice({ odds: bestEdge.odds, verified: bestEdge.marketVerified === true, quotedAt: bestEdge.providerTimestamp ?? null, nowMs })
+      ? bestEdge : null;
 
     const dots: string[] = [];
     dots.push(`Our predicted score: ${home.short} ${predHome.toFixed(1)} – ${predAway.toFixed(1)} ${away.short} (total ${predTotal.toFixed(1)}). This comes from recent scoring, defence and pace, with recent games counting more.`);
