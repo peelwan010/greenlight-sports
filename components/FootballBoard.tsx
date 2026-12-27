@@ -7,6 +7,7 @@ import { formatKickoff, formatSeasonHistory, formatTimeIST, pct, plainSelectionR
 import { splitDashboardWindow } from "@/lib/tab-window";
 import { ConsistencyBar, DotList, EdgePill, MorePicks, ProbBar, SectionHead, TeamBadge, TierBadge, TopMarketPanel, VerdictPill } from "@/components/ui";
 import { pickEdge, sortByEdgeDesc, tierForEdge } from "@/lib/pick-tiers";
+import { FootballPicksView } from "@/components/FootballPicksView";
 
 const KEY_GROUPS = ["Match result", "Double chance", "Draw no bet", "Handicap", "Total goals", "Both teams to score"];
 const GROUP_ORDER = [
@@ -631,22 +632,33 @@ export default function FootballBoardClient({
         }
       />
 
-      <div className="space-y-8">
-        {leagueGroups(fixtures).map(([lg, list]) => (
-          <section key={lg}>
-            <div className="mb-3 flex items-center gap-2.5 px-1">
-              <span className="text-[12.5px] font-extrabold uppercase tracking-[0.08em] text-[var(--heading)]">{lg}</span>
-              <span className="mono text-[11px] text-[var(--faint)]">{list.length} matches</span>
-              <span className="h-px flex-1 bg-white/[0.08]" />
-            </div>
-            <div className="space-y-3">
-              {list.map((fx) => (
-                <FixtureCard key={fx.id} fx={fx} open={openId === fx.id} onToggle={() => setOpenId(openId === fx.id ? null : fx.id)} updatedAt={board.fetchedAt} />
-              ))}
-            </div>
-          </section>
-        ))}
-      </div>
+      {fixtures.length > 0 && (
+        <FootballPicksView fixtures={fixtures} fetchedAt={board.refresh?.lastSuccessAt ?? board.fetchedAt} nowMs={clock} />
+      )}
+
+      {fixtures.length > 0 && (
+        <details className="mt-8 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3 sm:px-5">
+          <summary className="label cursor-pointer list-none py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+            Detailed match cards ({fixtures.length})
+          </summary>
+          <div className="mt-4 space-y-8">
+            {leagueGroups(fixtures).map(([lg, list]) => (
+              <section key={lg}>
+                <div className="mb-3 flex items-center gap-2.5 px-1">
+                  <span className="text-[12.5px] font-extrabold uppercase tracking-[0.08em] text-[var(--heading)]">{lg}</span>
+                  <span className="mono text-[11px] text-[var(--faint)]">{list.length} matches</span>
+                  <span className="h-px flex-1 bg-white/[0.08]" />
+                </div>
+                <div className="space-y-3">
+                  {list.map((fx) => (
+                    <FixtureCard key={fx.id} fx={fx} open={openId === fx.id} onToggle={() => setOpenId(openId === fx.id ? null : fx.id)} updatedAt={board.fetchedAt} />
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        </details>
+      )}
 
       {!fixtures.length && (
         <div className="card p-8 text-center">

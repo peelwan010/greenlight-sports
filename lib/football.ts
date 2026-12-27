@@ -447,12 +447,13 @@ function setQuote(s: Selection, price: number | null, american: string | null, p
   s.bestAmerican = american;
   s.bestProvider = provider;
   s.bestOriginal = original;
-  s.bestNoVigProb = noVigProb;
+  const marketNoVig = noVigProb ?? fairProb ?? null;
+  s.bestNoVigProb = marketNoVig;
   s.bookCount = bookCount;
   s.marketVerified = true;
-  // Bookmaker comparison only: the independent model probability is never overwritten or blended with market odds.
-  s.implied = fairProb !== null ? fairProb : 1 / price;
-  s.edge = s.calibratedProb - s.implied;
+  // Bookmaker comparison only: edge is model % minus the no-vig market %, never the vig-inclusive 1 / price.
+  s.implied = marketNoVig;
+  s.edge = marketNoVig !== null ? s.calibratedProb - marketNoVig : null;
   s.ev = s.calibratedProb * price - 1;
 }
 

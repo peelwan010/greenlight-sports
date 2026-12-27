@@ -26,13 +26,14 @@ function roundHit<T extends { hits: number; n: number; rate: number } | null | u
 }
 
 function slimSelection(selection: Selection): Selection {
-  const { ev, calibratedProb, ...keep } = selection;
+  const { ev, ...keep } = selection;
   void ev;
-  void calibratedProb;
   return {
     ...keep,
     prob: roundNumber(selection.prob, 4),
+    calibratedProb: roundNumber(selection.calibratedProb, 4),
     implied: roundNumber(selection.implied, 4),
+    bestNoVigProb: roundNumber(selection.bestNoVigProb, 4),
     edge: roundNumber(selection.edge, 4),
     hist: selection.hist
       ? {
@@ -78,8 +79,12 @@ function slimProp(prop: PropPick): PropPick {
     consistency: roundNumber(prop.consistency, 1),
     hitWithout: roundHit(prop.hitWithout),
     prob: roundNumber(prop.prob, 4),
+    calibratedProb: roundNumber(prop.calibratedProb, 4),
+    noVigProb: roundNumber(prop.noVigProb ?? null, 4),
     marketVerified: prop.marketVerified,
     lineSource: prop.lineSource,
+    isMainLine: prop.isMainLine === true,
+    bookCount: prop.bookCount ?? 1,
     bookmaker: prop.bookmaker ?? null,
     bookmakers: prop.bookmakers ?? [],
     decimalOdds: roundNumber(prop.decimalOdds ?? null, 3),
@@ -254,6 +259,9 @@ function slimOpportunity(opportunity: Opportunity): Opportunity {
     fairProb: roundNumber(opportunity.fairProb, 4),
     fairOdds: roundNumber(opportunity.fairOdds, 2),
     odds: opportunity.odds,
+    marketProb: roundNumber(opportunity.marketProb, 4),
+    edge: roundNumber(opportunity.edge, 5),
+    quoteTimestamp: opportunity.quoteTimestamp,
     provider: opportunity.provider,
     reliability: {
       level: opportunity.reliability.level,

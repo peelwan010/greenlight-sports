@@ -14,15 +14,16 @@ export const TIER_PILL_CLASS: Record<PickTier, string> = {
   WEAK: "pill pill-neutral",
 };
 
+/** Edge is model % minus the no-vig market %; without a real price and a no-vig chance there is no edge. */
 export function pickEdge(
   prob: number | null | undefined,
   odds: number | null | undefined,
-  implied?: number | null,
+  noVigProb?: number | null,
 ): number | null {
   if (prob == null || !Number.isFinite(prob)) return null;
-  if (implied != null && Number.isFinite(implied) && implied > 0 && implied < 1) return prob - implied;
   if (odds == null || !Number.isFinite(odds) || odds <= 1) return null;
-  return prob - 1 / odds;
+  if (noVigProb == null || !Number.isFinite(noVigProb) || noVigProb <= 0 || noVigProb >= 1) return null;
+  return prob - noVigProb;
 }
 
 export function isFreshPrice(

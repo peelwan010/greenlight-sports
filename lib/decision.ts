@@ -181,12 +181,12 @@ export function evaluateOpportunity(input: OpportunityInput, now: Date = new Dat
   const fair = p;
   const pushProb = Math.max(0, Math.min(1, input.pushProb ?? 0));
   const ev = odds !== null ? expectedValue(p, odds, pushProb) : null;
-  const edge = implied !== null ? p - implied : null;
   const marketProb = q?.noVigProb ?? null;
-  const marketEdge = marketProb !== null ? p - marketProb : edge;
+  const edge = marketProb !== null ? p - marketProb : null;
+  const marketEdge = edge;
   const uncertainty = probabilityUncertainty(p, input.reliability.n) + (1 - modelTrust) * 0.1;
   const conservativeProb = Math.max(0, p - uncertainty);
-  const conservativeEdge = implied !== null ? conservativeProb - implied : null;
+  const conservativeEdge = marketProb !== null ? conservativeProb - marketProb : null;
   const conservativeEv = odds !== null ? expectedValue(conservativeProb, odds, pushProb) : null;
   const flags = input.flags ?? [];
   const reasons: string[] = [];

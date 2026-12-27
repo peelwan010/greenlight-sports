@@ -6,8 +6,9 @@ import type { BasketballBoard, BballGame, BballPlayer, PropPick } from "@/lib/ba
 import type { Selection } from "@/lib/football";
 import { formatKickoff, formatSeasonHistory, formatTimeIST, pct, plainPropReason, plainSelectionReason } from "@/lib/format";
 import { splitDashboardWindow } from "@/lib/tab-window";
-import { ConsistencyBar, DotList, MorePicks, ProbBar, SectionHead, Sparkbars, Stat, TeamBadge, TierBadge, TopMarketPanel, VerdictPill } from "@/components/ui";
+import { ConsistencyBar, DotList, ProbBar, SectionHead, Sparkbars, Stat, TeamBadge, TierBadge, TopMarketPanel, VerdictPill } from "@/components/ui";
 import { pickEdge, sortByEdgeDesc, tierForEdge } from "@/lib/pick-tiers";
+import { BasketballPicksView } from "@/components/BasketballPicksView";
 
 type Tab = "props" | "games";
 
@@ -543,50 +544,42 @@ export default function BasketballBoard({
       {tab === "props" ? (
         <>
           <SectionHead
-            eyebrow="Tonight's picks"
+            eyebrow="Picks by match"
             title={
               props.length
                 ? richPlayers.length
-                  ? `${richPlayers.length} strong pick${richPlayers.length === 1 ? "" : "s"} with a fresh price`
+                  ? `${richPlayers.length} strong pick${richPlayers.length === 1 ? "" : "s"}`
                   : "No strong pick right now"
                 : "No player picks yet"
             }
             sub={
               props.length
-                ? richPlayers.length
-                  ? "Ranked by edge over the bookmaker price. Tap a player for the reasoning and every line."
-                  : "Nothing meets the strong bar yet. Less certain picks are under More picks."
+                ? "One main line per player and stat, sorted by biggest edge. Matches start closed — open one to see its picks."
                 : `Board updated ${formatTimeIST(board.refresh?.lastSuccessAt ?? board.fetchedAt)}. Picks usually appear a few hours before tip-off.`
             }
           />
-          {topPlayers.length > 0 && (
-            <div className="mb-4 space-y-3">
-              {topPlayers.map((pl) => (
-                <PlayerCard
-                  key={pl.id}
-                  player={pl}
-                  open={openId === pl.id}
-                  onToggle={() => setOpenId(openId === pl.id ? null : pl.id)}
-                />
-              ))}
-            </div>
+          <BasketballPicksView board={board} nowMs={clock} />
+          {topPlayers.length + extraGreenPlayers.length + morePlayers.length > 0 && (
+            <details className="mt-6 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3 sm:px-5 lg:float-right lg:clear-right lg:mb-3 lg:ml-5 lg:w-[320px]">
+              <summary className="label cursor-pointer list-none py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+                Player cards ({topPlayers.length + extraGreenPlayers.length + morePlayers.length})
+              </summary>
+              <div className="mt-4 space-y-3">
+                {[...topPlayers, ...extraGreenPlayers, ...morePlayers].map((pl) => (
+                  <PlayerCard
+                    key={pl.id}
+                    player={pl}
+                    open={openId === pl.id}
+                    onToggle={() => setOpenId(openId === pl.id ? null : pl.id)}
+                  />
+                ))}
+              </div>
+            </details>
           )}
-          <MorePicks count={moreCount}>
-            <div className="space-y-3">
-              {[...extraGreenPlayers, ...morePlayers].map((pl) => (
-                <PlayerCard
-                  key={pl.id}
-                  player={pl}
-                  open={openId === pl.id}
-                  onToggle={() => setOpenId(openId === pl.id ? null : pl.id)}
-                />
-              ))}
-            </div>
-          </MorePicks>
           {((board.topGaps?.length ?? 0) + (board.experimentalGaps?.length ?? 0)) > 0 && (
-            <details className="mb-4 rounded-[4px] border border-white/[0.08] bg-white/[0.02] px-4 py-3 sm:px-5">
+            <details className="picks-side mb-4 rounded-[4px] border border-white/[0.08] bg-white/[0.02] px-4 py-3 sm:px-5">
               <summary className="mono cursor-pointer list-none py-1 text-[11px] uppercase tracking-wider text-[var(--muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
-                Today&apos;s top gaps ({Math.min(25, (board.topGaps?.length ?? 0) + (board.experimentalGaps?.length ?? 0))}) · select to view
+                Watch targets · top model gaps ({Math.min(25, (board.topGaps?.length ?? 0) + (board.experimentalGaps?.length ?? 0))}) · select to view
               </summary>
               <ul className="mt-3 space-y-1.5 border-t border-white/[0.07] pt-3">
                 {[...(board.topGaps ?? []), ...(board.experimentalGaps ?? [])].slice(0, 25).map((g) => {
@@ -614,7 +607,7 @@ export default function BasketballBoard({
             </details>
           )}
           {(board.buyTargets?.length ?? 0) > 0 && (
-            <details className="mb-7 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.05] px-4 py-3 sm:px-5">
+            <details className="picks-side mb-7 rounded-[4px] border border-[var(--amber)]/30 bg-[var(--amber)]/[0.05] px-4 py-3 sm:px-5">
               <summary className="mono cursor-pointer list-none py-1 text-[11px] uppercase tracking-wider text-[var(--amber)]">
                 Buy targets · no real line offered ({board.buyTargets.length})
               </summary>
@@ -640,7 +633,7 @@ export default function BasketballBoard({
             </details>
           )}
           {board.coverage && (
-            <details className="mb-7 rounded-[4px] border border-white/[0.08] bg-white/[0.02] px-4 py-3 sm:px-5">
+            <details className="picks-side mb-7 rounded-[4px] border border-white/[0.08] bg-white/[0.02] px-4 py-3 sm:px-5">
               <summary className="mono cursor-pointer list-none py-1 text-[11px] uppercase tracking-wider text-[var(--muted)]">
                 Odds coverage · {board.coverage.linesFound}/{board.coverage.playersProjected} players with lines · {board.coverage.matchCoverage?.withLines ?? 0}/{board.coverage.matchCoverage?.games ?? 0} games with lines
               </summary>
@@ -668,7 +661,7 @@ export default function BasketballBoard({
             </details>
           )}
           {visibleGapEdges.length > 0 && (
-            <details className="mb-4 rounded-[4px] border border-[var(--accent)]/30 bg-[var(--accent)]/[0.06] px-4 py-3 sm:px-5">
+            <details className="picks-side mb-4 rounded-[4px] border border-[var(--accent)]/30 bg-[var(--accent)]/[0.06] px-4 py-3 sm:px-5">
               <summary className="mono cursor-pointer list-none py-1 text-[11px] uppercase tracking-wider text-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
                 Teammates out · boosted picks ({visibleGapEdges.length}) · select to view
               </summary>
@@ -698,7 +691,7 @@ export default function BasketballBoard({
             </details>
           )}
           {board.connections?.filter((c) => tabMode === "all" || visibleGameIds.has(c.gameId)).length > 0 && (
-            <details className="mb-7 rounded-[4px] border border-white/[0.08] bg-white/[0.02] px-4 py-3 sm:px-5">
+            <details className="picks-side mb-7 rounded-[4px] border border-white/[0.08] bg-white/[0.02] px-4 py-3 sm:px-5">
               <summary className="mono cursor-pointer list-none py-1 text-[11px] uppercase tracking-wider text-[var(--muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
                 Next man up · rotation gaps ({board.connections.length})
               </summary>
@@ -762,7 +755,7 @@ export default function BasketballBoard({
         </>
       )}
 
-      <details className="mt-12 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3 sm:px-5">
+      <details className="picks-clear mt-12 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3 sm:px-5">
         <summary className="label cursor-pointer list-none py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
           How to read this page
         </summary>

@@ -12,6 +12,9 @@ import BoardPending from "./BoardPending";
 import StaleBanner from "./StaleBanner";
 import FootballBoardClient from "./FootballBoard";
 import BasketballBoard from "./BasketballBoard";
+import { OpenAllButton } from "./PicksColumns";
+import { FOOTBALL_PICKS_SCOPE } from "./FootballPicksView";
+import { BASKETBALL_PICKS_SCOPE } from "./BasketballPicksView";
 
 type TabKey = "finished" | "today" | "upcoming";
 
@@ -485,16 +488,21 @@ export default function DashboardTabs({
           </p>
         </div>
         <div className="flex flex-col items-start gap-1.5 sm:items-end">
-          <button
-            type="button"
-            onClick={() => void refresh(true, active)}
-            disabled={refreshing}
-            aria-busy={refreshing}
-            className="btn !px-3 !py-1.5 text-[12px]"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "motion-safe:animate-spin" : ""}`} aria-hidden />
-            {refreshing ? "Updating…" : "Refresh"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {active !== "finished" ? (
+              <OpenAllButton scope={sport === "football" ? FOOTBALL_PICKS_SCOPE : BASKETBALL_PICKS_SCOPE} />
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void refresh(true, active)}
+              disabled={refreshing}
+              aria-busy={refreshing}
+              className="btn !px-3 !py-1.5 text-[12px]"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "motion-safe:animate-spin" : ""}`} aria-hidden />
+              {refreshing ? "Updating…" : "Refresh"}
+            </button>
+          </div>
           <span className="label !text-[10px] !tracking-[0.06em]" role="status" aria-live="polite">
             {refreshing
               ? "Updating board…"

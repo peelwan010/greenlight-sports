@@ -7,8 +7,10 @@ import type { LeagueKey, PickRecommendation, SportsBoard, SportsGame } from "@/l
 import BoardPending from "@/components/BoardPending";
 import SportDisabled from "@/components/SportDisabled";
 import StaleBanner from "@/components/StaleBanner";
-import { MorePicks, SectionHead, TierBadge } from "@/components/ui";
+import { MorePicks, TierBadge } from "@/components/ui";
 import { sortByEdgeDesc, tierForEdge } from "@/lib/pick-tiers";
+import { SportsPicksView, picksScopeFor } from "@/components/SportsPicksView";
+import { OpenAllButton } from "@/components/PicksColumns";
 import { isStaleBoard } from "@/lib/fetch-board";
 import { splitDashboardWindow } from "@/lib/tab-window";
 
@@ -390,16 +392,19 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
           <h1 className="text-[32px] leading-[1.05] text-[var(--heading)] sm:text-[42px]">{copy.label}</h1>
           <p className="mt-2 max-w-2xl text-[13.5px] leading-relaxed text-[var(--muted)]">{copy.blurb}</p>
         </div>
-        <button
-          type="button"
-          className="btn text-[12px]"
-          onClick={() => void load(true)}
-          disabled={loading}
-          aria-busy={loading}
-          aria-label={`Refresh ${copy.league}`}
-        >
-          <RefreshCw size={13} className={loading ? "motion-safe:animate-spin" : ""} aria-hidden="true" /> {loading ? "Refreshing…" : "Refresh"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <OpenAllButton scope={picksScopeFor(sport)} />
+          <button
+            type="button"
+            className="btn text-[12px]"
+            onClick={() => void load(true)}
+            disabled={loading}
+            aria-busy={loading}
+            aria-label={`Refresh ${copy.league}`}
+          >
+            <RefreshCw size={13} className={loading ? "motion-safe:animate-spin" : ""} aria-hidden="true" /> {loading ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
       </div>
 
       <p className="mt-2 text-[11.5px] text-[var(--faint)]" aria-live="polite">
@@ -458,37 +463,6 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
         </div>
       ) : null}
 
-      <section className="mt-6" aria-label="Best bets">
-        <SectionHead eyebrow="Consistency-first picks" title="Best bets right now" />
-        {topPicks.length > 0 ? (
-          <div className="grid gap-2 md:grid-cols-2">
-            {topPicks.slice(0, 6).map((p) => (
-              <div key={p.id} className="card-soft p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[13px] font-semibold text-[var(--heading)]">{p.selection}</span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <TierBadge tier={tierForEdge((p.edgePct ?? 0) / 100)} small />
-                    <span className="pill pill-green">{p.confidence}% confidence</span>
-                  </span>
-                </div>
-                <p className="mt-1 text-[11.5px] text-[var(--muted)]">
-                  {p.league} · {p.gameName}
-                </p>
-                <p className="mt-1 text-[11.5px] text-[var(--faint)]">
-                  Model {pctLabel(p.modelProb)} vs market {p.marketProb !== null ? pctLabel(p.marketProb) : "—"} · edge {p.edgePct !== null ? `${p.edgePct > 0 ? "+" : ""}${p.edgePct.toFixed(1)}%` : "—"} · {oddsLabel(p.odds)}
-                </p>
-                <p className="mt-1 text-[11.5px] text-[var(--muted)]">{p.label}</p>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="card-soft p-4 text-[12.5px] text-[var(--muted)]">
-            No actionable picks right now: a pick needs a verified bookmaker price and a model edge over the no-vig market. Model projections are still
-            shown on each fixture below.
-          </p>
-        )}
-      </section>
-
       <div className="mt-6 flex flex-wrap gap-2 rounded-[4px] border border-white/[0.07] bg-white/[0.015] p-1.5" role="tablist" aria-label={`${copy.league} fixtures`}>
         {TABS.map(([key, label], idx) => {
           const selected = tab === key;
@@ -514,12 +488,7 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
         })}
       </div>
 
-      <div
-        className="mt-4 grid gap-2.5"
-        role="tabpanel"
-        id={`${baseId}-panel-${tab}`}
-        aria-labelledby={`${baseId}-tab-${tab}`}
-      >
+      <div className="mt-4 grid gap-2.5" role="tabpanel" id={`${baseId}-panel-${tab}`} aria-labelledby={`${baseId}-tab-${tab}`}>
         {games.length === 0 ? (
           <div className="card p-6">
             <p className="text-[14px] font-semibold text-[var(--heading)]">No {copy.league} games in this view right now</p>
@@ -531,12 +500,56 @@ export default function SportBoardView({ sport, initial }: { sport: LeagueKey; i
                   : "Try another tab, or check the All tab for the full feed."}
             </p>
           </div>
-        ) : null}
-
-        {games.map((g) => (
-          <GameCard key={g.id} game={g} />
-        ))}
+        ) : (
+          <SportsPicksView board={board} games={games} nowMs={clock} />
+        )}
       </div>
+
+      <details className="mt-8 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3 sm:px-5">
+        <summary className="label cursor-pointer list-none py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+          Best bets right now ({topPicks.length})
+        </summary>
+        {topPicks.length > 0 ? (
+          <div className="mt-4 grid gap-2 md:grid-cols-2">
+            {topPicks.slice(0, 6).map((p) => (
+              <div key={p.id} className="card-soft p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold text-[var(--heading)]">{p.selection}</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <TierBadge tier={tierForEdge((p.edgePct ?? 0) / 100)} small />
+                    <span className="pill pill-green">{p.confidence}% confidence</span>
+                  </span>
+                </div>
+                <p className="mt-1 text-[11.5px] text-[var(--muted)]">
+                  {p.league} · {p.gameName}
+                </p>
+                <p className="mt-1 text-[11.5px] text-[var(--faint)]">
+                  Model {pctLabel(p.modelProb)} vs market {p.marketProb !== null ? pctLabel(p.marketProb) : "—"} · edge {p.edgePct !== null ? `${p.edgePct > 0 ? "+" : ""}${p.edgePct.toFixed(1)}%` : "—"} · {oddsLabel(p.odds)}
+                </p>
+                <p className="mt-1 text-[11.5px] text-[var(--muted)]">{p.label}</p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-4 card-soft p-4 text-[12.5px] text-[var(--muted)]">
+            No actionable picks right now: a pick needs a verified bookmaker price and a model edge over the no-vig market. Model projections are still
+            shown on each fixture above.
+          </p>
+        )}
+      </details>
+
+      {games.length > 0 ? (
+        <details className="mt-4 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3 sm:px-5">
+          <summary className="label cursor-pointer list-none py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]">
+            Match cards ({games.length})
+          </summary>
+          <div className="mt-4 grid gap-2.5">
+            {games.map((g) => (
+              <GameCard key={g.id} game={g} />
+            ))}
+          </div>
+        </details>
+      ) : null}
 
       {board ? (
         <div className="mt-8 grid gap-4 sm:grid-cols-2">

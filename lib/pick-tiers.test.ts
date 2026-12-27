@@ -35,10 +35,11 @@ describe("pick tiers and fresh price", () => {
     ]);
   });
 
-  it("computes edge against the implied or no-vig probability", () => {
-    expect(pickEdge(0.6, 2)).toBeCloseTo(0.1);
+  it("computes edge only against the no-vig market probability", () => {
     expect(pickEdge(0.6, 2, 0.52)).toBeCloseTo(0.08);
-    expect(pickEdge(0.6, null)).toBeNull();
+    expect(pickEdge(0.6, 2)).toBeNull();
+    expect(pickEdge(0.6, 2, null)).toBeNull();
+    expect(pickEdge(0.6, null, 0.52)).toBeNull();
   });
 
   it("accepts only a real, verified and fresh price", () => {
