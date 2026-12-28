@@ -18,6 +18,35 @@ export function cdfNormal(x: number, mean: number, sd: number): number {
   return phi((x - mean) / sd);
 }
 
+/**
+ * Over probability for a low-count stat (e.g. made threes) using a negative-binomial
+ * distribution with the given mean and standard deviation. Falls back to Poisson when
+ * the variance does not exceed the mean. A normal lets probability leak below zero and
+ * misprices the right tail for counts.
+ */
+export function negBinomOverProb(mu: number, sd: number, line: number): number {
+  if (!Number.isFinite(mu) || mu <= 0) return 0;
+  const variance = Number.isFinite(sd) && sd > 0 ? sd * sd : mu;
+  const kMax = Math.min(Math.max(0, Math.floor(line)), 200);
+  if (variance <= mu + 1e-9) {
+    let cdf = 0;
+    let term = Math.exp(-mu);
+    for (let k = 0; k <= kMax; k++) {
+      cdf += term;
+      term *= mu / (k + 1);
+    }
+    return clamp(1 - cdf, 0, 1);
+  }
+  const r = (mu * mu) / (variance - mu);
+  const p = r / (r + mu);
+  const logOneMinusP = Math.log(1 - p);
+  let cdf = 0;
+  for (let k = 0; k <= kMax; k++) {
+    cdf += Math.exp(logGamma(k + r) - logGamma(r) - logGamma(k + 1) + r * Math.log(p) + k * logOneMinusP);
+  }
+  return clamp(1 - cdf, 0, 1);
+}
+
 function logGamma(x: number): number {
   // Lanczos approximation (g = 7, n = 9).
   const coef = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,

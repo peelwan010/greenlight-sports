@@ -34,6 +34,9 @@ export interface GroupMetrics {
   hitRate: number;
   coverage: number;
   brier: number;
+  /** Mean log loss over the tips this threshold selects; the primary promotion metric. */
+  logLoss: number;
+  logLossSe: number;
   calibration: PlattModel | null;
 }
 
@@ -98,35 +101,42 @@ function hitStats(rows: SettledRow[], probs: number[], threshold: number) {
   let n = 0;
   let sum = 0;
   let brier = 0;
+  let lossSum = 0;
+  let lossSq = 0;
   for (let i = 0; i < rows.length; i++) {
     brier += (probs[i] - rows[i].outcome) ** 2;
     if (probs[i] >= threshold) {
       n++;
       sum += rows[i].outcome;
+      const q = clamp(probs[i], 1e-6, 1 - 1e-6);
+      const loss = -(rows[i].outcome * Math.log(q) + (1 - rows[i].outcome) * Math.log(1 - q));
+      lossSum += loss;
+      lossSq += loss * loss;
     }
   }
+  const logLoss = n ? lossSum / n : 1;
+  const logLossSe = n > 1 ? Math.sqrt(Math.max(0, lossSq / n - logLoss * logLoss) / n) : 1;
   return {
     coverage: n,
     hitRate: n ? sum / n : 0,
     brier: rows.length ? brier / rows.length : 0,
+    logLoss,
+    logLossSe,
   };
 }
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
 
-/** A challenger must clear the minimum margin and be its standard error ahead of the champion. */
-function noiseBar(
-  challenger: Pick<GroupMetrics, "hitRate" | "coverage">,
-  champion: Pick<GroupMetrics, "hitRate" | "coverage">,
+/** A challenger must lower selected-pick log loss by at least the minimum margin and its standard error. */
+function logLossBar(
+  challenger: Pick<GroupMetrics, "logLoss" | "logLossSe" | "coverage" | "hitRate">,
+  champion: Pick<GroupMetrics, "logLoss" | "logLossSe" | "coverage" | "hitRate">,
 ): { ok: boolean; margin: number } {
   if (challenger.coverage === 0) return { ok: false, margin: ACCEPT_MARGIN };
   if (champion.coverage === 0) return { ok: challenger.hitRate >= 0.6, margin: 0 };
-  const diff = challenger.hitRate - champion.hitRate;
-  const se = Math.sqrt(
-    (challenger.hitRate * (1 - challenger.hitRate)) / challenger.coverage
-      + (champion.hitRate * (1 - champion.hitRate)) / champion.coverage,
-  );
+  const diff = champion.logLoss - challenger.logLoss;
+  const se = Math.sqrt(challenger.logLossSe ** 2 + champion.logLossSe ** 2);
   const margin = Math.max(ACCEPT_MARGIN, ACCEPT_Z * se);
   return { ok: diff >= margin, margin };
 }
@@ -151,7 +161,7 @@ export function evaluateGroup(
   const champThreshold = championThreshold(group, settings);
   const champCal = currentCalibration(group, settings);
   const { train, validation } = splitChronological(rows, 0.65);
-  const empty: GroupMetrics = { threshold: champThreshold, hitRate: 0, coverage: 0, brier: 1, calibration: champCal };
+  const empty: GroupMetrics = { threshold: champThreshold, hitRate: 0, coverage: 0, brier: 1, logLoss: 1, logLossSe: 1, calibration: champCal };
   const base: GroupResult = {
     group, accepted: false, champion: empty, challenger: empty,
     total: rows.length, train: train.length, validation: validation.length,
@@ -174,18 +184,19 @@ export function evaluateGroup(
   }
 
   const coverageFloor = Math.max(MIN_COVERAGE, Math.ceil(trainChamp.coverage * MIN_COVERAGE_FRACTION));
-  let best: { model: PlattModel | null; threshold: number; hitRate: number; coverage: number; brier: number } | null = null;
+  let best: { model: PlattModel | null; threshold: number; hitRate: number; coverage: number; brier: number; logLoss: number } | null = null;
   for (const cand of calibrationCandidates) {
     const probs = cand.model ? train.map((r) => applyPlatt(cand.model as PlattModel, r.rawProb)) : trainChampProbs;
     for (const t of THRESHOLD_GRID) {
       const m = hitStats(train, probs, t);
       if (m.coverage < coverageFloor) continue;
       const better = !best
-        || m.hitRate > best.hitRate + 1e-9
-        || (Math.abs(m.hitRate - best.hitRate) <= 1e-9 && m.coverage > best.coverage)
-        || (Math.abs(m.hitRate - best.hitRate) <= 1e-9 && m.coverage === best.coverage && t < best.threshold);
+        || m.logLoss < best.logLoss - 1e-9
+        || (Math.abs(m.logLoss - best.logLoss) <= 1e-9 && m.hitRate > best.hitRate + 1e-9)
+        || (Math.abs(m.logLoss - best.logLoss) <= 1e-9 && Math.abs(m.hitRate - best.hitRate) <= 1e-9 && m.coverage > best.coverage)
+        || (Math.abs(m.logLoss - best.logLoss) <= 1e-9 && Math.abs(m.hitRate - best.hitRate) <= 1e-9 && m.coverage === best.coverage && t < best.threshold);
       if (better && m.brier <= trainChamp.brier + 0.01) {
-        best = { model: cand.model, threshold: t, hitRate: m.hitRate, coverage: m.coverage, brier: m.brier };
+        best = { model: cand.model, threshold: t, hitRate: m.hitRate, coverage: m.coverage, brier: m.brier, logLoss: m.logLoss };
       }
     }
   }
@@ -198,22 +209,24 @@ export function evaluateGroup(
   const valChall = hitStats(validation, valChallProbs, best.threshold);
   const valFloor = Math.max(MIN_COVERAGE, Math.ceil(valChamp.coverage * MIN_COVERAGE_FRACTION));
 
-  const champion: GroupMetrics = { threshold: champThreshold, hitRate: valChamp.hitRate, coverage: valChamp.coverage, brier: valChamp.brier, calibration: champCal };
-  const challenger: GroupMetrics = { threshold: best.threshold, hitRate: valChall.hitRate, coverage: valChall.coverage, brier: valChall.brier, calibration: best.model ?? champCal };
+  const champion: GroupMetrics = { threshold: champThreshold, hitRate: valChamp.hitRate, coverage: valChamp.coverage, brier: valChamp.brier, logLoss: valChamp.logLoss, logLossSe: valChamp.logLossSe, calibration: champCal };
+  const challenger: GroupMetrics = { threshold: best.threshold, hitRate: valChall.hitRate, coverage: valChall.coverage, brier: valChall.brier, logLoss: valChall.logLoss, logLossSe: valChall.logLossSe, calibration: best.model ?? champCal };
 
   let accepted = false;
   let reason: string;
-  const beat = noiseBar(valChall, valChamp);
+  const beat = logLossBar(valChall, valChamp);
   if (valChall.coverage < valFloor) {
     reason = `challenger coverage ${valChall.coverage} below floor ${valFloor}`;
   } else if (valChamp.coverage === 0) {
     accepted = valChall.coverage >= MIN_COVERAGE && valChall.hitRate >= 0.6;
     reason = accepted ? "champion had no holdout tips; challenger cleared the minimum bar" : "champion had no holdout tips and challenger did not clear 60%";
-  } else if (beat.ok) {
+  } else if (beat.ok && valChall.hitRate >= valChamp.hitRate - 0.02) {
     accepted = true;
-    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% beats champion ${(valChamp.hitRate * 100).toFixed(1)}% by more than the ${(beat.margin * 100).toFixed(1)}pt noise bar`;
+    reason = `holdout log loss ${valChall.logLoss.toFixed(3)} beats champion ${valChamp.logLoss.toFixed(3)} by more than the ${beat.margin.toFixed(3)} noise bar (hit rate ${(valChall.hitRate * 100).toFixed(1)}% vs ${(valChamp.hitRate * 100).toFixed(1)}%)`;
+  } else if (beat.ok) {
+    reason = `holdout log loss improves but hit rate ${(valChall.hitRate * 100).toFixed(1)}% falls more than 2pt below champion ${(valChamp.hitRate * 100).toFixed(1)}%`;
   } else {
-    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% did not beat champion ${(valChamp.hitRate * 100).toFixed(1)}% by the ${(beat.margin * 100).toFixed(1)}pt noise bar`;
+    reason = `holdout log loss ${valChall.logLoss.toFixed(3)} did not beat champion ${valChamp.logLoss.toFixed(3)} by the ${beat.margin.toFixed(3)} noise bar`;
   }
 
   return {
@@ -311,7 +324,7 @@ export function evaluateSegment(
   const champCal = seg?.calibration ?? currentCalibration(group, settings);
   const champWeight: number | null = null;
   const { train, validation } = splitChronological(rows, 0.65);
-  const empty: GroupMetrics = { threshold: champThreshold, hitRate: 0, coverage: 0, brier: 1, calibration: champCal };
+  const empty: GroupMetrics = { threshold: champThreshold, hitRate: 0, coverage: 0, brier: 1, logLoss: 1, logLossSe: 1, calibration: champCal };
   const base: SegmentResult = {
     segment: segmentKey, group, accepted: false, champion: empty, challenger: empty,
     total: rows.length, train: train.length, validation: validation.length,
@@ -336,7 +349,7 @@ export function evaluateSegment(
   const weightCandidates: (number | null)[] = [champWeight];
 
   const coverageFloor = Math.max(MIN_SEG_COVERAGE, Math.ceil(trainChamp.coverage * MIN_COVERAGE_FRACTION));
-  let best: { model: PlattModel | null; weight: number | null; threshold: number; hitRate: number; coverage: number; brier: number } | null = null;
+  let best: { model: PlattModel | null; weight: number | null; threshold: number; hitRate: number; coverage: number; brier: number; logLoss: number } | null = null;
   for (const model of calibrationCandidates) {
     for (const weight of weightCandidates) {
       const probs = probsFor(train, model, weight);
@@ -348,11 +361,12 @@ export function evaluateSegment(
         const sameAsChamp = model === null && weight === champWeight;
         if (sameAsChamp && t === champThreshold) continue;
         const better = !best
-          || m.hitRate > best.hitRate + 1e-9
-          || (Math.abs(m.hitRate - best.hitRate) <= 1e-9 && m.coverage > best.coverage)
-          || (Math.abs(m.hitRate - best.hitRate) <= 1e-9 && m.coverage === best.coverage && t < best.threshold);
+          || m.logLoss < best.logLoss - 1e-9
+          || (Math.abs(m.logLoss - best.logLoss) <= 1e-9 && m.hitRate > best.hitRate + 1e-9)
+          || (Math.abs(m.logLoss - best.logLoss) <= 1e-9 && Math.abs(m.hitRate - best.hitRate) <= 1e-9 && m.coverage > best.coverage)
+          || (Math.abs(m.logLoss - best.logLoss) <= 1e-9 && Math.abs(m.hitRate - best.hitRate) <= 1e-9 && m.coverage === best.coverage && t < best.threshold);
         if (better && m.brier <= trainChamp.brier + 0.01) {
-          best = { model, weight, threshold: t, hitRate: m.hitRate, coverage: m.coverage, brier: m.brier };
+          best = { model, weight, threshold: t, hitRate: m.hitRate, coverage: m.coverage, brier: m.brier, logLoss: m.logLoss };
         }
       }
     }
@@ -365,12 +379,12 @@ export function evaluateSegment(
   const valChall = hitStats(validation, valChallProbs, best.threshold);
   const valFloor = Math.max(MIN_SEG_COVERAGE, Math.ceil(valChamp.coverage * MIN_COVERAGE_FRACTION));
 
-  const champion: GroupMetrics = { threshold: champThreshold, hitRate: valChamp.hitRate, coverage: valChamp.coverage, brier: valChamp.brier, calibration: champCal };
-  const challenger: GroupMetrics = { threshold: best.threshold, hitRate: valChall.hitRate, coverage: valChall.coverage, brier: valChall.brier, calibration: best.model ?? champCal };
+  const champion: GroupMetrics = { threshold: champThreshold, hitRate: valChamp.hitRate, coverage: valChamp.coverage, brier: valChamp.brier, logLoss: valChamp.logLoss, logLossSe: valChamp.logLossSe, calibration: champCal };
+  const challenger: GroupMetrics = { threshold: best.threshold, hitRate: valChall.hitRate, coverage: valChall.coverage, brier: valChall.brier, logLoss: valChall.logLoss, logLossSe: valChall.logLossSe, calibration: best.model ?? champCal };
 
   let accepted = false;
   let reason: string;
-  const beat = noiseBar(valChall, valChamp);
+  const beat = logLossBar(valChall, valChamp);
   if (valChall.coverage < valFloor) {
     reason = `challenger coverage ${valChall.coverage} below floor ${valFloor}`;
   } else if (valChall.brier > valChamp.brier + 0.01) {
@@ -378,11 +392,13 @@ export function evaluateSegment(
   } else if (valChamp.coverage === 0) {
     accepted = valChall.coverage >= MIN_SEG_COVERAGE && valChall.hitRate >= 0.6;
     reason = accepted ? "champion had no holdout tips; challenger cleared the minimum bar" : "champion had no holdout tips and challenger did not clear 60%";
-  } else if (beat.ok) {
+  } else if (beat.ok && valChall.hitRate >= valChamp.hitRate - 0.02) {
     accepted = true;
-    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% beats champion ${(valChamp.hitRate * 100).toFixed(1)}% by more than the ${(beat.margin * 100).toFixed(1)}pt noise bar`;
+    reason = `holdout log loss ${valChall.logLoss.toFixed(3)} beats champion ${valChamp.logLoss.toFixed(3)} by more than the ${beat.margin.toFixed(3)} noise bar (hit rate ${(valChall.hitRate * 100).toFixed(1)}% vs ${(valChamp.hitRate * 100).toFixed(1)}%)`;
+  } else if (beat.ok) {
+    reason = `holdout log loss improves but hit rate ${(valChall.hitRate * 100).toFixed(1)}% falls more than 2pt below champion ${(valChamp.hitRate * 100).toFixed(1)}%`;
   } else {
-    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% did not beat champion ${(valChamp.hitRate * 100).toFixed(1)}% by the ${(beat.margin * 100).toFixed(1)}pt noise bar`;
+    reason = `holdout log loss ${valChall.logLoss.toFixed(3)} did not beat champion ${valChamp.logLoss.toFixed(3)} by the ${beat.margin.toFixed(3)} noise bar`;
   }
 
   return {
@@ -481,7 +497,7 @@ export async function runLearning(db: D1Like, now = new Date()): Promise<Learnin
       report.promoted.push(group);
     }
     const summary = result.accepted
-      ? `PROMOTED ${group}: ${(result.challenger.hitRate * 100).toFixed(1)}% vs ${(result.champion.hitRate * 100).toFixed(1)}% (n ${result.challenger.coverage}/${result.champion.coverage})`
+      ? `PROMOTED ${group}: log loss ${result.challenger.logLoss.toFixed(3)} vs ${result.champion.logLoss.toFixed(3)}, hit ${(result.challenger.hitRate * 100).toFixed(1)}% vs ${(result.champion.hitRate * 100).toFixed(1)}% (n ${result.challenger.coverage}/${result.champion.coverage})`
       : `kept ${group}: ${result.reason ?? "no improvement"}`;
     try {
       await saveExperiment(db, {
@@ -516,7 +532,7 @@ export async function runLearning(db: D1Like, now = new Date()): Promise<Learnin
       report.promotedSegments.push(seg);
     }
     const summary = result.accepted
-      ? `PROMOTED ${seg}: ${(result.challenger.hitRate * 100).toFixed(1)}% vs ${(result.champion.hitRate * 100).toFixed(1)}% (n ${result.challenger.coverage}/${result.champion.coverage})`
+      ? `PROMOTED ${seg}: log loss ${result.challenger.logLoss.toFixed(3)} vs ${result.champion.logLoss.toFixed(3)}, hit ${(result.challenger.hitRate * 100).toFixed(1)}% vs ${(result.champion.hitRate * 100).toFixed(1)}% (n ${result.challenger.coverage}/${result.champion.coverage})`
       : `kept ${seg}: ${result.reason ?? "no improvement"}`;
     try {
       await saveExperiment(db, {

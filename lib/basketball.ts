@@ -1,7 +1,7 @@
 import { basketballData } from "./data";
 import { ESPN_BASE, espnJson, istDateString, mapLimit, parseCompetitors, parseEspnOdds, type ParsedOdds } from "./espn";
 import { BBALL_DURATION_MS, FINISHED_WINDOW_MS } from "./tab-window";
-import { clamp, mean, phi, stdev, studentTCdf, weightedMean } from "./math";
+import { clamp, mean, negBinomOverProb, phi, stdev, studentTCdf, weightedMean } from "./math";
 import { pct, type Verdict } from "./format";
 import type { Selection } from "./football";
 import {
@@ -333,10 +333,11 @@ export function evaluateProp(args: {
 }): PropPick {
   const { stat, line, mu, sd, series, prevSeries, oppFactor, kind, baselineMu, withoutSeries } = args;
   const settings = args.settings ?? DEFAULT_SETTINGS;
-  const pOver = 1 - phi((line - mu) / sd);
+  const overProb = (m: number) => (stat === "tpm" ? negBinomOverProb(m, sd, line) : 1 - phi((line - m) / sd));
+  const pOver = overProb(mu);
   const side: "over" | "under" = pOver >= 0.5 ? "over" : "under";
   const prob = side === "over" ? pOver : 1 - pOver;
-  const pOverBase = baselineMu !== undefined ? 1 - phi((line - baselineMu) / sd) : pOver;
+  const pOverBase = baselineMu !== undefined ? overProb(baselineMu) : pOver;
   const baselineProb = side === "over" ? pOverBase : 1 - pOverBase;
   const hitWithout = withoutSeries && withoutSeries.length >= 2 ? rateOf(withoutSeries, line, side) : null;
   const hitSeason = rateOf(series, line, side);
