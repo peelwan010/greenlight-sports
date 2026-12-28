@@ -44,6 +44,10 @@ function edgeOf(row: PicksColumnRow): number {
   return row.edge ?? -Number.MAX_VALUE;
 }
 
+function confidenceOf(row: PicksColumnRow): number {
+  return row.modelPct ?? -Number.MAX_VALUE;
+}
+
 function modelProbOf(p: PropPick): number {
   return typeof p.calibratedProb === "number" && Number.isFinite(p.calibratedProb) ? p.calibratedProb : p.prob;
 }
@@ -176,10 +180,12 @@ export function BasketballPicksView({
   const cards = useMemo<CardData[]>(() => {
     const gameList = games ?? board.games;
     const gameOfPlayer = new Map<string, string>();
+    const playerById = new Map<string, BasketballBoard["players"][number]>();
     const playersByGame = new Map<string, BasketballBoard["players"]>();
     const propIndex = new Map<string, PropPick>();
     for (const pl of board.players) {
       gameOfPlayer.set(pl.id, pl.gameId);
+      playerById.set(pl.id, pl);
       const list = playersByGame.get(pl.gameId) ?? [];
       list.push(pl);
       playersByGame.set(pl.gameId, list);
@@ -201,6 +207,8 @@ export function BasketballPicksView({
         const add = (p: PropPick) => {
           if (p.verdict !== "green" && p.verdict !== "lean") return;
           if (p.marketVerified !== true || p.decimalOdds == null) return;
+          const player = p.playerId ? playerById.get(p.playerId) : undefined;
+          if (player?.availability && player.availability.status !== "probable") return;
           const k = `${p.playerId}|${p.stat}|${p.line}|${p.side}`;
           if (!propCandidates.has(k)) propCandidates.set(k, p);
         };
@@ -299,7 +307,7 @@ export function BasketballPicksView({
         }
       }
 
-      rows.sort((a, b) => edgeOf(b) - edgeOf(a));
+      rows.sort((a, b) => confidenceOf(b) - confidenceOf(a) || edgeOf(b) - edgeOf(a));
       out.push({
         id: g.id,
         kickoff: g.kickoff,
@@ -415,6 +423,8 @@ export function BasketballPicksView({
               const hw = typeof game.homeWin === "number" && Number.isFinite(game.homeWin) ? game.homeWin : null;
               const favName = hw == null ? null : hw >= 0.5 ? game.home.short : game.away.short;
               const favProb = hw == null ? null : hw >= 0.5 ? hw : 1 - hw;
+              const boosted = (board.gapEdges ?? []).filter((e) => e.gameId === c.id);
+              const connections = (board.connections ?? []).filter((x) => x.gameId === c.id);
               return (
                 <article key={c.id} id={`match-${c.id}`} className="card scroll-mt-24 overflow-hidden">
                   <button
@@ -490,6 +500,85 @@ export function BasketballPicksView({
                         </div>
                       </div>
 
+                      {game.intel && (
+                        <div className="rounded-[4px] border border-white/[0.07] bg-white/[0.02] px-3 py-2.5">
+                          <div className="label mb-1">Player availability</div>
+                          {([game.intel.home, game.intel.away]).map((t) => (
+                            <div key={t.team} className="text-[12px] leading-relaxed">
+                              {t.out.length > 0 ? (
+                                <span className="text-[var(--amber)]">
+                                  {t.team} out: {t.out.map((p) => p.name).join(", ")}
+                                </span>
+                              ) : (
+                                <span className="text-[var(--accent)]">{t.team}: nobody flagged out</span>
+                              )}
+                              {t.doubtful.length > 0 && (
+                                <span className="text-[var(--amber)]"> · doubtful: {t.doubtful.map((p) => p.name).join(", ")}</span>
+                              )}
+                              {t.questionable.length > 0 && (
+                                <span className="text-[var(--muted)]"> · questionable: {t.questionable.map((p) => p.name).join(", ")}</span>
+                              )}
+                              {t.probable.length > 0 && (
+                                <span className="text-[var(--muted)]"> · probable: {t.probable.map((p) => p.name).join(", ")}</span>
+                              )}
+                              <span className="text-[var(--faint)]">
+                                {" "}· {t.injuries.length ? "non-probable players are left out of picks" : "no injury report"}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {boosted.length > 0 && (
+                        <div>
+                          <div className="label mb-2">Teammates out · boosted picks ({boosted.length})</div>
+                          <div className="space-y-1.5">
+                            {boosted.map((e) => (
+                              <div
+                                key={`${e.playerId}:${e.stat}:${e.line}:${e.side}`}
+                                className="rounded-[4px] border border-[var(--accent)]/25 bg-[var(--accent)]/[0.05] px-3 py-2 text-[12px] leading-relaxed"
+                              >
+                                <div>
+                                  <span className="text-[var(--faint)]">{e.missing.slice(0, 2).join(", ")} out → </span>
+                                  <span className="font-semibold text-[var(--heading)]">{e.playerName}</span>{" "}
+                                  <span className="mono text-[var(--accent)]">
+                                    {e.side === "over" ? "Over" : "Under"} {e.line} {e.statLabel}
+                                  </span>
+                                </div>
+                                <div className="mono mt-0.5 text-[11px] text-[var(--muted)]">
+                                  {e.baselineMu.toFixed(1)} → {e.mu.toFixed(1)}
+                                  {e.hitWithout ? ` · hit ${e.hitWithout.hits}/${e.hitWithout.n} (${pct(e.hitWithout.rate)}) when a key teammate sat` : ""}
+                                </div>
+                                <div className="mt-0.5 text-[11.5px] text-[var(--faint)]">{e.reason}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {connections.length > 0 && (
+                        <div>
+                          <div className="label mb-2">Next man up · rotation gaps ({connections.length})</div>
+                          <div className="space-y-1.5">
+                            {connections.map((x) => (
+                              <div
+                                key={`${x.outPlayer}:${x.beneficiary}`}
+                                className="rounded-[4px] border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-[12px] leading-relaxed"
+                              >
+                                <div>
+                                  <span className="font-semibold text-[var(--heading)]">{x.outPlayer}</span>{" "}
+                                  <span className="text-[var(--amber)]">{x.outStatus}</span>{" "}
+                                  <span className="text-[var(--faint)]">→</span>{" "}
+                                  <span className="font-semibold text-[var(--heading)]">{x.beneficiary}</span>{" "}
+                                  <span className="text-[var(--faint)]">({x.beneficiaryTeam})</span>
+                                </div>
+                                <div className="mt-0.5 text-[11.5px] text-[var(--faint)]">{x.reason}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       {propRows.length > 0 && (
                         <div>
                           <div className="label mb-2">Player props ({propRows.length})</div>
@@ -548,6 +637,8 @@ export function BasketballPicksView({
           <p><span className="font-semibold text-[var(--heading)]">Odds</span> — the decimal price from the bookmaker (2.00 means a ₹100 stake returns ₹200).</p>
           <p><span className="font-semibold text-[var(--heading)]">Player props</span> — an individual player&apos;s stat line, one main line per player and stat.</p>
           <p><span className="font-semibold text-[var(--heading)]">Game lines</span> — moneyline, spread and total for the match itself.</p>
+          <p><span className="font-semibold text-[var(--heading)]">Sorting</span> — picks inside each match are ordered by Chance % (highest confidence first); ties use the edge over the price.</p>
+          <p><span className="font-semibold text-[var(--heading)]">Players out</span> — players flagged out, doubtful or questionable aren&apos;t offered as picks; open a match to see the injury report, teammates-out boosts and next-man-up notes.</p>
         </div>
       </details>
     </div>
