@@ -2,6 +2,8 @@ import { after, NextResponse } from "next/server";
 import { getBasketballBoard } from "@/lib/basketball";
 import { getFootballBoard } from "@/lib/football";
 import { getArchivedDayBoard, isDayKey, type DaySport } from "@/lib/day-archive";
+import { resolveLedgerDb } from "@/lib/ledger-store";
+import { loadSettings } from "@/lib/model-settings";
 import { cachedResponse } from "@/lib/route-cache";
 import { isSportEnabled } from "@/lib/sport-settings";
 import { isAuthorized } from "@/lib/auth";
@@ -23,9 +25,10 @@ export async function GET(req: Request) {
       force,
       async () => {
         if (day !== "yesterday") {
+          const settings = await loadSettings(await resolveLedgerDb());
           const jobs: Promise<unknown>[] = [];
-          if (sport !== "basketball") jobs.push(getFootballBoard({ force, days: 4 }));
-          if (sport !== "football" && (await isSportEnabled("nba"))) jobs.push(getBasketballBoard({ force, days: 4 }));
+          if (sport !== "basketball") jobs.push(getFootballBoard({ force, days: 4, settings }));
+          if (sport !== "football" && (await isSportEnabled("nba"))) jobs.push(getBasketballBoard({ force, days: 4, settings }));
           await Promise.allSettled(jobs);
         }
         return getArchivedDayBoard(day, { sport, refreshResults: day === "yesterday" && canWrite });

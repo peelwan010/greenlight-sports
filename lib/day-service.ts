@@ -1,6 +1,8 @@
 import { getBasketballBoard, type BasketballBoard } from "./basketball";
 import { getArchivedDayBoard, type DayBoard, type DayKey, type DaySport } from "./day-archive";
 import { getFootballBoard, type FootballBoard } from "./football";
+import { resolveLedgerDb } from "./ledger-store";
+import { loadSettings } from "./model-settings";
 import { isSportEnabled } from "./sport-settings";
 
 export type ThreeDayBoards = Record<DayKey, DayBoard>;
@@ -18,12 +20,13 @@ export async function loadThreeDayBoards(opts: {
   now?: Date;
 } = {}): Promise<ThreeDayBoards> {
   const sport = opts.sport ?? "all";
+  const settings = await loadSettings(await resolveLedgerDb());
   const jobs: Promise<unknown>[] = [];
   if (sport !== "basketball" && opts.football === undefined) {
-    jobs.push(getFootballBoard({ days: 4, force: opts.force }).catch(() => null));
+    jobs.push(getFootballBoard({ days: 4, force: opts.force, settings }).catch(() => null));
   }
   if (sport !== "football" && opts.basketball === undefined && (await isSportEnabled("nba", { now: opts.now }))) {
-    jobs.push(getBasketballBoard({ days: 4, force: opts.force }).catch(() => null));
+    jobs.push(getBasketballBoard({ days: 4, force: opts.force, settings }).catch(() => null));
   }
   if (jobs.length) await Promise.allSettled(jobs);
 

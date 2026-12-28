@@ -143,9 +143,13 @@ export async function buildFootballDashboard(board: FootballBoard, now: Date, db
   };
 }
 
+async function settingsFor(db: D1Like | null | undefined): Promise<ModelSettings> {
+  return loadSettings(db ?? (await resolveLedgerDb()));
+}
+
 export async function getFootballDashboard(opts: { now?: Date; force?: boolean; db?: D1Like | null } = {}): Promise<FootballDashboard> {
   const now = opts.now ?? new Date();
-  const settings = await loadSettings(opts.db);
+  const settings = await settingsFor(opts.db);
   const board = await getFootballBoard({ force: opts.force, now, settings });
   return buildFootballDashboard(board, now, opts.db);
 }
@@ -190,7 +194,7 @@ export async function buildBasketballDashboard(board: BasketballBoard, now: Date
 
 export async function getBasketballDashboard(opts: { now?: Date; force?: boolean; db?: D1Like | null } = {}): Promise<BasketballDashboard> {
   const now = opts.now ?? new Date();
-  const settings = await loadSettings(opts.db);
+  const settings = await settingsFor(opts.db);
   const board = await getBasketballBoard({ force: opts.force, now, settings });
   return buildBasketballDashboard(board, now, opts.db);
 }
@@ -232,7 +236,7 @@ export async function getOverviewDashboard(opts: { now?: Date; force?: boolean; 
 
 export async function getOverviewWithBoards(opts: { now?: Date; force?: boolean; db?: D1Like | null } = {}): Promise<OverviewWithBoards> {
   const now = opts.now ?? new Date();
-  const settings = await loadSettings(opts.db);
+  const settings = await settingsFor(opts.db);
   const nbaEnabled = await isSportEnabled("nba", { now, db: opts.db });
   const [footballBoard, basketballBoard] = await Promise.all([
     getFootballBoard({ force: opts.force, now, settings, scoreboardBudget: 24, intelBudget: 2 }).catch(() => null),

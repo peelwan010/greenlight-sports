@@ -116,6 +116,9 @@ const server = await createServer({
 const load = (p) => server.ssrLoadModule(p);
 const { getOverviewWithBoards, getSportDashboard } = await load("/lib/dashboard-window.ts");
 const { getFootballBoard } = await load("/lib/football.ts");
+const { loadSettings } = await load("/lib/model-settings.ts");
+const { resolveLedgerDb } = await load("/lib/ledger-store.ts");
+const settings = await loadSettings(await resolveLedgerDb());
 const { getSportBoard } = await load("/lib/sports/index.ts");
 const { getLiveBoard } = await load("/lib/live.ts");
 const { recordLivePredictions, snapshotsFromBoard } = await load("/lib/live-validation.ts");
@@ -214,7 +217,7 @@ await task("basketball dashboard", async () => {
 });
 
 await task("football board (days=3)", async () => {
-  const board = await getFootballBoard({ league: "all", days: 3, force: true, now });
+  const board = await getFootballBoard({ league: "all", days: 3, force: true, now, settings });
   await recordFootballBoard(board).catch((e) => console.error("ledger football", e));
   await stageSnapshot("/api/football?league=all&days=3", slimFootballBoard(board));
   return "staged";

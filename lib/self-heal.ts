@@ -546,7 +546,8 @@ async function defaultRefresh(sport: BoardSport, db: D1Like | null, now: Date): 
   if (sport === "football") {
     const { getFootballBoard } = await import("./football");
     const { recordFootballBoard } = await import("./ledger-hook");
-    const board = await getFootballBoard({ force: true, now });
+    const { loadSettings } = await import("./model-settings");
+    const board = await getFootballBoard({ force: true, now, settings: await loadSettings(db) });
     let ledgerNote = "";
     try {
       await recordFootballBoard(board);
@@ -569,7 +570,8 @@ async function defaultRefresh(sport: BoardSport, db: D1Like | null, now: Date): 
     }
     const { getBasketballBoard } = await import("./basketball");
     const { recordBasketballBoard } = await import("./ledger-hook");
-    const board = await getBasketballBoard({ force: true, now });
+    const { loadSettings } = await import("./model-settings");
+    const board = await getBasketballBoard({ force: true, now, settings: await loadSettings(db) });
     let ledgerNote = "";
     try {
       await recordBasketballBoard(board);
