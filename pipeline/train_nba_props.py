@@ -22,11 +22,8 @@ import numpy as np
 import pandas as pd
 
 BASE_URL = "https://raw.githubusercontent.com/xtheredshirtx/fanduel-player-data/main/NBA/csv"
-SOURCES = {
-    "2024-25": f"{BASE_URL}/NBA_players_game_log_2024-25_as_of_2026-12-26.csv",
-    "2025-26": f"{BASE_URL}/NBA_players_game_log_2025-26_as_of_2026-12-26.csv",
-    "2026-27": f"{BASE_URL}/NBA_players_game_log_2026-27_as_of_2026-12-26.csv",
-}
+CSV_INDEX_URL = "https://api.github.com/repos/xtheredshirtx/fanduel-player-data/contents/NBA/csv"
+SOURCE_SEASONS = ("2024-25", "2025-26", "2026-27")
 STAT_COLUMNS = {"pts": "Points", "reb": "Rebounds", "ast": "Assists", "tpm": "3PM"}
 STATS = tuple(STAT_COLUMNS)
 TRAIN_SEASONS = ("2024-25", "2025-26")
@@ -42,10 +39,28 @@ def normal_cdf(z: np.ndarray | float) -> np.ndarray:
     return 0.5 * (1.0 + np.vectorize(math.erf)(arr / math.sqrt(2.0)))
 
 
+def resolve_sources(seasons: tuple[str, ...] = SOURCE_SEASONS) -> dict[str, str]:
+    """Pick the newest published game-log CSV per season; snapshots roll daily."""
+    req = urllib.request.Request(CSV_INDEX_URL, headers={"User-Agent": "greenlight-props-training"})
+    with urllib.request.urlopen(req, timeout=60) as res:
+        listing = json.load(res)
+    names = [entry["name"] for entry in listing if entry.get("type") == "file"]
+    sources: dict[str, str] = {}
+    for season in seasons:
+        matches = sorted(n for n in names if n.startswith(f"NBA_players_game_log_{season}_as_of_") and n.endswith(".csv"))
+        if matches:
+            sources[season] = f"{BASE_URL}/{matches[-1]}"
+    return sources
+
+
 def load_logs(seasons: tuple[str, ...] | list[str]) -> pd.DataFrame:
     frames = []
+    sources = resolve_sources(tuple(seasons))
+    missing = [s for s in seasons if s not in sources]
+    if missing:
+        raise RuntimeError(f"no published game-log CSV found for seasons: {missing}")
     for season in seasons:
-        url = SOURCES[season]
+        url = sources[season]
         with urllib.request.urlopen(url, timeout=60) as res:
             df = pd.read_csv(res)
         df["Season"] = season
@@ -68,6 +83,57 @@ def feature_columns(stat: str) -> list[str]:
     ]
 
 
+def feature_columns_matchup(stat: str) -> list[str]:
+    """Challenger features: the base set plus opponent-memory, all pre-game."""
+    return feature_columns(stat) + [f"opp_def_{stat}", f"{stat}_vs_opp"]
+
+
+def _opponent_memory(df: pd.DataFrame) -> pd.DataFrame:
+    """Per-row pre-game opponent-defence and player-vs-opponent indices.
+
+    Every value uses rows dated strictly before the current game: a defence's
+    own game is shifted out of its allowance, and a player's history against
+    the opponent excludes tonight. Ratios centre on 1.0 so a first meeting or
+    an unseen opponent is neutral rather than missing.
+    """
+    out = df.copy()
+    out["_row"] = np.arange(len(out))
+    for stat, col in STAT_COLUMNS.items():
+        league_by_date = out.groupby("Date", sort=True)[col].mean()
+        league_pre = league_by_date.shift(1).expanding().mean()
+
+        per_game = out.groupby(["Opp", "Date"], sort=True)[col].mean().reset_index(name="allowed")
+        per_game = per_game.sort_values(["Opp", "Date"])
+        grp = per_game.groupby("Opp", sort=False)["allowed"]
+        per_game["opp_allowed_season"] = grp.transform(lambda s: s.shift(1).expanding().mean())
+        per_game["opp_allowed_roll10"] = grp.transform(lambda s: s.shift(1).rolling(10, min_periods=3).mean())
+        per_game["opp_allowed"] = per_game[["opp_allowed_season", "opp_allowed_roll10"]].mean(axis=1)
+        defence = dict(zip(zip(per_game["Opp"], per_game["Date"]), per_game["opp_allowed"]))
+
+        league_map = dict(zip(out["Date"], out["Date"].map(league_pre)))
+        opp_def = np.array(
+            [defence.get((o, d), np.nan) / league_map.get(d, np.nan) for o, d in zip(out["Opp"], out["Date"])]
+        )
+        out[f"opp_def_{stat}"] = pd.Series(opp_def, index=out.index).fillna(1.0)
+
+        vs = out.sort_values(["Player", "Date"])
+        same_pair = vs[
+            (vs["Player"] == vs["Player"].shift(1)) & (vs["Opp"] == vs["Opp"].shift(1))
+        ].copy()
+        pair = same_pair.groupby(["Player", "Opp"], sort=False)[col]
+        same_pair["vs_pre"] = pair.transform(lambda s: s.shift(1).expanding().mean())
+        season_pre = vs.groupby("Player", sort=False)[col].transform(lambda s: s.shift(1).expanding().mean())
+        same_pair["season_pre"] = season_pre.reindex(same_pair.index)
+        ratio = (same_pair["vs_pre"] / same_pair["season_pre"]).where(
+            same_pair["vs_pre"].notna() & (same_pair["season_pre"] > 0)
+        )
+        same_pair[f"{stat}_vs_opp"] = ratio.fillna(1.0)
+        out = out.merge(same_pair[["_row", f"{stat}_vs_opp"]], on="_row", how="left")
+        out[f"{stat}_vs_opp"] = out[f"{stat}_vs_opp"].fillna(1.0)
+
+    return out.drop(columns=["_row"])
+
+
 def add_features(df: pd.DataFrame) -> pd.DataFrame:
     """Build strictly pre-game rollups; today's result is never an input."""
     out = df.copy()
@@ -81,7 +147,7 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
         out[f"{stat}_season"] = target.transform(lambda s: s.shift(1).expanding().mean())
     out["min_roll5"] = grouped["Minutes"].transform(lambda s: s.shift(1).rolling(5, min_periods=2).mean())
     out["min_season"] = grouped["Minutes"].transform(lambda s: s.shift(1).expanding().mean())
-    return out
+    return _opponent_memory(out)
 
 
 def fit_ridge(X: np.ndarray, y: np.ndarray, alpha: float = ALPHA) -> dict[str, Any]:
@@ -115,9 +181,9 @@ def brier(probs: np.ndarray, actual_over: np.ndarray) -> float:
     return float(np.mean((probs - actual_over) ** 2))
 
 
-def train_stat(train: pd.DataFrame, holdout: pd.DataFrame, stat: str) -> dict[str, Any]:
+def train_stat(train: pd.DataFrame, holdout: pd.DataFrame, stat: str, matchup: bool = False) -> dict[str, Any]:
     col = STAT_COLUMNS[stat]
-    cols = feature_columns(stat)
+    cols = feature_columns_matchup(stat) if matchup else feature_columns(stat)
     fit = train.dropna(subset=cols + [col]).copy()
     test = holdout.dropna(subset=cols + [col]).copy()
     X_train = fit[cols].to_numpy(float)
@@ -189,16 +255,28 @@ def evaluate_gate(metrics: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 def run_training(out_dir: Path, now: dt.datetime | None = None) -> dict[str, Any]:
     now = now or dt.datetime.now(dt.timezone.utc)
-    logs = add_features(load_logs(list(SOURCES)))
+    logs = add_features(load_logs(list(SOURCE_SEASONS)))
     train = logs[logs["Season"].isin(TRAIN_SEASONS)]
     holdout = logs[logs["Season"] == HOLDOUT_SEASON]
-    metrics: dict[str, dict[str, Any]] = {}
+    base_metrics: dict[str, dict[str, Any]] = {}
+    challenger_metrics: dict[str, dict[str, Any]] = {}
     artifacts: dict[str, Any] = {}
     for stat in STATS:
         result = train_stat(train, holdout, stat)
-        metrics[stat] = {k: v for k, v in result.items() if k not in {"model", "features"}}
-        artifacts[stat] = {"model": result["model"], "features": result["features"], "sigma": result["sigma"]}
-    gate = evaluate_gate(metrics)
+        base_metrics[stat] = {k: v for k, v in result.items() if k not in {"model", "features"}}
+        challenger = train_stat(train, holdout, stat, matchup=True)
+        challenger_metrics[stat] = {k: v for k, v in challenger.items() if k not in {"model", "features"}}
+        artifacts[stat] = {"model": challenger["model"], "features": challenger["features"], "sigma": challenger["sigma"]}
+    gate = evaluate_gate(challenger_metrics)
+    # The challenger replaces the plain feature model only if it also beats it
+    # on holdout MAE for most stats, not merely the shipped-style baseline.
+    mae_wins_vs_plain = sum(
+        1 for stat in STATS
+        if challenger_metrics[stat]["mae"] <= base_metrics[stat]["mae"]
+    )
+    gate["challengerVsPlainMaeWins"] = mae_wins_vs_plain
+    gate["promote"] = bool(gate["promote"] and mae_wins_vs_plain >= 3)
+    metrics = challenger_metrics
     version = f"nba-props-{now.strftime('%Y%m%dT%H%M%SZ')}"
     artifact = {
         "schemaVersion": 1,
@@ -206,11 +284,12 @@ def run_training(out_dir: Path, now: dt.datetime | None = None) -> dict[str, Any
         "createdAt": now.isoformat(),
         "trainSeasons": list(TRAIN_SEASONS),
         "holdoutSeason": HOLDOUT_SEASON,
-        "sources": SOURCES,
+        "sources": resolve_sources(SOURCE_SEASONS),
         "promotionEligible": gate["promote"],
         "activeByDefault": False,
         "gate": gate,
         "metrics": metrics,
+        "baselineMetrics": base_metrics,
         "stats": artifacts,
         "note": "Silent challenger artifact. It does not replace the production model unless promotionEligible is true and a human promotes it.",
     }
