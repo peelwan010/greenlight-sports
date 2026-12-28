@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import Link from "next/link";
 import { Award, ChevronRight, RefreshCw } from "lucide-react";
 import type { OverviewDashboard } from "@/lib/dashboard-window";
-import type { Fixture, FootballBoard } from "@/lib/football";
+import { labelWithTeams, type Fixture, type FootballBoard } from "@/lib/football";
 import type { BasketballBoard, BballGame, PropPick } from "@/lib/basketball";
 import type { SportsBoard } from "@/lib/sports/types";
 import { formatKickoff, formatTimeIST, pct, plainPropReason } from "@/lib/format";
@@ -153,6 +153,13 @@ function OpportunityCard({ o, rank = 0 }: { o: Opportunity; rank?: number }) {
   );
 }
 
+function selectionFor(o: Opportunity): string {
+  if (o.sport !== "football") return o.selection;
+  const [home, away] = o.match.split(" vs ");
+  if (!home || !away) return o.selection;
+  return labelWithTeams(o.selection, home, away);
+}
+
 function Dashboard({ opportunities, football, basketball, stale, models, now }: {
   opportunities: Opportunity[];
   football: FootballBoard | null;
@@ -166,7 +173,7 @@ function Dashboard({ opportunities, football, basketball, stale, models, now }: 
     .filter((o) => o.decision === "STRONG")
     .map((o) => ({
       id: o.id,
-      pick: `${o.market}: ${o.selection}`,
+      pick: `${o.market}: ${selectionFor(o)}`,
       context: `${SPORT_LABEL[o.sport]}${o.kickoff ? ` · ${formatKickoff(o.kickoff)}` : ""} · ${o.player ? `${o.player} · ` : ""}${o.match}`,
       chancePct: o.fairProb != null && Number.isFinite(o.fairProb) ? o.fairProb * 100 : null,
       odds: o.odds,

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import type { BasketballBoard, PropPick } from "@/lib/basketball";
-import { formatTimeIST } from "@/lib/format";
+import { formatKickoff, formatTimeIST } from "@/lib/format";
 import { isFreshPrice } from "@/lib/pick-tiers";
 
 import { MatchDropdown, PicksTable, StaleNote, isBoardStale, optionFromRow, rowFor, type PicksColumnRow } from "@/components/PicksColumns";
@@ -123,7 +123,7 @@ export function BasketballPicksView({ board, nowMs }: { board: BasketballBoard; 
               id: `${g.id}:${p.key}:${p.playerId ?? p.playerName ?? ""}`,
               selection: `${p.side === "over" ? "Over" : "Under"} ${p.line} ${p.statLabel}`,
               stat: p.playerName ?? null,
-              context: `${g.away.short} vs ${g.home.short}`,
+              context: `${g.home.short} vs ${g.away.short}`,
               odds: p.decimalOdds,
               modelPct: modelProbOf(p) * 100,
               marketPct: noVig != null ? noVig * 100 : null,
@@ -146,7 +146,7 @@ export function BasketballPicksView({ board, nowMs }: { board: BasketballBoard; 
               id: `${g.id}:${s.key}`,
               selection: s.shortLabel || s.label,
               stat: s.group,
-              context: `${g.away.short} vs ${g.home.short}`,
+              context: `${g.home.short} vs ${g.away.short}`,
               odds: s.odds,
               modelPct: model * 100,
               marketPct: s.bestNoVigProb * 100,
@@ -187,7 +187,9 @@ export function BasketballPicksView({ board, nowMs }: { board: BasketballBoard; 
     return <p className="text-[13px] text-[var(--muted)]">No matches in this view.</p>;
   }
 
-  const greenOptions = cards.flatMap((c) => c.green.map((r) => optionFromRow(r)));
+  const greenOptions = cards.flatMap((c) =>
+    c.green.map((r) => optionFromRow(r, `${c.home.name} vs ${c.away.name} · ${formatKickoff(c.kickoff)}`)),
+  );
 
   return (
     <div className="picks-main">

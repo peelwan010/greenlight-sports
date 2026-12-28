@@ -54,7 +54,7 @@ export function SportsPicksView({ board, games, nowMs }: { board: SportsBoard; g
                 id: p.id,
                 selection: `${p.selection}${line}`.trim(),
                 stat: p.label && p.label !== p.selection ? p.label : p.kind,
-                context: g.shortName || g.name || `${g.away?.shortName ?? ""} vs ${g.home?.shortName ?? ""}`,
+                context: g.shortName || g.name || `${g.home?.shortName ?? ""} vs ${g.away?.shortName ?? ""}`,
                 odds: p.odds,
                 modelPct: p.modelProb * 100,
                 marketPct: p.marketProb != null ? p.marketProb * 100 : null,

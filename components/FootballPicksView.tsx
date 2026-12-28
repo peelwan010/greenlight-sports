@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import type { Fixture } from "@/lib/football";
-import { formatTimeIST } from "@/lib/format";
+import { labelWithTeams, type Fixture } from "@/lib/football";
+import { formatKickoff, formatTimeIST } from "@/lib/format";
 import { isFreshPrice } from "@/lib/pick-tiers";
 import { MatchDropdown, PicksTable, StaleNote, isBoardStale, optionFromRow, rowFor, type PicksColumnRow } from "@/components/PicksColumns";
 import { PickOptionLists } from "@/components/PickOptions";
@@ -63,9 +63,9 @@ export function FootballPicksView({
           const row = rowFor(
             {
               id: s.key,
-              selection: s.shortLabel || s.label,
+              selection: labelWithTeams(s.shortLabel || s.label, fx.home.short, fx.away.short),
               stat: s.group,
-              context: `${fx.away.short} vs ${fx.home.short}`,
+              context: `${fx.home.short} vs ${fx.away.short}`,
               odds: s.odds,
               modelPct: modelProb * 100,
               marketPct: s.bestNoVigProb * 100,
@@ -95,7 +95,11 @@ export function FootballPicksView({
     return <p className="text-[13px] text-[var(--muted)]">No matches in this view.</p>;
   }
 
-  const greenOptions = cards.flatMap((c) => c.green.map((r) => optionFromRow(r)));
+  const greenOptions = cards.flatMap((c) =>
+    c.green.map((r) =>
+      optionFromRow(r, `${c.fixture.home.short} vs ${c.fixture.away.short} · ${formatKickoff(c.fixture.kickoff)}`),
+    ),
+  );
 
   return (
     <div>

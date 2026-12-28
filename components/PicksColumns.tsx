@@ -249,12 +249,12 @@ export function MatchDropdown({ id, scope, home, away, kickoffIso, statusLine, p
             {statusLine ? ` · ${statusLine}` : ""}
           </p>
           <div className="mt-0.5 flex items-center gap-2">
-            <TeamBadge abbr={away.abbr ?? undefined} name={away.name} size={26} />
-            <span className="truncate text-[14px] font-semibold text-[var(--heading)]">{away.name}</span>
-          </div>
-          <div className="mt-1 flex items-center gap-2">
             <TeamBadge abbr={home.abbr ?? undefined} name={home.name} size={26} />
             <span className="truncate text-[14px] font-semibold text-[var(--heading)]">{home.name}</span>
+          </div>
+          <div className="mt-1 flex items-center gap-2">
+            <TeamBadge abbr={away.abbr ?? undefined} name={away.name} size={26} />
+            <span className="truncate text-[14px] font-semibold text-[var(--heading)]">{away.name}</span>
           </div>
         </div>
         <div className="shrink-0 text-right">

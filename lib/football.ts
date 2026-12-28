@@ -111,6 +111,11 @@ export interface TeamLite {
   ratingSource?: "league" | "shared" | "fallback";
 }
 
+/** Replace generic "Home"/"Away" words in a market label with the actual team names. */
+export function labelWithTeams(label: string, homeShort: string, awayShort: string): string {
+  return label.replace(/\bHome\b/g, homeShort).replace(/\bAway\b/g, awayShort);
+}
+
 export interface Fixture {
   id: string;
   league: string;
