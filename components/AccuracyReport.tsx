@@ -38,7 +38,7 @@ export default function AccuracyReportPanel() {
         Accuracy, calibration and closing-line value by sport
       </h2>
       <p className="mt-1 text-[12px] leading-relaxed text-[var(--muted)]">
-        Settled ledger picks only. Accuracy is hit rate on decided picks; calibration compares predicted probability with observed hit rate (lower
+        Recommended picks only (green and lean). Accuracy is hit rate on decided picks; calibration compares predicted probability with observed hit rate (lower
         error is better); closing-line value is the average edge over the closing price where closing odds were recorded. Fewer than{" "}
         {entries[0]?.closingLineValue.minimumSample ?? 30} settled picks with closing odds is shown as insufficient data, not as evidence.
       </p>
@@ -91,6 +91,23 @@ export default function AccuracyReportPanel() {
                     {s.closingLineValue.note}.
                   </li>
                 ))}
+            </ul>
+          ) : null}
+          {entries.some((s) => (s.byVerdict.trap?.n ?? 0) > 0 || (s.byVerdict.neutral?.n ?? 0) > 0) ? (
+            <ul className="mt-3 space-y-1 text-[11.5px] leading-relaxed text-[var(--muted)]">
+              {entries.map((s) => {
+                const parts: string[] = [];
+                const trap = s.byVerdict.trap;
+                const neutral = s.byVerdict.neutral;
+                if (trap?.n) parts.push(`${trap.n} trap at ${pct(trap.hitRate)}`);
+                if (neutral?.n) parts.push(`${neutral.n} neutral at ${pct(neutral.hitRate)}`);
+                if (!parts.length) return null;
+                return (
+                  <li key={`excluded-${s.sport}`}>
+                    <span className="font-semibold capitalize text-[var(--heading)]">{s.sport}</span>: not counted in accuracy — {parts.join(", ")}.
+                  </li>
+                );
+              })}
             </ul>
           ) : null}
         </div>

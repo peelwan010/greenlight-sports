@@ -795,6 +795,10 @@ export function buildFixture(args: {
       nowMs,
     });
   }
+  // Total goals runs well below every other football market; keep it in the analysis tables, not as a pick.
+  for (const s of sels) {
+    if (s.group === "Total goals" && (s.verdict === "green" || s.verdict === "lean")) s.verdict = "neutral";
+  }
   const pickPool = sels.filter((s) => s.group !== "Correct score" && s.group !== "Half-time / Full-time" && s.odds !== null && s.marketVerified === true);
   const greens = pickPool
     .filter((s) => s.verdict === "green")

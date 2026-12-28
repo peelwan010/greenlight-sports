@@ -53,10 +53,11 @@ export interface GroupResult {
 const MIN_ROWS = 60;
 /** Do not spend a retrain run until at least this many new graded results arrived since the last one. */
 export const MIN_NEW_GRADED = 20;
-const MIN_VALIDATION = 30;
+const MIN_VALIDATION = 100;
 const MIN_COVERAGE_FRACTION = 0.33;
-const MIN_COVERAGE = 20;
+const MIN_COVERAGE = 40;
 const ACCEPT_MARGIN = 0.01;
+const ACCEPT_Z = 1.5;
 const THRESHOLD_GRID = Array.from({ length: 31 }, (_, i) => Math.round((0.5 + i * 0.01) * 100) / 100);
 const VALID_PROP_STATS = new Set(["pts", "reb", "ast", "tpm", "pra"]);
 
@@ -113,6 +114,22 @@ function hitStats(rows: SettledRow[], probs: number[], threshold: number) {
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
+
+/** A challenger must clear the minimum margin and be its standard error ahead of the champion. */
+function noiseBar(
+  challenger: Pick<GroupMetrics, "hitRate" | "coverage">,
+  champion: Pick<GroupMetrics, "hitRate" | "coverage">,
+): { ok: boolean; margin: number } {
+  if (challenger.coverage === 0) return { ok: false, margin: ACCEPT_MARGIN };
+  if (champion.coverage === 0) return { ok: challenger.hitRate >= 0.6, margin: 0 };
+  const diff = challenger.hitRate - champion.hitRate;
+  const se = Math.sqrt(
+    (challenger.hitRate * (1 - challenger.hitRate)) / challenger.coverage
+      + (champion.hitRate * (1 - champion.hitRate)) / champion.coverage,
+  );
+  const margin = Math.max(ACCEPT_MARGIN, ACCEPT_Z * se);
+  return { ok: diff >= margin, margin };
+}
 
 function fitCalibration(rows: SettledRow[]): PlattModel | null {
   const points: Bin[] = rows.map((r) => ({ p: r.rawProb, y: Math.min(1, Math.max(0, r.outcome)) }));
@@ -186,16 +203,17 @@ export function evaluateGroup(
 
   let accepted = false;
   let reason: string;
+  const beat = noiseBar(valChall, valChamp);
   if (valChall.coverage < valFloor) {
     reason = `challenger coverage ${valChall.coverage} below floor ${valFloor}`;
   } else if (valChamp.coverage === 0) {
-    accepted = valChall.coverage >= MIN_COVERAGE && valChall.hitRate >= 0.55;
-    reason = accepted ? "champion had no holdout tips; challenger cleared the minimum bar" : "champion had no holdout tips and challenger did not clear 55%";
-  } else if (valChall.hitRate >= valChamp.hitRate + ACCEPT_MARGIN) {
+    accepted = valChall.coverage >= MIN_COVERAGE && valChall.hitRate >= 0.6;
+    reason = accepted ? "champion had no holdout tips; challenger cleared the minimum bar" : "champion had no holdout tips and challenger did not clear 60%";
+  } else if (beat.ok) {
     accepted = true;
-    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% beats champion ${(valChamp.hitRate * 100).toFixed(1)}%`;
+    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% beats champion ${(valChamp.hitRate * 100).toFixed(1)}% by more than the ${(beat.margin * 100).toFixed(1)}pt noise bar`;
   } else {
-    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% did not beat champion ${(valChamp.hitRate * 100).toFixed(1)}% + ${(ACCEPT_MARGIN * 100).toFixed(1)}pt`;
+    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% did not beat champion ${(valChamp.hitRate * 100).toFixed(1)}% by the ${(beat.margin * 100).toFixed(1)}pt noise bar`;
   }
 
   return {
@@ -228,9 +246,9 @@ export function makeExperimentId(group: string, at: string): string {
   return `${group}-${at.replace(/[^0-9]/g, "")}`;
 }
 
-const MIN_SEG_ROWS = 50;
-const MIN_SEG_VALIDATION = 15;
-const MIN_SEG_COVERAGE = 10;
+const MIN_SEG_ROWS = 100;
+const MIN_SEG_VALIDATION = 60;
+const MIN_SEG_COVERAGE = 25;
 
 export interface SegmentResult {
   segment: string;
@@ -352,18 +370,19 @@ export function evaluateSegment(
 
   let accepted = false;
   let reason: string;
+  const beat = noiseBar(valChall, valChamp);
   if (valChall.coverage < valFloor) {
     reason = `challenger coverage ${valChall.coverage} below floor ${valFloor}`;
   } else if (valChall.brier > valChamp.brier + 0.01) {
     reason = `challenger holdout Brier ${valChall.brier.toFixed(3)} worse than champion ${valChamp.brier.toFixed(3)}`;
   } else if (valChamp.coverage === 0) {
-    accepted = valChall.coverage >= MIN_SEG_COVERAGE && valChall.hitRate >= 0.55;
-    reason = accepted ? "champion had no holdout tips; challenger cleared the minimum bar" : "champion had no holdout tips and challenger did not clear 55%";
-  } else if (valChall.hitRate >= valChamp.hitRate + ACCEPT_MARGIN) {
+    accepted = valChall.coverage >= MIN_SEG_COVERAGE && valChall.hitRate >= 0.6;
+    reason = accepted ? "champion had no holdout tips; challenger cleared the minimum bar" : "champion had no holdout tips and challenger did not clear 60%";
+  } else if (beat.ok) {
     accepted = true;
-    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% beats champion ${(valChamp.hitRate * 100).toFixed(1)}%`;
+    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% beats champion ${(valChamp.hitRate * 100).toFixed(1)}% by more than the ${(beat.margin * 100).toFixed(1)}pt noise bar`;
   } else {
-    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% did not beat champion ${(valChamp.hitRate * 100).toFixed(1)}% + ${(ACCEPT_MARGIN * 100).toFixed(1)}pt`;
+    reason = `holdout hit rate ${(valChall.hitRate * 100).toFixed(1)}% did not beat champion ${(valChamp.hitRate * 100).toFixed(1)}% by the ${(beat.margin * 100).toFixed(1)}pt noise bar`;
   }
 
   return {
@@ -390,7 +409,7 @@ function applyAcceptedSegment(settings: ModelSettings, result: SegmentResult): M
 export async function settledLedgerRows(db: D1Like, limit = 4000): Promise<SettledRow[]> {
   const res = await db.prepare(
     // Newest rows first so the learner keeps up with recent mistakes instead of replaying the oldest slice forever.
-    `SELECT prediction_id, sport, selection_key, stat, player_id, market_group, odds_implied, raw_prob, outcome, predicted_at FROM predictions WHERE settled_at IS NOT NULL AND outcome IS NOT NULL AND ${excludeInvalidPredictionsSql()} ORDER BY predicted_at DESC LIMIT ?`,
+    `SELECT prediction_id, sport, selection_key, stat, player_id, market_group, odds_implied, raw_prob, outcome, predicted_at FROM predictions WHERE settled_at IS NOT NULL AND outcome IS NOT NULL AND (verdict IS NULL OR verdict != 'trap') AND ${excludeInvalidPredictionsSql()} ORDER BY predicted_at DESC LIMIT ?`,
   ).bind(limit).all<any>();
   return (res.results ?? []).map((r) => ({
     id: r.prediction_id, sport: r.sport, selectionKey: r.selection_key, stat: r.stat ?? null,

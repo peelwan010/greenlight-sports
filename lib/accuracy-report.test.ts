@@ -186,6 +186,23 @@ describe("accuracy report", () => {
     expect(basketball.closingLineValue.note).toBe("only 1 settled pick with closing odds (need 30)");
   });
 
+  it("reports accuracy for recommended picks only and lists traps and neutral rows separately", () => {
+    const rows = [
+      row({ sport: "football", verdict: "green", outcome: 1 }),
+      row({ sport: "football", verdict: "lean", outcome: 1 }),
+      row({ sport: "football", verdict: "trap", outcome: 0 }),
+      row({ sport: "football", verdict: "trap", outcome: 0 }),
+      row({ sport: "football", verdict: "neutral", outcome: 0 }),
+    ];
+    const football = buildAccuracyReport(rows).bySport.football;
+    expect(football.total).toBe(5);
+    expect(football.accuracy.decided).toBe(2);
+    expect(football.accuracy.hitRate).toBeCloseTo(1);
+    expect(football.byVerdict.trap.n).toBe(2);
+    expect(football.byVerdict.trap.hitRate).toBeCloseTo(0);
+    expect(football.byVerdict.neutral.n).toBe(1);
+  });
+
   it("marks closing-line value insufficient at zero and below the minimum sample, ok at the boundary", () => {
     const sample = (count: number) =>
       Array.from({ length: count }, () =>

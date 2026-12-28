@@ -356,14 +356,15 @@ export function evaluateProp(args: {
     ? hitSeason.rate * 0.5 + hitLast10.rate * 0.3 + prev.rate * 0.2
     : hitSeason.rate * 0.65 + hitLast10.rate * 0.35;
   const consistency = Math.round(100 * blendedHit * (0.85 + 0.15 * stability) * 10) / 10;
+  const calibrated = calibratedPropProb(stat, prob, settings);
   return {
     key: `${stat}:${line}:${side}`,
     stat, statLabel: STAT_LABEL[stat], line, side, prob,
-    calibratedProb: calibratedPropProb(stat, prob, settings),
+    calibratedProb: calibrated,
     uncertainty: Math.max(0.04, Math.sqrt((prob * (1 - prob)) / Math.max(10, series.length))),
     mu, sd,
     hitSeason, hitLast10, hitPrev, consistency,
-    verdict: propVerdict(prob, blendedHit, consistency, kind, propSegmentRules(stat, settings)),
+    verdict: propVerdict(calibrated, blendedHit, consistency, kind, propSegmentRules(stat, settings)),
     kind, oppFactor, blendedHit,
     baselineMu, baselineProb, gapLift: prob - baselineProb, hitWithout,
     marketVerified: false,
@@ -1060,7 +1061,6 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
     mlAway.hist = { hit: Math.round(aWinRate * away.last10.length), n: away.last10.length, rate: aWinRate, consistency: Math.round(aWinRate * 100 * 0.9), seasons: [] };
     const teamRule = settings.basketballTeam;
     const mlSegKey = "basketball_team:Moneyline";
-    const mlSeg = segmentSettings(settings, mlSegKey);
     const calHomeWin = calibrateBasketballTeam(homeWin, settings, mlSegKey);
     const calAwayWin = calibrateBasketballTeam(1 - homeWin, settings, mlSegKey);
     for (const [m, cal] of [[mlHome, calHomeWin], [mlAway, calAwayWin]] as const) {
@@ -1070,10 +1070,9 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
         m.ev = cal * m.odds - 1;
       }
     }
-    const mlGreen = mlSeg?.greenProb ?? teamRule.greenProb;
-    const mlLean = mlSeg?.leanProb ?? teamRule.leanProb;
-    mlHome.verdict = calHomeWin >= mlGreen && hWinRate >= teamRule.greenRate ? "green" : calHomeWin >= mlLean ? "lean" : "neutral";
-    mlAway.verdict = calAwayWin >= mlGreen && aWinRate >= teamRule.greenRate ? "green" : calAwayWin >= mlLean ? "lean" : "neutral";
+    // Team markets are shown for context only; only player props are recommended.
+    mlHome.verdict = "neutral";
+    mlAway.verdict = "neutral";
     markets.push(mlHome, mlAway);
 
     // Spread
@@ -1111,7 +1110,6 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
       o.hist = { hit: overHits, n: combined.length, rate: overRate, consistency: Math.round(overRate * 100 * 0.9), seasons: [] };
       u.hist = { hit: combined.length - overHits, n: combined.length, rate: 1 - overRate, consistency: Math.round((1 - overRate) * 100 * 0.9), seasons: [] };
       const totalSegKey = "basketball_team:Total";
-      const totalSeg = segmentSettings(settings, totalSegKey);
       const calOver = calibrateBasketballTeam(pOver, settings, totalSegKey);
       const calUnder = calibrateBasketballTeam(1 - pOver, settings, totalSegKey);
       for (const [m, cal] of [[o, calOver], [u, calUnder]] as const) {
@@ -1121,10 +1119,8 @@ export async function getBasketballBoard(opts: { force?: boolean; days?: number;
           m.ev = cal * m.odds - 1;
         }
       }
-      const totalGreen = totalSeg?.greenProb ?? teamRule.totalGreenProb;
-      const totalLean = totalSeg?.leanProb ?? teamRule.totalLeanProb;
-      o.verdict = calOver >= totalGreen && overRate >= teamRule.totalGreenRate ? "green" : calOver >= totalLean ? "lean" : "neutral";
-      u.verdict = calUnder >= totalGreen && 1 - overRate >= teamRule.totalGreenRate ? "green" : calUnder >= totalLean ? "lean" : "neutral";
+      o.verdict = "neutral";
+      u.verdict = "neutral";
       markets.push(o, u);
     }
 

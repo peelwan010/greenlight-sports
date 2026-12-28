@@ -13,6 +13,9 @@ import { isInvalidPrediction } from "./prediction-flags";
 /** Minimum settled picks with closing odds before closing-line value is treated as evidence. */
 export const MIN_CLOSING_SAMPLE = 30;
 
+/** Picks we actually recommend (green + lean). Traps and neutral rows are reported separately. */
+export const RECOMMENDED_VERDICTS: readonly string[] = ["green", "lean"];
+
 export interface SportAccuracyReport {
   sport: string;
   total: number;
@@ -148,9 +151,10 @@ function buildSportReport(
 }
 
 function reportFor(sport: string, rows: Prediction[]): SportAccuracyReport {
-  const raw = evaluateRows(rows);
-  const hasCalibrated = rows.some((r) => r.calibratedProb !== null && r.calibratedProb !== undefined);
-  const calibrated: Slice | null = hasCalibrated ? evaluateRows(rows, true) : null;
+  const recommended = rows.filter((r) => RECOMMENDED_VERDICTS.includes(r.verdict));
+  const raw = evaluateRows(recommended);
+  const hasCalibrated = recommended.some((r) => r.calibratedProb !== null && r.calibratedProb !== undefined);
+  const calibrated: Slice | null = hasCalibrated ? evaluateRows(recommended, true) : null;
   const byVerdict: SportAccuracyReport["byVerdict"] = {};
   const verdicts = new Set(rows.map((r) => r.verdict));
   for (const verdict of verdicts) {
@@ -179,9 +183,10 @@ function mergeStats(groups: AccuracyStatsGroup[]): { raw: EvalStats; calibrated:
 }
 
 function reportForGroups(sport: string, groups: AccuracyStatsGroup[]): SportAccuracyReport {
-  const merged = mergeStats(groups);
-  const raw = sliceFromStats(merged.raw);
-  const calibrated = merged.calibratedCount > 0 ? sliceFromStats(merged.calibrated) : null;
+  const all = mergeStats(groups);
+  const recommended = mergeStats(groups.filter((g) => RECOMMENDED_VERDICTS.includes(g.verdict)));
+  const raw = sliceFromStats(recommended.raw);
+  const calibrated = recommended.calibratedCount > 0 ? sliceFromStats(recommended.calibrated) : null;
   const verdictGroups = new Map<string, AccuracyStatsGroup[]>();
   for (const g of groups) {
     let arr = verdictGroups.get(g.verdict);
@@ -196,7 +201,7 @@ function reportForGroups(sport: string, groups: AccuracyStatsGroup[]): SportAccu
     const slice = sliceFromStats(mergeStats(vGroups).raw);
     byVerdict[verdict] = { n: slice.n, hitRate: slice.hitRate, meanClv: slice.meanClv, closingN: slice.closingN };
   }
-  return buildSportReport(sport, merged.total, merged.pending, raw, calibrated, byVerdict);
+  return buildSportReport(sport, all.total, all.pending, raw, calibrated, byVerdict);
 }
 
 function sortSports(sports: Iterable<string>): string[] {

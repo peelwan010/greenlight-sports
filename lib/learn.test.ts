@@ -146,13 +146,14 @@ describe("training row filter", () => {
     const db = new DatabaseSync(":memory:");
     db.exec(`CREATE TABLE predictions (
       prediction_id TEXT PRIMARY KEY, sport TEXT, selection_key TEXT, stat TEXT, player_id TEXT,
-      market_group TEXT, odds_implied REAL, raw_prob REAL, outcome REAL, settled_at TEXT, predicted_at TEXT
+      market_group TEXT, odds_implied REAL, raw_prob REAL, outcome REAL, settled_at TEXT, predicted_at TEXT, verdict TEXT
     )`);
-    const insert = db.prepare(`INSERT INTO predictions VALUES (?, ?, ?, NULL, NULL, ?, 0.5, 0.6, ?, '2026-12-20T18:00:00Z', ?)`);
-    insert.run("bad-spread", "basketball", "spread_home", "Spread", 1, "2026-12-20T12:00:00Z");
-    insert.run("bad-spread-late-settle", "basketball", "spread_away", "Spread", 0, "2026-12-22T15:00:00Z");
-    insert.run("fixed-spread", "basketball", "spread_home", "Spread", 1, "2026-12-25T18:30:00Z");
-    insert.run("moneyline", "basketball", "ml_home", "Moneyline", 1, "2026-12-20T12:00:00Z");
+    const insert = db.prepare(`INSERT INTO predictions VALUES (?, ?, ?, NULL, NULL, ?, 0.5, 0.6, ?, '2026-12-20T18:00:00Z', ?, ?)`);
+    insert.run("bad-spread", "basketball", "spread_home", "Spread", 1, "2026-12-20T12:00:00Z", "green");
+    insert.run("bad-spread-late-settle", "basketball", "spread_away", "Spread", 0, "2026-12-22T15:00:00Z", "green");
+    insert.run("fixed-spread", "basketball", "spread_home", "Spread", 1, "2026-12-25T18:30:00Z", "green");
+    insert.run("moneyline", "basketball", "ml_home", "Moneyline", 1, "2026-12-20T12:00:00Z", "lean");
+    insert.run("trap-fade", "football", "home", "Total goals", 0, "2026-12-20T12:00:00Z", "trap");
     const d1 = {
       prepare(sql: string) {
         const stmt = db.prepare(sql);

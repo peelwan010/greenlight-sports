@@ -240,4 +240,29 @@ describe("football prediction coverage across competitions", () => {
     expect(unpriced.topPicks).toHaveLength(0);
     expect(unpriced.markets.every((m) => m.marketVerified !== true)).toBe(true);
   });
+
+  it("keeps Total goals out of recommended picks even when priced", () => {
+    const ucl = resolveCompetitionModel(football, competitionByEspn("uefa.champions"))!;
+    const home = resolveFootballTeam(football, "uefa.champions", { id: "244" }, "Real Betis", "Real Betis", "BET");
+    const away = resolveFootballTeam(football, "uefa.champions", { id: "99999" }, "Sabah FK", "Sabah", "SAB");
+    const fx = buildFixture({
+      id: "1", league: "uefa.champions", leagueName: "UEFA Champions League", leagueShort: "UCL",
+      kickoff: "2026-12-09T17:45Z", status: "Scheduled", statusState: "pre",
+      home, away, model: ucl.model, profiles: ucl.profiles, live: false, modelSource: ucl.modelSource,
+      odds: {
+        provider: "TestBook",
+        home: 2.1, draw: 3.4, away: 3.6,
+        homeAmerican: "+110", drawAmerican: "+240", awayAmerican: "+260",
+        totalLine: 2.5, overOdds: 1.95, underOdds: 1.9,
+        overAmerican: "-105", underAmerican: "-110",
+        spreadHomeLine: null, spreadHomeOdds: null, spreadAwayLine: null, spreadAwayOdds: null,
+        spreadHomeAmerican: null, spreadAwayAmerican: null,
+        details: null, opening: null, closing: null, best: null, bookCount: 1,
+      },
+    });
+    const totalGoals = fx.markets.filter((m) => m.group === "Total goals");
+    expect(totalGoals.length).toBeGreaterThan(0);
+    expect(totalGoals.every((m) => m.verdict !== "green" && m.verdict !== "lean")).toBe(true);
+    expect(fx.topPicks.every((p) => p.group !== "Total goals")).toBe(true);
+  });
 });
