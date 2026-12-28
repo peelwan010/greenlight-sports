@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, SlidersHorizontal, X } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 
 const SPORTS: { href: string; label: string; note: string; shortLabel?: string }[] = [
   { href: "/football", label: "Football", note: "EPL, UCL & more" },
@@ -59,22 +58,6 @@ function Logo() {
 
 export default function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const [mobileOpen, setMobileOpen] = useState(false);
-
-  const [menuPath, setMenuPath] = useState(pathname);
-  if (menuPath !== pathname) {
-    setMenuPath(pathname);
-    setMobileOpen(false);
-  }
-
-  useEffect(() => {
-    if (!mobileOpen) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setMobileOpen(false);
-    }
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [mobileOpen]);
 
   const navLink = (active: boolean) =>
     `relative inline-flex min-h-11 items-center gap-1.5 rounded-[var(--radius-sm)] border px-3.5 py-2 text-[13px] font-semibold transition-colors md:min-h-10 ${
@@ -120,103 +103,65 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               Settings
             </Link>
           </nav>
-
-          <button
-            type="button"
-            className="inline-flex h-11 w-11 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--line-strong)] bg-white/[0.03] text-[var(--heading)] lg:hidden"
-            aria-label={mobileOpen ? "Close menu" : "Open menu"}
-            aria-expanded={mobileOpen}
-            aria-controls="mobile-nav"
-            onClick={() => setMobileOpen((v) => !v)}
-          >
-            {mobileOpen ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
-            <span className="sr-only">{mobileOpen ? "Close menu" : "Open menu"}</span>
-          </button>
         </div>
 
-        {mobileOpen && (
-          <nav id="mobile-nav" aria-label="Mobile" className="border-t border-white/[0.08] bg-[var(--bg)] px-4 pb-5 pt-3 lg:hidden">
-            <div className="grid grid-cols-2 gap-1.5">
-              {PRIMARY.map((item) => {
-                const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    prefetch={false}
-                    aria-current={active ? "page" : undefined}
-                    className={`flex min-h-11 items-center gap-2 rounded-[var(--radius-sm)] border px-3.5 text-[14px] font-semibold transition-colors ${
-                      active
-                        ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--heading)]"
-                        : "border-transparent text-[var(--muted)] hover:bg-white/[0.04] hover:text-[var(--heading)]"
-                    }`}
-                  >
-                    {item.liveDot && <span className="live-dot inline-block h-1.5 w-1.5 rounded-full bg-[var(--live)]" aria-hidden="true" />}
-                    {item.label}
-                  </Link>
-                );
-              })}
-            </div>
-            <div className="label mt-4 mb-2">Sports</div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {SPORTS.map((s) => {
-                const active = pathname === s.href || pathname.startsWith(`${s.href}/`);
-                return (
-                  <Link
-                    key={s.href}
-                    href={s.href} prefetch={false}
-                    aria-current={active ? "page" : undefined}
-                    className={`flex min-h-11 items-center justify-between rounded-[var(--radius-sm)] border px-3.5 text-[14px] font-semibold transition-colors ${
-                      active
-                        ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--accent)]"
-                        : "border-transparent text-[var(--muted)] hover:bg-white/[0.04] hover:text-[var(--heading)]"
-                    }`}
-                  >
-                    {s.label}
-                    <span className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-[var(--faint)]">{s.shortLabel ?? ""}</span>
-                  </Link>
-                );
-              })}
-            </div>
-            <div className="mt-4 border-t border-white/[0.08] pt-3">
-              <Link
-                href="/settings" prefetch={false}
-                aria-current={pathname.startsWith("/settings") ? "page" : undefined}
-                className={`flex min-h-11 items-center gap-2 rounded-[var(--radius-sm)] border px-3.5 text-[14px] font-semibold transition-colors ${
-                  pathname.startsWith("/settings")
-                    ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--heading)]"
-                    : "border-transparent text-[var(--muted)] hover:bg-white/[0.04] hover:text-[var(--heading)]"
-                }`}
-              >
-                <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-                Settings
-              </Link>
-            </div>
-          </nav>
-        )}
+        <nav aria-label="Main" className="border-t border-white/[0.08] bg-[var(--bg)] lg:hidden">
+          <div className="no-scrollbar mx-auto flex max-w-6xl items-center gap-0.5 overflow-x-auto px-1.5 py-2 sm:gap-1.5 sm:px-6">
+            {PRIMARY.map((item) => {
+              const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  prefetch={false}
+                  aria-current={active ? "page" : undefined}
+                  className={`inline-flex min-h-11 shrink-0 items-center gap-1 rounded-[var(--radius-sm)] border px-1 text-[11.5px] font-semibold transition-colors sm:gap-1.5 sm:px-3.5 sm:text-[12.5px] ${
+                    active
+                      ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--heading)]"
+                      : "border-transparent text-[var(--muted)] hover:bg-white/[0.04] hover:text-[var(--heading)]"
+                  }`}
+                >
+                  {item.liveDot && (
+                    <span className={`live-dot inline-block h-1.5 w-1.5 rounded-full ${active ? "bg-[var(--accent)]" : "bg-[var(--live)]"}`} aria-hidden="true" />
+                  )}
+                  {item.label}
+                </Link>
+              );
+            })}
+            {SPORTS.map((s) => {
+              const active = pathname === s.href || pathname.startsWith(`${s.href}/`);
+              return (
+                <Link
+                  key={s.href}
+                  href={s.href}
+                  prefetch={false}
+                  aria-current={active ? "page" : undefined}
+                  className={`inline-flex min-h-11 shrink-0 items-center rounded-[var(--radius-sm)] border px-1 text-[11.5px] font-semibold transition-colors sm:px-3.5 sm:text-[12.5px] ${
+                    active
+                      ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--heading)]"
+                      : "border-transparent text-[var(--muted)] hover:bg-white/[0.04] hover:text-[var(--heading)]"
+                  }`}
+                >
+                  {s.label}
+                </Link>
+              );
+            })}
+            <Link
+              href="/settings"
+              prefetch={false}
+              aria-current={pathname.startsWith("/settings") ? "page" : undefined}
+              className={`inline-flex min-h-11 shrink-0 items-center gap-1 rounded-[var(--radius-sm)] border px-1 text-[11.5px] font-semibold transition-colors sm:gap-1.5 sm:px-3.5 sm:text-[12.5px] ${
+                pathname.startsWith("/settings")
+                  ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--heading)]"
+                  : "border-transparent text-[var(--muted)] hover:bg-white/[0.04] hover:text-[var(--heading)]"
+              }`}
+            >
+              <SlidersHorizontal className="hidden h-3.5 w-3.5 sm:inline" aria-hidden="true" />
+              Settings
+            </Link>
+          </div>
+        </nav>
       </header>
-
-      <nav aria-label="Sports" className="border-b border-white/[0.08] bg-[var(--bg)] lg:hidden">
-        <div className="mx-auto flex max-w-6xl items-center gap-1.5 overflow-x-auto px-4 py-2 sm:px-6">
-          {SPORTS.map((s) => {
-            const active = pathname === s.href || pathname.startsWith(`${s.href}/`);
-            return (
-              <Link
-                key={s.href}
-                href={s.href} prefetch={false}
-                aria-current={active ? "page" : undefined}
-                className={`inline-flex min-h-10 shrink-0 items-center rounded-[var(--radius-sm)] border px-3.5 text-[12.5px] font-semibold transition-colors ${
-                  active
-                    ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--accent)]"
-                    : "border-transparent text-[var(--muted)] hover:bg-white/[0.04] hover:text-[var(--heading)]"
-                }`}
-              >
-                {s.label}
-              </Link>
-            );
-          })}
-        </div>
-      </nav>
 
       {pathname === "/live" ? (
         <div className="flex-1">{children}</div>

@@ -140,28 +140,9 @@ h3 {
   border-color: var(--line-strong);
 }
 
-/* Picks layout: side dropdowns sit in a right-hand column on laptop, below the matches on phone and tablet. */
+/* Picks layout: picks and every dropdown stack full width in one column at all screen sizes. */
 .picks-main {
   min-width: 0;
-}
-
-@media (min-width: 1024px) {
-  .picks-main {
-    float: left;
-    width: calc(100% - 340px);
-  }
-
-  .picks-side {
-    float: right;
-    clear: right;
-    width: 320px;
-    margin-left: 20px;
-    margin-bottom: 12px;
-  }
-
-  .picks-clear {
-    clear: both;
-  }
 }
 
 .card-lime {
