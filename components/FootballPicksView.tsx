@@ -4,7 +4,8 @@ import { useEffect, useMemo } from "react";
 import type { Fixture } from "@/lib/football";
 import { formatTimeIST } from "@/lib/format";
 import { isFreshPrice } from "@/lib/pick-tiers";
-import { MatchDropdown, PicksTable, StaleNote, isBoardStale, rowFor, type PicksColumnRow } from "@/components/PicksColumns";
+import { MatchDropdown, PicksTable, StaleNote, isBoardStale, optionFromRow, rowFor, type PicksColumnRow } from "@/components/PicksColumns";
+import { PickOptionLists } from "@/components/PickOptions";
 import { MorePicks } from "@/components/ui";
 import { setVisibleIds } from "@/components/picks-open-state";
 
@@ -64,6 +65,8 @@ export function FootballPicksView({
               id: s.key,
               selection: s.shortLabel || s.label,
               stat: s.group,
+              context: `${fx.away.short} vs ${fx.home.short}`,
+              odds: s.odds,
               modelPct: modelProb * 100,
               marketPct: s.bestNoVigProb * 100,
               experimental: fx.evidenceQuality === "low",
@@ -92,9 +95,12 @@ export function FootballPicksView({
     return <p className="text-[13px] text-[var(--muted)]">No matches in this view.</p>;
   }
 
+  const greenOptions = cards.flatMap((c) => c.green.map((r) => optionFromRow(r)));
+
   return (
     <div>
       <StaleNote at={fetchedAt} nowMs={nowMs} />
+      <PickOptionLists options={greenOptions} emptyNote="No strong picks with a fresh, verified price right now." />
       <p className="mb-3 text-[11.5px] text-[var(--faint)]">
         Matches start closed — select one to see its picks. Data updated {fetchedAt ? formatTimeIST(fetchedAt) : "unknown"}.
       </p>

@@ -209,14 +209,34 @@ function PlayerCard({ player, open, onToggle }: { player: BballPlayer; open: boo
   );
 }
 
+function propRank(p: PropPick): number {
+  const verdictRank = p.verdict === "green" ? 3 : p.verdict === "lean" ? 2 : p.verdict === "neutral" ? 1 : 0;
+  const prob = p.calibratedProb ?? p.prob ?? 0;
+  const edge = pickEdge(prob, p.decimalOdds, p.noVigProb) ?? (p.decimalOdds && p.decimalOdds > 1 ? prob - 1 / p.decimalOdds : 0);
+  return verdictRank * 1000 + edge * 100 + prob;
+}
+
 export function GameCard({ game, open, onToggle, updatedAt, players = [] }: { game: BballGame; open: boolean; onToggle: () => void; updatedAt?: string | null; players?: BballPlayer[] }) {
   const homePct = game.homeWin;
   const tips = game.topPicks.filter((s) => s.verdict !== "avoid").slice(0, 5);
   const detail = game.cardDetail;
   const marketRows = (detail?.markets ?? game.markets).slice(0, 12);
-  const propPlayers = players
-    .map((p) => ({ name: p.name, team: p.team, props: p.allProps.filter((x) => x.verdict !== "avoid").slice(0, 4) }))
-    .filter((p) => p.props.length);
+  const topProps = players
+    .map((player) => {
+      const prop = [...player.allProps]
+        .filter(
+          (x) =>
+            x.verdict !== "avoid" &&
+            x.marketVerified === true &&
+            x.decimalOdds != null &&
+            x.decimalOdds > 1,
+        )
+        .sort((a, b) => propRank(b) - propRank(a))[0];
+      return prop ? { player, prop } : null;
+    })
+    .filter((x): x is { player: BballPlayer; prop: PropPick } => x !== null)
+    .sort((a, b) => propRank(b.prop) - propRank(a.prop))
+    .slice(0, 5);
   const statusLabel = game.statusState === "in" ? "LIVE" : game.statusState === "post" ? "Final" : "Scheduled";
   return (
     <article className="card overflow-hidden">
@@ -340,16 +360,16 @@ export function GameCard({ game, open, onToggle, updatedAt, players = [] }: { ga
               )}
             </div>
           </div>
-          {propPlayers.length ? (
+          {topProps.length ? (
             <div className="mt-4">
-              <div className="label mb-1.5">Player props for this game</div>
+              <div className="label mb-1.5">Top player props for this game</div>
               <div className="rounded-[4px] border border-white/[0.07]">
-                {propPlayers.map((p) => (
-                  <div key={`${p.team}-${p.name}`}>
+                {topProps.map(({ player, prop }) => (
+                  <div key={prop.key}>
                     <div className="border-b border-white/[0.05] bg-white/[0.025] px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--faint)]">
-                      {p.name} · {p.team}
+                      {player.name} · {player.team}
                     </div>
-                    {p.props.map((x) => <PropRow key={x.key} p={x} />)}
+                    <PropRow p={prop} />
                   </div>
                 ))}
               </div>

@@ -4,7 +4,9 @@ import { useEffect, useMemo } from "react";
 import type { BasketballBoard, PropPick } from "@/lib/basketball";
 import { formatTimeIST } from "@/lib/format";
 import { isFreshPrice } from "@/lib/pick-tiers";
-import { MatchDropdown, PicksTable, StaleNote, isBoardStale, rowFor, type PicksColumnRow } from "@/components/PicksColumns";
+
+import { MatchDropdown, PicksTable, StaleNote, isBoardStale, optionFromRow, rowFor, type PicksColumnRow } from "@/components/PicksColumns";
+import { PickOptionLists } from "@/components/PickOptions";
 import { MorePicks } from "@/components/ui";
 import { setVisibleIds } from "@/components/picks-open-state";
 
@@ -121,6 +123,8 @@ export function BasketballPicksView({ board, nowMs }: { board: BasketballBoard; 
               id: `${g.id}:${p.key}:${p.playerId ?? p.playerName ?? ""}`,
               selection: `${p.side === "over" ? "Over" : "Under"} ${p.line} ${p.statLabel}`,
               stat: p.playerName ?? null,
+              context: `${g.away.short} vs ${g.home.short}`,
+              odds: p.decimalOdds,
               modelPct: modelProbOf(p) * 100,
               marketPct: noVig != null ? noVig * 100 : null,
               experimental: experimentalKeys.has(`${p.playerName ?? ""}|${p.stat}|${p.line}|${p.side}`),
@@ -142,6 +146,8 @@ export function BasketballPicksView({ board, nowMs }: { board: BasketballBoard; 
               id: `${g.id}:${s.key}`,
               selection: s.shortLabel || s.label,
               stat: s.group,
+              context: `${g.away.short} vs ${g.home.short}`,
+              odds: s.odds,
               modelPct: model * 100,
               marketPct: s.bestNoVigProb * 100,
             },
@@ -181,9 +187,12 @@ export function BasketballPicksView({ board, nowMs }: { board: BasketballBoard; 
     return <p className="text-[13px] text-[var(--muted)]">No matches in this view.</p>;
   }
 
+  const greenOptions = cards.flatMap((c) => c.green.map((r) => optionFromRow(r)));
+
   return (
     <div className="picks-main">
       <StaleNote at={updatedAt} nowMs={nowMs} />
+      <PickOptionLists options={greenOptions} emptyNote="No strong picks with a fresh, verified price right now." />
       <p className="mb-3 text-[11.5px] text-[var(--faint)]">
         Matches start closed — select one to see its picks. Data updated {formatTimeIST(updatedAt)}.
       </p>

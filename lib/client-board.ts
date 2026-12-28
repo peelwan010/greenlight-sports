@@ -178,7 +178,29 @@ function slimGame(game: BballGame): BballGame {
   };
 }
 
-function slimPlayer(player: BballPlayer): BballPlayer {
+function propStrength(prop: PropPick): number {
+  const rank = prop.verdict === "green" ? 3 : prop.verdict === "lean" ? 2 : prop.verdict === "neutral" ? 1 : 0;
+  const prob = prop.calibratedProb ?? prop.prob ?? 0;
+  const market = prop.noVigProb ?? (prop.decimalOdds && prop.decimalOdds > 1 ? 1 / prop.decimalOdds : null);
+  const edge = market != null ? prob - market : 0;
+  return rank * 1000 + edge * 100 + prob;
+}
+
+function hasPricedProp(player: BballPlayer): boolean {
+  return player.allProps.some(
+    (prop) =>
+      prop.verdict !== "avoid" &&
+      prop.marketVerified === true &&
+      prop.decimalOdds != null &&
+      prop.decimalOdds > 1,
+  );
+}
+
+function playerStrength(player: BballPlayer): number {
+  return player.allProps.reduce((best, prop) => Math.max(best, propStrength(prop)), -Infinity);
+}
+
+function slimPlayer(player: BballPlayer, maxProps = 10): BballPlayer {
   return {
     ...player,
     min: roundNumber(player.min, 1),
@@ -188,22 +210,45 @@ function slimPlayer(player: BballPlayer): BballPlayer {
     rpg: roundNumber(player.rpg, 2),
     apg: roundNumber(player.apg, 2),
     recommended: player.recommended.slice(0, 1).map(slimProp),
-    allProps: player.allProps
+    allProps: [...player.allProps]
       .filter((prop) => prop.verdict !== "avoid")
-      .slice(0, 10)
+      .sort((a, b) => propStrength(b) - propStrength(a))
+      .slice(0, maxProps)
       .map(slimProp),
   };
 }
 
+const MAX_GAME_PLAYERS = 10;
+const MAX_GAME_PROPS_PER_PLAYER = 4;
+
 /** Keep only the basketball players and lines the client boards render. */
 export function slimBasketballBoard(board: BasketballBoard): BasketballBoard {
-  const shown = new Set(
+  const topPickIds = new Set(
     board.topPicks.map((pick) => pick.playerId).filter((id): id is string => Boolean(id)),
   );
+  const byGame = new Map<string, BballPlayer[]>();
+  for (const player of board.players) {
+    if (!player.gameId) continue;
+    const list = byGame.get(player.gameId) ?? [];
+    list.push(player);
+    byGame.set(player.gameId, list);
+  }
+  const extra = new Set<string>();
+  for (const list of byGame.values()) {
+    const taken = list.filter((player) => topPickIds.has(player.id)).length;
+    if (taken >= MAX_GAME_PLAYERS) continue;
+    const picks = list
+      .filter((player) => !topPickIds.has(player.id) && hasPricedProp(player))
+      .sort((a, b) => playerStrength(b) - playerStrength(a))
+      .slice(0, MAX_GAME_PLAYERS - taken);
+    for (const player of picks) extra.add(player.id);
+  }
   return {
     ...board,
     games: board.games.map((game) => ({ ...slimGame(game), topMarket: bestBasketballTopMarket(board, game) })),
-    players: board.players.filter((player) => shown.has(player.id)).map(slimPlayer),
+    players: board.players
+      .filter((player) => topPickIds.has(player.id) || extra.has(player.id))
+      .map((player) => slimPlayer(player, topPickIds.has(player.id) ? 10 : MAX_GAME_PROPS_PER_PLAYER)),
     gapEdges: board.gapEdges?.map(slimGapEdge),
   };
 }

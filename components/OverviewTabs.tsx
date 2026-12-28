@@ -9,7 +9,8 @@ import type { BasketballBoard, BballGame, PropPick } from "@/lib/basketball";
 import type { SportsBoard } from "@/lib/sports/types";
 import { formatKickoff, formatTimeIST, pct, plainPropReason } from "@/lib/format";
 import { MorePicks, ProbBar, SectionHead, TierBadge, VerdictPill } from "@/components/ui";
-import { pickEdge, sortByEdgeDesc, tierForEdge } from "@/lib/pick-tiers";
+import { isFreshPrice, pickEdge, sortByEdgeDesc, tierForEdge } from "@/lib/pick-tiers";
+import { PickOptionLists, type PickOption } from "@/components/PickOptions";
 import { DECISION_LABEL, type Decision, type Opportunity } from "@/lib/decision";
 import { rankTopPicks } from "@/lib/opportunities";
 import { fetchBoard, isStaleBoard } from "@/lib/fetch-board";
@@ -152,14 +153,28 @@ function OpportunityCard({ o, rank = 0 }: { o: Opportunity; rank?: number }) {
   );
 }
 
-function Dashboard({ opportunities, football, basketball, stale, models }: {
+function Dashboard({ opportunities, football, basketball, stale, models, now }: {
   opportunities: Opportunity[];
   football: FootballBoard | null;
   basketball: BasketballBoard | null;
   stale: boolean;
   models: { football: string; basketball: string };
+  now: string;
 }) {
-  const strongPicks = sortByEdgeDesc(opportunities.filter((o) => o.decision === "STRONG"), (o) => o.edge).slice(0, 6);
+  const nowMs = Date.parse(now);
+  const strongOptions: PickOption[] = opportunities
+    .filter((o) => o.decision === "STRONG")
+    .map((o) => ({
+      id: o.id,
+      pick: `${o.market}: ${o.selection}`,
+      context: `${SPORT_LABEL[o.sport]}${o.kickoff ? ` · ${formatKickoff(o.kickoff)}` : ""} · ${o.player ? `${o.player} · ` : ""}${o.match}`,
+      chancePct: o.fairProb != null && Number.isFinite(o.fairProb) ? o.fairProb * 100 : null,
+      odds: o.odds,
+      modelPct: o.fairProb != null && Number.isFinite(o.fairProb) ? o.fairProb * 100 : null,
+      marketPct: o.implied != null && Number.isFinite(o.implied) ? o.implied * 100 : null,
+      edge: o.edge != null && Number.isFinite(o.edge) ? o.edge : null,
+      priceFresh: isFreshPrice(o.odds, o.quoteTimestamp, nowMs),
+    }));
   const morePicks = opportunities.filter((o) => o.decision !== "STRONG");
   const [statusOpen, setStatusOpen] = useState(false);
 
@@ -167,51 +182,18 @@ function Dashboard({ opportunities, football, basketball, stale, models }: {
     <>
       <section className="mt-2" aria-label="Best bets">
         <SectionHead
-          eyebrow="The shortlist · strong picks ranked by edge"
+          eyebrow="The shortlist · strong picks"
           title="Best bets right now"
-          sub="Strong picks first, ranked by edge over the market price (Best, Mid, Weak) — not by raw chance. Lean and other picks sit under More picks."
+          sub="Two separate lists: Most confident (highest chance) and Best value (best edge over the bookmaker price). Lean and other picks sit under More picks."
         />
         {opportunities.length === 0 ? (
           <p className="empty-note">No selections available yet. Live feeds may still be loading — refresh in a moment.</p>
         ) : (
           <>
-            {strongPicks.length === 0 ? (
-              <div className="card p-6 sm:p-8">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="max-w-2xl">
-                    <p className="font-display text-[24px] font-semibold leading-tight tracking-[-0.03em] text-[var(--heading)]">No strong picks right now.</p>
-                    <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--muted)]">
-                      No pick passes the strong-pick checks with a fresh verified bookmaker price. That is a decision, not a failure.
-                    </p>
-                  </div>
-                  <p className="shrink-0 border-l-2 border-[var(--gold-line)] pl-4 font-display text-[18px] font-medium leading-snug tracking-[-0.02em] text-[var(--gold)]">That is a decision, not a failure.</p>
-                </div>
-              </div>
-            ) : (
-              <div className="grid gap-5">
-                {strongPicks.map((o, i) => (
-                  <div key={o.id}>
-                    <div
-                      className={`mb-2.5 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] ${
-                        i === 0
-                          ? "border-[var(--gold-line)] bg-[var(--gold-soft)] text-[var(--accent)] shadow-[0_10px_26px_-16px_rgba(74,222,128,0.8)]"
-                          : "border-white/[0.09] bg-white/[0.02] text-[var(--faint)]"
-                      }`}
-                    >
-                      {i === 0 ? <Award className="h-3.5 w-3.5" aria-hidden="true" /> : null}
-                      Strong pick #{i + 1}
-                    </div>
-                    <div className="mb-2 flex items-center gap-2">
-                      <TierBadge tier={tierForEdge(o.edge)} small />
-                      <span className="mono text-[11px] text-[var(--faint)]">
-                        edge {o.edge !== null ? `${o.edge > 0 ? "+" : ""}${(o.edge * 100).toFixed(1)}%` : "—"}
-                      </span>
-                    </div>
-                    <OpportunityCard o={o} rank={i} />
-                  </div>
-                ))}
-              </div>
-            )}
+            <PickOptionLists
+              options={strongOptions}
+              emptyNote="No strong picks right now. No pick passes the strong-pick checks with a fresh verified bookmaker price."
+            />
             <MorePicks count={morePicks.length}>
               {morePicks.slice(0, 8).map((o, i) => (
                 <OpportunityCard key={o.id} o={o} rank={i} />
@@ -622,6 +604,7 @@ export default function OverviewTabs({ initial = null }: { initial?: OverviewDas
               basketball={basketballBoard}
               stale={data.stale}
               models={data.models}
+              now={data.now}
             />
 
             <section className="mt-14">

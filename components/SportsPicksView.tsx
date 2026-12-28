@@ -4,7 +4,8 @@ import { useEffect, useMemo } from "react";
 import type { SportsBoard, SportsGame } from "@/lib/sports/types";
 import { formatTimeIST } from "@/lib/format";
 import { isFreshPrice } from "@/lib/pick-tiers";
-import { MatchDropdown, PicksTable, StaleNote, isBoardStale, rowFor, type PicksColumnRow } from "@/components/PicksColumns";
+import { MatchDropdown, PicksTable, StaleNote, isBoardStale, optionFromRow, rowFor, type PicksColumnRow } from "@/components/PicksColumns";
+import { PickOptionLists } from "@/components/PickOptions";
 import { setVisibleIds } from "@/components/picks-open-state";
 
 export function picksScopeFor(sport: string): string {
@@ -53,6 +54,8 @@ export function SportsPicksView({ board, games, nowMs }: { board: SportsBoard; g
                 id: p.id,
                 selection: `${p.selection}${line}`.trim(),
                 stat: p.label && p.label !== p.selection ? p.label : p.kind,
+                context: g.shortName || g.name || `${g.away?.shortName ?? ""} vs ${g.home?.shortName ?? ""}`,
+                odds: p.odds,
                 modelPct: p.modelProb * 100,
                 marketPct: p.marketProb != null ? p.marketProb * 100 : null,
               },
@@ -79,9 +82,12 @@ export function SportsPicksView({ board, games, nowMs }: { board: SportsBoard; g
     return <p className="text-[13px] text-[var(--muted)]">No matches in this view.</p>;
   }
 
+  const options = cards.flatMap((c) => c.rows.map((r) => optionFromRow(r)));
+
   return (
     <div>
       <StaleNote at={updatedAt} nowMs={nowMs} />
+      <PickOptionLists options={options} emptyNote="No priced picks right now." />
       <p className="mb-3 text-[11.5px] text-[var(--faint)]">
         Matches start closed — select one to see its picks. Data updated {formatTimeIST(updatedAt)}.
       </p>
