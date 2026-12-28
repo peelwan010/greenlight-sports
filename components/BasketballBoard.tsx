@@ -574,7 +574,7 @@ export default function BasketballBoard({
             }
             sub={
               props.length
-                ? "One main line per player and stat, sorted by biggest edge. Matches start closed — open one to see its picks."
+                ? "One main line per player and stat, sorted by biggest edge. Tap a match to see its picks."
                 : `Board updated ${formatTimeIST(board.refresh?.lastSuccessAt ?? board.fetchedAt)}. Picks usually appear a few hours before tip-off.`
             }
           />

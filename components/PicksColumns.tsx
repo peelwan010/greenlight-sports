@@ -51,18 +51,23 @@ export function rowFor(
   };
 }
 
-export function optionFromRow(row: PicksColumnRow, context?: string | null): PickOption {
-  const label = [row.stat, context ?? row.context].filter(Boolean).join(" · ");
+export function optionFromRow(
+  row: PicksColumnRow,
+  match?: { id: string; label: string; kickoff?: string | null },
+): PickOption {
   return {
     id: row.id,
     pick: row.selection,
-    context: label,
+    context: row.stat ?? "",
     chancePct: row.modelPct,
     odds: row.odds ?? null,
     modelPct: row.modelPct,
     marketPct: row.marketPct,
     edge: row.edge,
     priceFresh: row.priceFresh,
+    matchId: match?.id,
+    matchLabel: match?.label,
+    kickoffLabel: match?.kickoff ? formatKickoff(match.kickoff) : undefined,
   };
 }
 
@@ -181,10 +186,11 @@ export function PicksTable({ rows }: { rows: PicksColumnRow[] }) {
               {rows.map((r) => (
                 <tr key={`detail-${r.id}`} className="border-t border-white/[0.06] align-top">
                   <td className="py-1.5 pr-2">
-                    <span className="flex flex-wrap items-center gap-x-1.5 break-words text-[var(--muted)]">
-                      <span>{r.selection}</span>
+                    <span className="flex flex-wrap items-center gap-x-1.5 break-words">
+                      <span className="text-[var(--heading)]">{r.selection}</span>
                       {r.edge != null ? <TierBadge tier={tierForEdge(r.edge)} small /> : null}
                     </span>
+                    {r.stat ? <span className="block text-[10.5px] leading-snug text-[var(--muted)]">{r.stat}</span> : null}
                   </td>
                   <td className="whitespace-nowrap px-1 py-1.5 text-right tabular-nums text-[var(--heading)]">
                     {r.modelPct != null ? `${r.modelPct.toFixed(1)}%` : "—"}

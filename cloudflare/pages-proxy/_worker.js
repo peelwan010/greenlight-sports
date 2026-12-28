@@ -128,6 +128,10 @@ function stripHeaders(res) {
 function storeResponse(res, cache, key, ctx) {
   const out = stripHeaders(res);
   const store = new Headers(out);
+  // Cloudflare's Cache API refuses to store responses that carry Set-Cookie
+  // (auth middleware refreshes/clears the session cookie on every page), which
+  // silently left stale pages cached; keep the cookie only on the live response.
+  store.delete("set-cookie");
   store.set("x-gl-cached-at", String(Date.now()));
   store.set("cache-control", `public, max-age=${Math.floor(STALE_MAX_MS / 1000)}`);
   // Tee the stream: no buffering, so large responses cost almost no proxy CPU.

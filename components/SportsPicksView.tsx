@@ -82,14 +82,22 @@ export function SportsPicksView({ board, games, nowMs }: { board: SportsBoard; g
     return <p className="text-[13px] text-[var(--muted)]">No matches in this view.</p>;
   }
 
-  const options = cards.flatMap((c) => c.rows.map((r) => optionFromRow(r)));
+  const options = cards.flatMap((c) =>
+    c.rows.map((r) =>
+      optionFromRow(r, {
+        id: c.game.id,
+        label: c.game.shortName || c.game.name || `${c.game.home?.shortName ?? ""} vs ${c.game.away?.shortName ?? ""}`,
+        kickoff: c.game.date,
+      }),
+    ),
+  );
 
   return (
     <div>
       <StaleNote at={updatedAt} nowMs={nowMs} />
       <PickOptionLists options={options} emptyNote="No priced picks right now." />
       <p className="mb-3 text-[11.5px] text-[var(--faint)]">
-        Matches start closed — select one to see its picks. Data updated {formatTimeIST(updatedAt)}.
+        Tap a match to see its picks. Data updated {formatTimeIST(updatedAt)}.
       </p>
       <div className="space-y-2.5">
         {cards.map(({ game: g, rows, bestEdge, hideLive }) => (

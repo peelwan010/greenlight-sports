@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import { labelWithTeams, type Fixture } from "@/lib/football";
-import { formatKickoff, formatTimeIST } from "@/lib/format";
+import { formatTimeIST } from "@/lib/format";
 import { isFreshPrice } from "@/lib/pick-tiers";
 import { MatchDropdown, PicksTable, StaleNote, isBoardStale, optionFromRow, rowFor, type PicksColumnRow } from "@/components/PicksColumns";
 import { PickOptionLists } from "@/components/PickOptions";
@@ -97,7 +97,11 @@ export function FootballPicksView({
 
   const greenOptions = cards.flatMap((c) =>
     c.green.map((r) =>
-      optionFromRow(r, `${c.fixture.home.short} vs ${c.fixture.away.short} · ${formatKickoff(c.fixture.kickoff)}`),
+      optionFromRow(r, {
+        id: c.fixture.id,
+        label: `${c.fixture.home.short} vs ${c.fixture.away.short}`,
+        kickoff: c.fixture.kickoff,
+      }),
     ),
   );
 
@@ -106,7 +110,7 @@ export function FootballPicksView({
       <StaleNote at={fetchedAt} nowMs={nowMs} />
       <PickOptionLists options={greenOptions} emptyNote="No strong picks with a fresh, verified price right now." />
       <p className="mb-3 text-[11.5px] text-[var(--faint)]">
-        Matches start closed — select one to see its picks. Data updated {fetchedAt ? formatTimeIST(fetchedAt) : "unknown"}.
+        Tap a match to see its picks. Data updated {fetchedAt ? formatTimeIST(fetchedAt) : "unknown"}.
       </p>
       <div className="space-y-2.5">
         {cards.map(({ fixture: fx, green, other, bestEdge, hideLive }) => {

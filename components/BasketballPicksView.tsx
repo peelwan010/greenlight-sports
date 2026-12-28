@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import type { BasketballBoard, PropPick } from "@/lib/basketball";
-import { formatKickoff, formatTimeIST } from "@/lib/format";
+import { formatTimeIST } from "@/lib/format";
 import { isFreshPrice } from "@/lib/pick-tiers";
 
 import { MatchDropdown, PicksTable, StaleNote, isBoardStale, optionFromRow, rowFor, type PicksColumnRow } from "@/components/PicksColumns";
@@ -188,7 +188,9 @@ export function BasketballPicksView({ board, nowMs }: { board: BasketballBoard; 
   }
 
   const greenOptions = cards.flatMap((c) =>
-    c.green.map((r) => optionFromRow(r, `${c.home.name} vs ${c.away.name} · ${formatKickoff(c.kickoff)}`)),
+    c.green.map((r) =>
+      optionFromRow(r, { id: c.id, label: `${c.home.name} vs ${c.away.name}`, kickoff: c.kickoff }),
+    ),
   );
 
   return (
@@ -196,7 +198,7 @@ export function BasketballPicksView({ board, nowMs }: { board: BasketballBoard; 
       <StaleNote at={updatedAt} nowMs={nowMs} />
       <PickOptionLists options={greenOptions} emptyNote="No strong picks with a fresh, verified price right now." />
       <p className="mb-3 text-[11.5px] text-[var(--faint)]">
-        Matches start closed — select one to see its picks. Data updated {formatTimeIST(updatedAt)}.
+        Tap a match to see its picks. Data updated {formatTimeIST(updatedAt)}.
       </p>
       <div className="space-y-2.5">
         {cards.map((c) => {

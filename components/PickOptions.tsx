@@ -13,6 +13,9 @@ export interface PickOption {
   marketPct: number | null;
   edge: number | null;
   priceFresh: boolean;
+  matchId?: string;
+  matchLabel?: string;
+  kickoffLabel?: string;
 }
 
 export function formatEdge(edge: number | null): string {
@@ -55,7 +58,36 @@ function OptionRow({ option }: { option: PickOption }) {
   );
 }
 
+interface OptionGroup {
+  key: string;
+  matchLabel?: string;
+  kickoffLabel?: string;
+  options: PickOption[];
+}
+
+function groupByMatch(options: PickOption[]): OptionGroup[] {
+  const groups: OptionGroup[] = [];
+  const byKey = new Map<string, OptionGroup>();
+  for (const o of options) {
+    const key = o.matchId ?? `single:${o.id}`;
+    let group = byKey.get(key);
+    if (!group) {
+      group = {
+        key,
+        matchLabel: o.matchId ? o.matchLabel : undefined,
+        kickoffLabel: o.matchId ? o.kickoffLabel : undefined,
+        options: [],
+      };
+      byKey.set(key, group);
+      groups.push(group);
+    }
+    group.options.push(o);
+  }
+  return groups;
+}
+
 function OptionList({ title, note, options }: { title: string; note: string; options: PickOption[] }) {
+  const groups = groupByMatch(options);
   return (
     <div className="card overflow-hidden !p-0">
       <div className="border-b border-white/[0.07] px-3.5 py-3">
@@ -63,11 +95,21 @@ function OptionList({ title, note, options }: { title: string; note: string; opt
         <p className="mt-0.5 text-[11.5px] leading-snug text-[var(--muted)]">{note}</p>
       </div>
       {options.length > 0 ? (
-        <ul>
-          {options.map((o) => (
-            <OptionRow key={`${title}-${o.id}`} option={o} />
-          ))}
-        </ul>
+        groups.map((g) => (
+          <div key={`${title}-${g.key}`} className="border-t border-white/[0.07] first:border-t-0">
+            {g.matchLabel ? (
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 bg-white/[0.025] px-3.5 py-2">
+                <p className="text-[12px] font-semibold tracking-[0.01em] text-[var(--heading)]">{g.matchLabel}</p>
+                {g.kickoffLabel ? <p className="text-[10.5px] tabular-nums text-[var(--faint)]">{g.kickoffLabel}</p> : null}
+              </div>
+            ) : null}
+            <ul>
+              {g.options.map((o) => (
+                <OptionRow key={`${title}-${o.id}`} option={o} />
+              ))}
+            </ul>
+          </div>
+        ))
       ) : (
         <p className="px-3.5 py-4 text-[12.5px] text-[var(--muted)]">No qualifying pick right now.</p>
       )}
@@ -86,8 +128,9 @@ export function PickOptionLists({ options, emptyNote }: { options: PickOption[];
   const confident = [...eligible]
     .sort((a, b) => (b.chancePct ?? 0) - (a.chancePct ?? 0) || (b.edge ?? 0) - (a.edge ?? 0))
     .slice(0, 5);
+  const confidentIds = new Set(confident.map((o) => o.id));
   const value = eligible
-    .filter((o) => o.edge != null && o.edge > 0)
+    .filter((o) => !confidentIds.has(o.id) && o.edge != null && o.edge > 0)
     .sort((a, b) => (b.edge ?? 0) - (a.edge ?? 0))
     .slice(0, 5);
 

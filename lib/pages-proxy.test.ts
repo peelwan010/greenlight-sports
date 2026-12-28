@@ -14,6 +14,8 @@ class MemoryCache {
 
   async put(req: Request, res: Response): Promise<void> {
     const body = await res.text();
+    // Cloudflare's Cache API never stores responses that carry Set-Cookie.
+    if (res.headers.has("set-cookie")) return;
     this.store.set(req.url, { status: res.status, headers: new Headers(res.headers), body });
   }
 
@@ -346,5 +348,33 @@ describe("pages proxy caching", () => {
     const failed = await run(url, env, ctx);
     expect(failed.res.status).toBe(503);
     expect(failed.body).not.toEqual({ live: 99 });
+  });
+
+  it("caches a page response carrying Set-Cookie without the cookie, keeping it on the live response", async () => {
+    const cache = new MemoryCache();
+    vi.stubGlobal("caches", { default: cache });
+    const { env, calls } = makeEnv(
+      () =>
+        new Response("<html><body>page</body></html>", {
+          status: 200,
+          headers: {
+            "content-type": "text/html",
+            "set-cookie": "gl_auth=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+          },
+        }),
+    );
+    const ctx = makeCtx();
+    const url = "https://greenlight-sports.pages.dev/";
+    const req = () => new Request(url, { headers: { accept: "text/html" } });
+
+    const first = await worker.fetch(req(), env, ctx);
+    await ctx.flush();
+    expect(first.headers.get("x-gl-cache")).toBe("MISS");
+    expect(first.headers.get("set-cookie")).toContain("gl_auth=");
+
+    const second = await worker.fetch(req(), env, ctx);
+    expect(second.headers.get("x-gl-cache")).toBe("HIT");
+    expect(second.headers.get("set-cookie")).toBeNull();
+    expect(calls.length).toBe(1);
   });
 });

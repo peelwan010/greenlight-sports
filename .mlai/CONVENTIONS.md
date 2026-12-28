@@ -7,3 +7,4 @@
 - Fix overflow, clipped text, overlap and low contrast that the browser check reports before calling UI work done.
 - Before finishing, stop the servers and background commands you started; long-lived work goes in a job or the preview.
 - Never report success while a current check fails; name the failing check in the final message.
+- Make the final message self-contained: what changed, how it was checked and what is open; do not point to earlier messages.
