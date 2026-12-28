@@ -12,7 +12,7 @@ import { BasketballPicksView } from "@/components/BasketballPicksView";
 
 type Tab = "props" | "games";
 
-function StatusStrip({ board, refresh, pending }: { board: BasketballBoard; refresh: () => void; pending: boolean }) {
+export function StatusStrip({ board, refresh, pending }: { board: BasketballBoard; refresh: () => void; pending: boolean }) {
   return (
     <div className="mb-7 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[4px] border border-white/[0.07] bg-white/[0.015] px-4 py-3">
       <span className={`pill ${board.live ? "pill-green" : "pill-trap"}`}>

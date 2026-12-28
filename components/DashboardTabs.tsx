@@ -11,7 +11,7 @@ import { visibleDashboardCounts } from "@/lib/board-slices";
 import BoardPending from "./BoardPending";
 import StaleBanner from "./StaleBanner";
 import FootballBoardClient from "./FootballBoard";
-import BasketballBoard from "./BasketballBoard";
+import BasketballMatchBoard from "./BasketballMatchBoard";
 import { OpenAllButton } from "./PicksColumns";
 import { FOOTBALL_PICKS_SCOPE } from "./FootballPicksView";
 import { BASKETBALL_PICKS_SCOPE } from "./BasketballPicksView";
@@ -603,7 +603,7 @@ export default function DashboardTabs({
               embedded
             />
           ) : (
-            <BasketballBoard
+            <BasketballMatchBoard
               initial={data.board}
               tabMode="today"
               now={Date.parse(data.now)}
@@ -619,7 +619,7 @@ export default function DashboardTabs({
               embedded
             />
           ) : (
-            <BasketballBoard
+            <BasketballMatchBoard
               initial={data.board}
               tabMode="upcoming"
               now={Date.parse(data.now)}
